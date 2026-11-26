@@ -677,6 +677,7 @@ const (
 	familyScorchMarks
 	familyLens
 	familyFeatureLayer
+	familyScene3D
 )
 
 // tag is one ordering entry: which family, and which element of that family's
@@ -714,6 +715,7 @@ type List struct {
 	// featureLayers' Items are shared, never copied: the recorder does not
 	// write a recorded slice again (FeatureLayer).
 	featureLayers []FeatureLayer
+	scene3D       []Scene3D
 
 	classicImages    []*ClassicModelImage
 	classicImageNext int
@@ -913,6 +915,12 @@ func (l *List) RecordExpand() {
 	l.order = append(l.order, tag{familyExpand, 0})
 }
 
+// RecordScene3D appends one 3D world scene command in record order.
+func (l *List) RecordScene3D(c Scene3D) {
+	l.order = append(l.order, tag{familyScene3D, len(l.scene3D)})
+	l.scene3D = append(l.scene3D, c)
+}
+
 // Reset truncates every backing slice to zero length WITHOUT freeing capacity,
 // so a re-recorded frame that fits reuses the arrays and allocates nothing.
 func (l *List) Reset() {
@@ -943,6 +951,8 @@ func (l *List) Reset() {
 	l.surfaceWakes = l.surfaceWakes[:0]
 	clear(l.scorchMarks)
 	l.scorchMarks = l.scorchMarks[:0]
+	clear(l.scene3D)
+	l.scene3D = l.scene3D[:0]
 }
 
 // Replay visits the recorded commands in exact record order and calls the
@@ -961,6 +971,7 @@ func (l *List) Replay(s Sink) {
 	world, _ := s.(WorldSink)
 	markers, _ := s.(MarkerSink)
 	layers, _ := s.(FeatureLayerSink)
+	scene3d, _ := s.(Scene3DSink)
 	for _, t := range l.order {
 		switch t.fam {
 		case familyClear:
@@ -1017,6 +1028,10 @@ func (l *List) Replay(s Sink) {
 			}
 		case familyFeatureLayer:
 			replayFeatureLayer(s, layers, l.featureLayers[t.idx])
+		case familyScene3D:
+			if scene3d != nil {
+				scene3d.Scene3D(l.scene3D[t.idx])
+			}
 		}
 	}
 }
@@ -1107,6 +1122,10 @@ func (l *List) Clone() List {
 	c.trails = make([]Trails, len(l.trails))
 	for i, tr := range l.trails {
 		c.trails[i] = Trails{Marks: append([]Trail(nil), tr.Marks...)}
+	}
+	c.scene3D = make([]Scene3D, len(l.scene3D))
+	for i, sc := range l.scene3D {
+		c.scene3D[i] = sc.Clone()
 	}
 	return c
 }

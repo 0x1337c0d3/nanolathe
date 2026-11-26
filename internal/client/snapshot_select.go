@@ -239,7 +239,7 @@ func snapshotUnitHandlesInRecordRect(f *frame.Frame, cam *camera.Camera, rect Re
 // applied about the origin and taken off again. It is the identity at every
 // rest factor.
 func recordPoint(cam *camera.Camera, x, y int32) (int32, int32) {
-	if cam == nil || cam.AtRestStep() {
+	if cam == nil || cam.Is3D() || cam.AtRestStep() {
 		return x, y
 	}
 	rx, ry := cam.ScreenToRecord(x+camera.OriginX, y+camera.OriginY)
@@ -252,7 +252,7 @@ func recordPoint(cam *camera.Camera, x, y int32) (int32, int32) {
 // produced, so the result equals projecting the same world offset at the live
 // factor. It is the identity at every rest factor.
 func surfacePoint(cam *camera.Camera, x, y int32) (int32, int32) {
-	if cam == nil || cam.AtRestStep() {
+	if cam == nil || cam.Is3D() || cam.AtRestStep() {
 		return x, y
 	}
 	z, s := cam.EffectiveZoom(), cam.EffectiveScale()

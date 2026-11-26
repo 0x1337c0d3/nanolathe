@@ -96,6 +96,7 @@ func (r *Renderer) resetSources(release func(*ebiten.Image)) {
 	retire(r.modelDirect.groups.colour)
 	retire(r.fog.atlas)
 	retire(r.fog.grid)
+	r.s3d.resetSources(retire)
 	// A mask is replaced wholesale by the next map's, so one of the same size
 	// is reused from the pool.
 	recycle(r.water.mask, r.water.w, r.water.h)

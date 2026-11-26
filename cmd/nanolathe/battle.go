@@ -622,7 +622,7 @@ func newDirectBattleView(opts Options, cs *contentSet) (*gameShell, *client.Clie
 // the classic executor (docs/DESIGN_GPU_RENDERER.md §2.4,
 // §2.5).
 func rendererMode(opts Options) ebitenapp.RendererMode {
-	if opts.Renderer == "modern" {
+	if opts.Renderer == "modern" || (opts.Camera3D && !opts.RendererSet) {
 		return ebitenapp.RendererModern
 	}
 	return ebitenapp.RendererClassic
@@ -730,6 +730,9 @@ func composeBattleEntryDetachedWithModels(sess *session.Session, cat *content.Ca
 		applyRetailSavedCamera(cam, savedCamera)
 	} else {
 		centerBattleStartCamera(sess, cam)
+	}
+	if shell != nil {
+		applyCamera3DOptions(cam, shell.opts)
 	}
 
 	// The battle HUD is mandatory retail content: side-selected PANELTOP,
@@ -1627,17 +1630,35 @@ func (b *battleSession) viewerStep(delta float64, cl *client.Client) {
 			dx := int32(mouse.X - b.battleState().Input.PrevMouseX)
 			dy := int32(mouse.Y - b.battleState().Input.PrevMouseY)
 			if dx != 0 || dy != 0 {
-				b.cam.Drag(dx, dy)
-				// A pan the player drives breaks a follow, as the scroll pass
-				// above and retail's drag-scroll entry do [07 R-CAM-01 §12];
-				// otherwise every later follow step pulls the view back to
-				// Ctrl+C's or `t`'s tracked unit (issue #183). Like the
-				// drag-scroll entry, it refreshes the sample the host took
-				// before pointer dispatch, so a sub-tick batch already in
-				// flight does not step toward the old unit either
-				// [07 R-CAM-01 §1][07 R-CAM-01 §11].
-				b.cam.ClearFollow()
-				b.cam.LatchTracked()
+				if b.cam.Is3D() && (kbd.KeyHeld(input.KeyAlt) || kbd.HasShift()) {
+					b.cam.Orbit3D(float64(dx)*0.0065, float64(dy)*0.005)
+				} else {
+					b.cam.Drag(dx, dy)
+					// A pan the player drives breaks a follow, as the scroll pass
+					// above and retail's drag-scroll entry do [07 R-CAM-01 §12];
+					// otherwise every later follow step pulls the view back to
+					// Ctrl+C's or `t`'s tracked unit (issue #183). Like the
+					// drag-scroll entry, it refreshes the sample the host took
+					// before pointer dispatch, so a sub-tick batch already in
+					// flight does not step toward the old unit either
+					// [07 R-CAM-01 §1][07 R-CAM-01 §11].
+					b.cam.ClearFollow()
+					b.cam.LatchTracked()
+				}
+			}
+		}
+		if !talkActive && b.cam != nil && b.cam.Is3D() && kbd.KeyHeld(input.KeyAlt) {
+			if kbd.KeyHeld(input.KeyLeft) {
+				b.cam.Orbit3D(-0.03, 0)
+			}
+			if kbd.KeyHeld(input.KeyRight) {
+				b.cam.Orbit3D(0.03, 0)
+			}
+			if kbd.KeyHeld(input.KeyUp) {
+				b.cam.Orbit3D(0, 0.025)
+			}
+			if kbd.KeyHeld(input.KeyDown) {
+				b.cam.Orbit3D(0, -0.025)
 			}
 		}
 		// The wheel over the battle viewport is smooth zoom

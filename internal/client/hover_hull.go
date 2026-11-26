@@ -159,6 +159,31 @@ func hullReachAdmits(box hullBox, v frame.UnitView, cam *camera.Camera, px, py i
 		return true
 	}
 	r := box.reach
+	if cam != nil && cam.Is3D() {
+		px, py = px+camera.OriginX, py+camera.OriginY
+		minX, minY := int32(1<<30), int32(1<<30)
+		maxX, maxY := int32(-1<<30), int32(-1<<30)
+		for dx := -1; dx <= 1; dx += 2 {
+			for dy := -1; dy <= 1; dy += 2 {
+				for dz := -1; dz <= 1; dz += 2 {
+					sx, sy := cam.WorldToScreen(v.X.Add(numeric.Fixed(int64(dx)*int64(r))), v.Y.Add(numeric.Fixed(int64(dy)*int64(r))), v.Z.Add(numeric.Fixed(int64(dz)*int64(r))))
+					if sx < minX {
+						minX = sx
+					}
+					if sx > maxX {
+						maxX = sx
+					}
+					if sy < minY {
+						minY = sy
+					}
+					if sy > maxY {
+						maxY = sy
+					}
+				}
+			}
+		}
+		return px >= minX && px <= maxX && py >= minY && py <= maxY
+	}
 	x0, y0 := cam.WorldToScreen(v.X.Sub(r), v.Y.Add(r), v.Z.Sub(r))
 	x1, y1 := cam.WorldToScreen(v.X.Add(r), v.Y.Sub(r), v.Z.Add(r))
 	px, py = px+camera.OriginX, py+camera.OriginY

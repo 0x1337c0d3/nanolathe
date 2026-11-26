@@ -64,6 +64,12 @@ func (b *battleSession) cursorWorld(sx, sy int32) (wx, wy, wz numeric.Fixed) {
 	}
 	// The renderer stores world points at beam position minus OriginX/Y. Restore
 	// those fixed offsets for the camera inverse [03 §2.5].
+	if b.cam.Is3D() && b.sess != nil && b.sess.World != nil {
+		v3 := b.cam.ResolveView3D()
+		ox, oy, oz, dx, dy, dz := v3.ScreenRay(float64(clampedX), float64(clampedY))
+		w := b.sess.World
+		return camera.RaycastHeightfield(w.CellW, w.CellH, w.SeaLevel, w.HeightAt, ox, oy, oz, dx, dy, dz)
+	}
 	fx, fz := b.cam.ScreenToWorld(clampedX+camera.OriginX, clampedY+camera.OriginY)
 	if b.sess == nil {
 		return fx, 0, fz

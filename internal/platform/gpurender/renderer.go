@@ -221,6 +221,8 @@ type Renderer struct {
 	placeWorkers int
 	// spans is the device draws' vertex-slice marks (schedule.go).
 	spans deviceSpans
+	// s3d holds the experimental full-3D terrain/model/water pass state.
+	s3d scene3DState
 }
 
 // surfaceUpload is one indexed-surface upload slot: the scene atlas region its
@@ -322,6 +324,7 @@ func NewChecked(pal *palette.Tables, w, h int) (*Renderer, error) {
 	compile(&r.ground.shader, newGroundLightShader)
 	compile(&r.ground.resolveShader, newGroundResolveShader)
 	compile(&r.ground.clearShader, newGroundClearShader)
+	compile(&r.s3d.shader, newScene3DShader)
 	if err := r.initModelDirect(); err != nil && firstErr == nil {
 		firstErr = err
 	}

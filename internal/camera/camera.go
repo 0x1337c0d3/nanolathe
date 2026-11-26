@@ -67,6 +67,10 @@ type Camera struct {
 	// tracked object and the four bookmark slots [07 R-CAM-01 §12]. It is
 	// presentation state; no simulation phase reads it back [I6].
 	Follow FollowState
+
+	// ThreeD holds presentation-only tilted 3D perspective camera state.
+	// Disabled by default; never read by simulation [I6].
+	ThreeD Camera3D
 }
 
 // ChromeInsets are framebuffer pixels covered by the chrome at the battle
@@ -357,6 +361,13 @@ func (c *Camera) Pan(dx, dz int32) { // [07 §10]
 		return
 	}
 	c.fitZoom = fitZoomAnchor{}
+	if c.Is3D() && c.ThreeD.Yaw != 0 {
+		sinY, cosY := mathSinCos(c.ThreeD.Yaw)
+		rx := float64(dx)*cosY - float64(dz)*sinY
+		rz := float64(dx)*sinY + float64(dz)*cosY
+		dx = int32(mathRound(rx))
+		dz = int32(mathRound(rz))
+	}
 	c.X += dx
 	c.Z += dz
 	c.Clamp()
@@ -576,6 +587,9 @@ func (c *Camera) Scroll(setting byte, rawDelta int32, dir Direction) { // [07 §
 // literals at call sites [03 §2.5]. At the native scale the expression reduces
 // to the original integer path exactly.
 func (c *Camera) WorldToScreen(x, y, z numeric.Fixed) (sx, sy int32) { // [03 §2.5]
+	if c.Is3D() {
+		return c.worldToScreen3D(x, y, z)
+	}
 	wx := int32(int64(x) >> 16)
 	wy := int32(int64(y) >> 16)
 	wz := int32(int64(z) >> 16)
@@ -608,6 +622,10 @@ func (c *Camera) WorldToScreen(x, y, z numeric.Fixed) (sx, sy int32) { // [03 §
 // this whole pixel and offset by the half. Presentation only; it never reaches
 // the simulation.
 func (c *Camera) WorldToScreenDoubled(x, y, z numeric.Fixed) (sx2, sy2 int32) {
+	if c.Is3D() {
+		sx, sy := c.worldToScreen3D(x, y, z)
+		return 2 * sx, 2 * sy
+	}
 	n := int64(c.scale().Norm()) // the record step as a half-step count: 2 or 4
 	dx := int64(x) - int64(c.X)<<16
 	dz := 2*int64(z) - int64(y) - 2*(int64(c.Z)<<16)
@@ -635,6 +653,9 @@ func (c *Camera) WorldToScreenDoubled(x, y, z numeric.Fixed) (sx2, sy2 int32) {
 // it is the obvious floor, and ScreenToRecord is the bridge for the pick tests
 // that compare against projected record coordinates (§16.4).
 func (c *Camera) ScreenToWorld(sx, sy int32) (x, z numeric.Fixed) { // [03 §2.5]
+	if c.Is3D() {
+		return c.screenToWorld3D(sx, sy)
+	}
 	zf := c.zoom()
 	if zf == ZoomUnit {
 		wx := int64(sx-OriginX+c.X) << 16
@@ -657,7 +678,7 @@ func (c *Camera) ScreenToWorld(sx, sy int32) (x, z numeric.Fixed) { // [03 §2.5
 // puts both sides in one space at any factor, and at a rest factor it is the
 // identity, so nothing about picking changes there.
 func (c *Camera) ScreenToRecord(sx, sy int32) (int32, int32) {
-	if c == nil {
+	if c == nil || c.Is3D() {
 		return sx, sy
 	}
 	if c.AtRestStep() {

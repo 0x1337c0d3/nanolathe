@@ -257,6 +257,9 @@ func runShot(opts Options, cs *contentSet) error {
 	// the window would (DESIGN_GPU_RENDERER §15). The executor choice is the
 	// same one the capture below installs.
 	shotRenderer := effectiveShotRenderer(opts)
+	if opts.Camera3D && opts.ShotRenderer == "" {
+		shotRenderer = "modern"
+	}
 	// A shared classic/modern recording keeps the fixed retail crop.
 	b.chromeFixed = shotRenderer == "both"
 	cl.SetEnhanced(shotRenderer != "classic")
@@ -332,8 +335,9 @@ func runShot(opts Options, cs *contentSet) error {
 		}
 		// A capture has no motion to smooth, so the factor is taken outright
 		// rather than eased (§16.8).
-		jumpBattleZoom(b, fx, fy, opts.Zoom, modernRenderer(opts))
+		jumpBattleZoom(b, fx, fy, opts.Zoom, modernRenderer(opts) || opts.Camera3D)
 	}
+	applyCamera3DOptions(b.cam, opts)
 
 	// Capture-only held input and a prospective product let reviewers inspect
 	// the same queue overlay and placement adapter as the window (§20).
@@ -536,6 +540,9 @@ func validateShotOptions(opts Options) error {
 		return fmt.Errorf("nanolathe: arrival capture requires --renderer=modern --shot-ticks=0 --shot-arrival-time between 0 and %.2f, without model or profile modes", drawlist.ArrivalCoolingEndSeconds)
 	}
 	shotRenderer := effectiveShotRenderer(opts)
+	if opts.Camera3D && opts.ShotRenderer == "" {
+		shotRenderer = "modern"
+	}
 	if opts.ShotModel != "" {
 		if opts.Shot == "" {
 			return fmt.Errorf("nanolathe: shot model: requires --shot <file.png>")

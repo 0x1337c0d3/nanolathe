@@ -464,6 +464,10 @@ func (c *Client) drawCommittedFrame(cur *frame.Frame, ok bool) {
 }
 
 func (c *Client) drawCommittedWorld(cur *frame.Frame, ok bool) {
+	if c.cam != nil && c.cam.Is3D() {
+		c.drawCommittedWorld3D(cur, ok)
+		return
+	}
 	// The committed tick drives every presentation animator that reads it
 	// directly (nanoframe pulse, nanolathe particles) [03 §5.2][03 §5.5].
 	if cur != nil {

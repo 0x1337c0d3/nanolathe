@@ -116,6 +116,7 @@ type Client struct {
 	// composition storage; fragments are recorded on the recording goroutine.
 	fragmentTransform compiledmodel.Transform
 	fragmentCompose   compiledmodel.ComposeScratch
+	s3d               scene3DScratch
 	// packetHeaders are sameModelPacket's two header copies. Each stage-one
 	// worker compares through its own client copy.
 	packetHeaders [2]drawlist.ModelGeometry

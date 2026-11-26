@@ -555,9 +555,31 @@ func (b *battleSession) handleBattleShortcuts(in *input.State, cl *client.Client
 	// executors. Both are presentation-only — the simulation cannot tell which
 	// scale or which executor is active [I6].
 	if !ctrlHeld && kbd.KeyDown(input.KeyF9) {
-		// Modern returns to the saved combat view on the second press; legacy
-		// controls retain their presets and Community uses its megamap.
-		b.toggleViewScale(cl.Enhanced())
+		if kbd.HasShift() {
+			b.toggleCamera3D(cl)
+		} else {
+			// Modern returns to the saved combat view on the second press; legacy
+			// controls retain their presets and Community uses its megamap.
+			b.toggleViewScale(cl.Enhanced())
+		}
+	}
+	if !ctrlHeld && kbd.KeyDown(input.KeyV) {
+		if kbd.KeyHeld(input.KeyAlt) && b.cam != nil && b.cam.Is3D() {
+			b.cam.ThreeD.RevealTerrain = !b.cam.ThreeD.RevealTerrain
+		} else if !kbd.KeyHeld(input.KeyAlt) {
+			b.toggleCamera3D(cl)
+		}
+	}
+	if b.cam != nil && b.cam.Is3D() && !ctrlHeld {
+		if kbd.KeyDown(input.KeyHome) {
+			b.cam.Reset3DAngles()
+		}
+		if kbd.KeyDown(input.KeyPrior) {
+			b.cam.Orbit3D(0, 0.08)
+		}
+		if kbd.KeyDown(input.KeyNext) {
+			b.cam.Orbit3D(0, -0.08)
+		}
 	}
 	if !ctrlHeld && kbd.KeyDown(input.KeyF10) {
 		requestRendererToggle(cl)
