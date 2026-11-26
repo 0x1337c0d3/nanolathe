@@ -160,6 +160,9 @@ func (c *Camera) MinZoom() Zoom {
 	if c == nil {
 		return ZoomFloor
 	}
+	if c.Is3D() {
+		return c.minZoom3D()
+	}
 	left, top, bottom := c.ChromeInset()
 	viewW := c.ViewW - left
 	viewH := c.ViewH - top - bottom

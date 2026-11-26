@@ -381,6 +381,10 @@ func (c *Camera) Clamp() {
 	if c == nil {
 		return
 	}
+	if c.Is3D() {
+		c.clamp3D()
+		return
+	}
 	spanW, spanH := c.BattleView()
 	leadX, _, leadZ, _ := c.clampInsets()
 	if !c.ViewportZoomFloor && c.Zoom > 0 {
@@ -401,6 +405,10 @@ func (c *Camera) Clamp() {
 // never touches sim.
 func (c *Camera) Drag(dx, dy int32) {
 	if c == nil {
+		return
+	}
+	if c.Is3D() {
+		c.drag3D(dx, dy)
 		return
 	}
 	// screen delta → world delta through the LIVE factor, truncated toward zero
@@ -483,6 +491,10 @@ func (c *Camera) TacticalAtFloor() bool {
 // setZoomAboutRaw is SetZoomAbout without the map-derived floor, so explicit
 // steps remain reachable even under the legacy viewport-filling floor.
 func (c *Camera) setZoomAboutRaw(mx, my int32, newZ Zoom) {
+	if c.Is3D() {
+		c.setZoomAbout3D(mx, my, newZ)
+		return
+	}
 	oldZ := c.zoom()
 	view := c.PresentationView()
 	newZ = newZ.Norm()

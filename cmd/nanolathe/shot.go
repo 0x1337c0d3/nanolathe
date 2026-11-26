@@ -326,6 +326,10 @@ func runShot(opts Options, cs *contentSet) error {
 	// The view scale is presentation-only [F-P1-008]; it is applied after the
 	// ticks so the simulation is identical to a native capture of the same seed
 	// (DESIGN_GPU_RENDERER §14.1).
+	if opts.Camera3D && b.cam != nil {
+		b.cam.ThreeD.Enabled = true
+		b.placeEntryCamera(shotW, shotH)
+	}
 	if opts.Zoom != 0 && opts.Zoom != camera.ZoomUnit && b.cam != nil {
 		fx, fy := int32(shotW/2), int32(shotH/2)
 		if opts.ShotFocus != "" {
@@ -338,6 +342,7 @@ func runShot(opts Options, cs *contentSet) error {
 		jumpBattleZoom(b, fx, fy, opts.Zoom, modernRenderer(opts) || opts.Camera3D)
 	}
 	applyCamera3DOptions(b.cam, opts)
+	b.syncCamera3DFocus()
 
 	// Capture-only held input and a prospective product let reviewers inspect
 	// the same queue overlay and placement adapter as the window (§20).

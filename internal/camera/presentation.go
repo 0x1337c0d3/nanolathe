@@ -119,6 +119,9 @@ func (c *Camera) setBoundedPresentationView(v PresentationView) {
 }
 
 func (c *Camera) boundedPresentationView(v PresentationView) PresentationView {
+	if c.Is3D() {
+		return c.boundedPresentationView3D(v)
+	}
 	left, top, bottom := c.ChromeInset()
 	v.X = clampPresentationAxis(v.X, c.MapW, c.ViewW-left, left, v.Factor)
 	v.Z = clampPresentationAxis(v.Z, c.MapH, c.ViewH-top-bottom, top, v.Factor)
@@ -138,7 +141,13 @@ func clampPresentationAxis(origin float64, mapSize, screenSpan, screenLeading in
 // blending endpoints on opposite sides of the fit transition can expose an
 // edge between them (DESIGN_GPU_RENDERER §16.7).
 func (c *Camera) BoundPresentationView(v PresentationView) PresentationView {
-	if c == nil || c.ViewportZoomFloor || c.Zoom <= 0 {
+	if c == nil {
+		return v
+	}
+	if c.Is3D() {
+		return c.boundedPresentationView3D(v)
+	}
+	if c.ViewportZoomFloor || c.Zoom <= 0 {
 		return v
 	}
 	return c.boundedPresentationView(v)

@@ -50,8 +50,10 @@ func (b *battleSession) toggleCamera3D(cl *client.Client) {
 		requestRendererToggle(cl)
 	}
 	b.cam.ThreeD.Enabled = !b.cam.ThreeD.Enabled
+	b.cam.Clamp()
 	b.syncCamera3DFocus()
 	if cl != nil {
+		cl.SnapCameraBlend()
 		cl.BumpPresentationEpoch()
 	}
 }

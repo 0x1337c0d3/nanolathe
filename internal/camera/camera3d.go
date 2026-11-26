@@ -107,6 +107,13 @@ func AutoPitchRad(factor float64) float64 {
 	return deg * math.Pi / 180.0
 }
 
+// refBattleH3D is the reference vertical viewport span (in logical pixels) used
+// to derive the 3D camera's world-space orbit distance at Zoom == 1.0. Keeping
+// world distance independent of physical pixel count means a 5120x2880 5K
+// display frames the same tactical battlefield area as 1080p with 5x sharper
+// detail rather than placing the camera 5x higher into orbit.
+const refBattleH3D = 640.0
+
 // TargetGroundPoint returns the ground focus coordinates (tx, tz) in map-pixel
 // world space at the centre of c's battle viewport for presentation view pv.
 func (c *Camera) TargetGroundPoint(pv PresentationView) (tx, tz float64) {
@@ -202,6 +209,7 @@ func (c *Camera) ResolveView3DAt(pv PresentationView, focusY float64) View3D {
 	fovRad := fovDeg * math.Pi / 180.0
 	halfTan := math.Tan(fovRad * 0.5)
 	focal := (battleH * 0.5) / halfTan
+	refFocal := (refBattleH3D * 0.5) / halfTan
 
 	pitch := AutoPitchRad(effFactor) + c.ThreeD.PitchOffset
 	if c.ThreeD.PitchOverride > 0 {
@@ -217,7 +225,7 @@ func (c *Camera) ResolveView3DAt(pv PresentationView, focusY float64) View3D {
 	right := [3]float64{cosY, 0, sinY}
 	up := [3]float64{sinY * sinP, cosP, -cosY * sinP}
 
-	dist := focal / effFactor
+	dist := refFocal / effFactor
 	if dist < 48 {
 		dist = 48
 	}
@@ -348,4 +356,170 @@ func mathSinCos(rad float64) (float64, float64) {
 
 func mathRound(v float64) float64 {
 	return math.Round(v)
+}
+
+// clamp3D bounds the 3D camera's viewport-centre ground target to [0..MapW] x
+// [0..MapH]. Unlike 2D orthographic clampAxis — whose minimum exceeds maximum
+// whenever the display is wider than the map (e.g. 5120x2880 on a 4096px map),
+// causing Shake(0,0)/Clamp() to ping-pong between -leading and map-view every
+// tick — target-centre bounds satisfy min <= max at every resolution and allow
+// centering on units near any map edge.
+func (c *Camera) clamp3D() {
+	if c == nil {
+		return
+	}
+	spanW, spanH := c.BattleView()
+	leadX, _, leadZ, _ := c.clampInsets()
+	halfX := leadX + spanW/2
+	halfZ := leadZ + spanH/2
+	mapW := max(c.MapW, 0)
+	mapH := max(c.MapH, 0)
+
+	if !c.ViewportZoomFloor && c.Zoom > 0 {
+		view := c.boundedPresentationView3D(c.PresentationView())
+		c.setBoundedPresentationView(PresentationView{X: float64(c.X), Z: float64(c.Z), Factor: view.Factor})
+		c.zoomView = view
+		return
+	}
+	c.X = clampInt32(c.X, -halfX, mapW-halfX)
+	c.Z = clampInt32(c.Z, -halfZ, mapH-halfZ)
+}
+
+// setZoomAbout3D zooms in 3D perspective while keeping the ground point on
+// plane Y = FocusY under beam pixel (mx, my) stationary across both the new
+// orbit distance and the automatic BAR-style pitch curve, at any display size.
+func (c *Camera) setZoomAbout3D(mx, my int32, newZ Zoom) {
+	if c == nil {
+		return
+	}
+	newZ = newZ.Norm()
+	focusY := c.ThreeD.FocusY
+	sx := float64(mx - OriginX)
+	sy := float64(my - OriginY)
+
+	oldView := c.ResolveView3D()
+	anchorX, anchorZ := oldView.IntersectPlaneY(sx, sy, focusY)
+	maxReach := math.Hypot(oldView.Eye[0]-oldView.Target[0], oldView.Eye[2]-oldView.Target[2])*2.25 + 1024
+	dxA := anchorX - oldView.Target[0]
+	dzA := anchorZ - oldView.Target[2]
+	if d := math.Hypot(dxA, dzA); d > maxReach && d > 0 {
+		scale := maxReach / d
+		anchorX = oldView.Target[0] + dxA*scale
+		anchorZ = oldView.Target[2] + dzA*scale
+	}
+
+	c.Zoom = newZ
+	c.Scale = newZ.Step()
+	f := newZ.Float()
+
+	left, top, bottom := c.ChromeInset()
+	vw, vh := c.ViewW, c.ViewH
+	if vw <= 0 {
+		vw = 640
+	}
+	if vh <= 0 {
+		vh = 480
+	}
+	clipBot := vh - bottom
+	if clipBot <= top {
+		clipBot = vh
+	}
+	centerX := float64(left) + float64(max(vw-left, 1))*0.5
+	centerY := float64(top) + float64(max(clipBot-top, 1))*0.5
+
+	probePV := PresentationView{
+		X:      oldView.Target[0] - centerX/f,
+		Z:      oldView.Target[2] - centerY/f,
+		Factor: f,
+	}
+	probeView := c.ResolveView3DAt(probePV, focusY)
+	hitX, hitZ := probeView.IntersectPlaneY(sx, sy, focusY)
+	dxH := hitX - probeView.Target[0]
+	dzH := hitZ - probeView.Target[2]
+	maxHit := math.Hypot(probeView.Eye[0]-probeView.Target[0], probeView.Eye[2]-probeView.Target[2])*2.25 + 1024
+	if d := math.Hypot(dxH, dzH); d > maxHit && d > 0 {
+		scale := maxHit / d
+		hitX = probeView.Target[0] + dxH*scale
+		hitZ = probeView.Target[2] + dzH*scale
+	}
+
+	newTargetX := oldView.Target[0] + (anchorX - hitX)
+	newTargetZ := oldView.Target[2] + (anchorZ - hitZ)
+	nextPV := PresentationView{
+		X:      newTargetX - centerX/f,
+		Z:      newTargetZ - centerY/f,
+		Factor: f,
+	}
+	c.setBoundedPresentationView(nextPV)
+	c.fitZoom = fitZoomAnchor{view: c.zoomView}
+}
+
+func (c *Camera) boundedPresentationView3D(v PresentationView) PresentationView {
+	if c == nil {
+		return v
+	}
+	factor := v.Factor
+	if factor <= 0 {
+		factor = 1
+	}
+	left, top, bottom := c.ChromeInset()
+	vw, vh := c.ViewW, c.ViewH
+	if vw <= 0 {
+		vw = 640
+	}
+	if vh <= 0 {
+		vh = 480
+	}
+	clipBot := vh - bottom
+	if clipBot <= top {
+		clipBot = vh
+	}
+	centerX := (float64(left) + float64(max(vw-left, 1))*0.5) / factor
+	centerY := (float64(top) + float64(max(clipBot-top, 1))*0.5) / factor
+	v.X = clampFloat64(v.X, -centerX, float64(max(c.MapW, 0))-centerX)
+	v.Z = clampFloat64(v.Z, -centerY, float64(max(c.MapH, 0))-centerY)
+	return v
+}
+
+func (c *Camera) minZoom3D() Zoom {
+	if c == nil {
+		return ZoomFloor
+	}
+	left, top, bottom := c.ChromeInset()
+	battleW := max(c.ViewW-left, 1)
+	battleH := max(c.ViewH-top-bottom, 1)
+	refH := int32(refBattleH3D)
+	refW := max(int32(math.Round(float64(battleW)*refBattleH3D/float64(battleH))), 1)
+	// Allow zooming slightly further out (1.25x margin) so the tilted 3D tabletop
+	// slab and borders fit comfortably inside the frame.
+	return MinZoomFor(refW, refH, c.MapW*5/4, c.MapH*5/4)
+}
+
+func (c *Camera) drag3D(dx, dy int32) {
+	if c == nil {
+		return
+	}
+	_, top, bottom := c.ChromeInset()
+	battleH := float64(max(c.ViewH-top-bottom, 1))
+	eff := c.zoom().Float()
+	if c.ThreeD.ExtraZoom > 0 {
+		eff *= c.ThreeD.ExtraZoom
+	}
+	pxPerWorld := eff * (battleH / refBattleH3D)
+	if pxPerWorld <= 1e-4 {
+		pxPerWorld = 1
+	}
+	wx := int32(math.Round(float64(dx) / pxPerWorld))
+	wz := int32(math.Round(float64(dy) / pxPerWorld))
+	c.Pan(-wx, -wz)
+}
+
+func clampInt32(v, lo, hi int32) int32 {
+	if v < lo {
+		return lo
+	}
+	if v > hi {
+		return hi
+	}
+	return v
 }

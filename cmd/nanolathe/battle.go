@@ -726,6 +726,9 @@ func composeBattleEntryDetachedWithModels(sess *session.Session, cat *content.Ca
 	// origin alone. A campaign without a start-position special keeps (0, 0)
 	// as both origins [08 "Campaign camera"].
 	cam.JumpTo(0, 0)
+	if shell != nil && shell.opts.Camera3D {
+		cam.ThreeD.Enabled = true
+	}
 	if savedCamera != nil {
 		applyRetailSavedCamera(cam, savedCamera)
 	} else {
