@@ -203,6 +203,9 @@ func TestRS06_FloatAudit(t *testing.T) {
 		"internal/film/text.go":                            true, // offline capture overlay stroke rasterizer, presentation-only, never on a sim path [I2][docs/FILM_CAPTURE.md]
 		"internal/platform/gpurender/glow.go":              true, // the glow stroke's length, presentation-only on the device path, never on a sim path [I2][DESIGN_GPU_RENDERER §19]
 		"internal/platform/screenkit/paint.go":             true, // the Nanolathe screen's soft-disc falloff and control-shape stroke lengths, presentation-only, never on a sim path [I2][DESIGN_INTERFACE_HUD_INPUT §3.17]
+		"internal/camera/camera3d.go":                      true, // Enhanced tilted 3D perspective camera projection and orbit/zoom bounds, presentation-only, never on a sim path [I2][I6]
+		"internal/camera/picking3d.go":                     true, // Enhanced 3D perspective ray-heightfield/sphere picking, presentation-only, narrowed to integer/16.16 before commands [I2][I6]
+		"internal/platform/gpurender/scene3d.go":           true, // Enhanced 3D terrain normals, slopes and perspective clip-space geometry, presentation-only on the device path, never on a sim path [I2][I6]
 	}
 	re := regexp.MustCompile(`math\.(Hypot|Sqrt|Acos)`)
 	err := walkGoFiles(root+"/internal", func(path string, content string) {
