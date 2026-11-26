@@ -27,12 +27,16 @@ func (b *battleSession) resolveChromeScale() {
 	}
 	b.chromeK, b.barOffsetY = 1, 0
 	if b.cl == nil || !b.cl.Enhanced() || b.chromeFixed || b.preview {
+		if b.cl != nil {
+			b.cl.SetCursorScale(1)
+		}
 		return
 	}
 	w, h := b.cl.Size()
 	p := b.hostPreferences()
 	b.chromeK = hud.SurfaceChromeScale(p.UIScale, int32(w), int32(h), settings.MaxChromeScale)
 	b.barOffsetY = int32(h) % b.chromeK
+	b.cl.SetCursorScale(hud.CursorScale(p.CursorScale, int32(h), settings.MaxAutoCursorScale, settings.MaxCursorScale))
 }
 
 // chromeScale is the sidebar magnification resolveChromeScale last fixed.

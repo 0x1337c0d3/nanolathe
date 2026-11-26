@@ -249,7 +249,44 @@ func (r *Renderer) Cursor(cu drawlist.Cursor) {
 	if r == nil || r.surfaces[0] == nil {
 		return
 	}
+	if cu.Scale > 1 {
+		r.drawKeyedScaled(cu.Frame, int(cu.HotX), int(cu.HotY), int(cu.Scale), 0, 0, r.clipW(), r.clipH())
+		return
+	}
 	r.drawKeyed(cu.Frame, int(cu.HotX), int(cu.HotY), 0, 0, r.clipW(), r.clipH())
+}
+
+// drawKeyedScaled magnifies a keyed GAF cursor frame by an integer factor using
+// nearest-neighbour sampling so each authored cursor texel becomes a crisp
+// scale x scale pixel block on high-DPI / 4K / 5K displays.
+func (r *Renderer) drawKeyedScaled(f *formats.GAFFrame, x, y, scale, clipX, clipY, clipW, clipH int) {
+	if f == nil || r.scene2D == nil || scale <= 1 {
+		return
+	}
+	e := r.sceneFrameFor(f)
+	if !e.ok {
+		return
+	}
+	dw, dh := int(f.Width)*scale, int(f.Height)*scale
+	minX, minY := max(clipX, 0), max(clipY, 0)
+	maxX, maxY := min(clipX+clipW, r.clipW()), min(clipY+clipH, r.clipH())
+	dx0, dx1 := max(x, minX), min(x+dw, maxX)
+	dy0, dy1 := max(y, minY), min(y+dh, maxY)
+	if dx0 >= dx1 || dy0 >= dy1 {
+		return
+	}
+	if !r.sched.begin(schedOpaque, dx0, dy0, dx1, dy1, r.sceneImages(e)) {
+		return
+	}
+	invScale := 1.0 / float32(scale)
+	sx0 := float32(e.x) + float32(dx0-x)*invScale
+	sy0 := float32(e.y) + float32(dy0-y)*invScale
+	sx1 := float32(e.x) + float32(dx1-x)*invScale
+	sy1 := float32(e.y) + float32(dy1-y)*invScale
+	r.sched.quad(schedOpaque,
+		float32(dx0), float32(dy0), float32(dx1), float32(dy1),
+		sx0, sy0, sx1, sy1,
+		[4]float32{}, [4]float32{0, 0, 0, sceneOpKeyed})
 }
 
 // spriteClip resolves a recorded Sprite clip into the (x, y, w, h) the byte

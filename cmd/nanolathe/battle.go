@@ -1005,6 +1005,9 @@ func (b *battleSession) teardown(cl *client.Client) {
 	// under its rectangle until `DONE` is clicked [07 §3][07 R-HUD-04 §3].
 	if !b.preview {
 		closeUnitInfo()
+		if cl != nil {
+			cl.SetCursorScale(1)
+		}
 	}
 	if b.sess != nil {
 		// The score teardown also runs for manual exits [08 R-CAMP-01 §7].

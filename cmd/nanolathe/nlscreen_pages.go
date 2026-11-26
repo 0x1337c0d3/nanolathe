@@ -1057,6 +1057,18 @@ func (s *nlScreen) controlCards() []nlCard {
 			scene: func(*nlDraft, int) string { return "controls" },
 		},
 		{
+			key: "cursorscale", label: "Cursor size", pics: []string{"armmark", "armpeep"}, kind: nlHalves,
+			steps: []string{"Auto", "1×", "2×", "3×", "4×", "5×", "6×"},
+			subs:  []string{"Scales up to 4× on 4K/5K", "Native 32px", "2× size", "3× size", "4× size", "5× size", "6× size"},
+			get:   func(d *nlDraft) int { return d.pres.CursorScale },
+			set:   func(d *nlDraft, v int) { d.pres.CursorScale = v },
+			desc: func(*nlDraft, int) string {
+				return "Magnifies the battle cursor in the Enhanced renderer. Auto uses 1× up to 1080p, 2× at 1440p, 3× at 4K and 4× at 5K; 1×–6× picks a fixed size."
+			},
+			scene:    func(*nlDraft, int) string { return "controls" },
+			enhanced: true,
+		},
+		{
 			key: "selection", label: "Selection", pics: []string{"armpw", "armjeth"}, kind: nlHalves,
 			steps: []string{"Retail", "Community", "Zero"}, subs: []string{"Original rules", "Community patch cycling", "TA Zero rules"},
 			get: func(d *nlDraft) int { return d.pres.CommunitySelection },

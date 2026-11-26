@@ -24,6 +24,16 @@ func TestUIScaleNormalize(t *testing.T) {
 	if p.UIScale != MaxChromeScale {
 		t.Fatalf("UIScale 3 normalized to %d, want %d", p.UIScale, MaxChromeScale)
 	}
+	p = Presentation{CursorScale: -2}
+	p.Normalize()
+	if p.CursorScale != CursorScaleAuto {
+		t.Fatalf("CursorScale -2 normalized to %d, want %d", p.CursorScale, CursorScaleAuto)
+	}
+	p = Presentation{CursorScale: 9}
+	p.Normalize()
+	if p.CursorScale != MaxCursorScale {
+		t.Fatalf("CursorScale 9 normalized to %d, want %d", p.CursorScale, MaxCursorScale)
+	}
 }
 
 // Migration is local to each incoming document, before settings layers choose

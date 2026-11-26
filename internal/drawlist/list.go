@@ -641,6 +641,9 @@ const DetailTilePixels = 64 * 64
 type Cursor struct {
 	Frame      *formats.GAFFrame
 	HotX, HotY int32
+	// Scale magnifies the cursor by an integer factor in the Enhanced executor
+	// (0 or 1 draws native 1x).
+	Scale int32
 	// CenterOnPointer is Nanolathe's host presentation choice for the build
 	// placement reticle. Late positioning must preserve the same anchor.
 	CenterOnPointer bool
@@ -900,10 +903,11 @@ func (l *List) PositionCursor(x, y int) {
 		if cu.Frame == nil || cu.Pinned {
 			continue
 		}
-		hx, hy := render.CursorHotspot(cu.Frame, x, y)
+		scale := max(int(cu.Scale), 1)
+		hx, hy := render.CursorHotspotScaled(cu.Frame, x, y, scale)
 		if cu.CenterOnPointer {
-			hx = x - (int(cu.Frame.Width)-1)/2
-			hy = y - (int(cu.Frame.Height)-1)/2
+			hx = x - (int(cu.Frame.Width)*scale-1)/2
+			hy = y - (int(cu.Frame.Height)*scale-1)/2
 		}
 		cu.HotX, cu.HotY = int32(hx), int32(hy)
 	}

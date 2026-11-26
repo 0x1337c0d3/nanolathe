@@ -522,7 +522,8 @@ type Client struct {
 	featureLayers featureLayerState
 
 	// Software cursor, drawn last over the composed surface [07 §8].
-	cursors *Cursors
+	cursors     *Cursors
+	cursorScale int32
 	// cursorPinned records that this frame's recording drew the build
 	// placement ghost, so its cursor keeps the host-step position through
 	// Modern late positioning (PinCursorToRecord). composeIndexed clears it.

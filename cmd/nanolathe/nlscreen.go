@@ -1705,6 +1705,9 @@ func (s *nlScreen) drawPointer(screen *ebiten.Image, now time.Time) {
 	}
 	x, y := ebiten.CursorPosition()
 	k := max(1, math.Round(2*s.u()))
+	if s.draft.pres.CursorScale > 0 && s.draft.pres.Renderer != "classic" {
+		k = float64(s.draft.pres.CursorScale)
+	}
 	r := nlPointerRect(f, x, y, k)
 	clip := image.Rect(int(r.X), int(r.Y), int(r.X+r.W), int(r.Y+r.H)).Intersect(screen.Bounds())
 	if clip.Empty() {

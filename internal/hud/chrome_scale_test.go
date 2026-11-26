@@ -40,3 +40,22 @@ func TestSurfaceChromeScale(t *testing.T) {
 		}
 	}
 }
+
+func TestCursorScale(t *testing.T) {
+	cases := []struct {
+		pref    int
+		screenH int32
+		want    int32
+	}{
+		{0, 480, 1}, {0, 1080, 1}, {0, 1439, 1},
+		{0, 1440, 2}, {0, 2159, 2},
+		{0, 2160, 3}, {0, 2879, 3},
+		{0, 2880, 4}, {0, 4320, 4},
+		{1, 2880, 1}, {5, 2880, 5}, {6, 2880, 6}, {9, 2880, 6},
+	}
+	for _, c := range cases {
+		if got := CursorScale(c.pref, c.screenH, 4, 6); got != c.want {
+			t.Errorf("CursorScale(%d, %d, 4, 6) = %d, want %d", c.pref, c.screenH, got, c.want)
+		}
+	}
+}

@@ -4,6 +4,7 @@ import (
 	"reflect"
 	"testing"
 
+	"github.com/nanolathe-gg/nanolathe/internal/drawlist"
 	"github.com/nanolathe-gg/nanolathe/internal/input"
 	"github.com/nanolathe-gg/nanolathe/internal/render"
 )
@@ -152,5 +153,49 @@ func TestPresentationCursorCaptureAndRestore(t *testing.T) {
 	list.Replay(classicSink{c: c})
 	if c.indexed[3*8+2] != 19 || c.indexed[6*8+6] == 19 {
 		t.Fatal("late positioning replaced the capture-release restore position")
+	}
+}
+
+type cursorScaleCapture struct {
+	scaleCapture
+	cursors []drawlist.Cursor
+}
+
+func (s *cursorScaleCapture) Cursor(cu drawlist.Cursor) { s.cursors = append(s.cursors, cu) }
+
+func TestEnhancedCursorScaleAndScaledHotspot(t *testing.T) {
+	c := placementCursorFixture(t, render.CursorTooFar) // 29x29, XOffset=14, YOffset=14
+	c.SetEnhanced(true)
+	c.SetCursorScale(4)
+	c.in.UpdatePointerMotion(input.PointerEvent{X: 200, Y: 150})
+	c.in.PublishPointer()
+
+	list := c.RecordModernFrame()
+	var capSink cursorScaleCapture
+	list.Replay(&capSink)
+	if len(capSink.cursors) != 1 {
+		t.Fatalf("recorded %d cursors, want 1", len(capSink.cursors))
+	}
+	cu := capSink.cursors[0]
+	if cu.Scale != 4 || cu.HotX != 200-14*4 || cu.HotY != 150-14*4 {
+		t.Fatalf("scaled cursor = %+v, want Scale=4 Hot=(%d,%d)", cu, 200-14*4, 150-14*4)
+	}
+
+	// Late host positioning keeps the 4x scaled hotspot aligned on the new pointer.
+	c.PositionPresentationCursor(list, 300, 220)
+	capSink.cursors = nil
+	list.Replay(&capSink)
+	cu = capSink.cursors[0]
+	if cu.HotX != 300-14*4 || cu.HotY != 220-14*4 {
+		t.Fatalf("late scaled cursor Hot=(%d,%d), want (%d,%d)", cu.HotX, cu.HotY, 300-14*4, 220-14*4)
+	}
+
+	// Classic mode (!Enhanced) always records Scale=1.
+	c.SetEnhanced(false)
+	list = c.RecordModernFrame()
+	capSink.cursors = nil
+	list.Replay(&capSink)
+	if capSink.cursors[0].Scale != 1 || capSink.cursors[0].HotX != 200-14 {
+		t.Fatalf("classic cursor = %+v, want Scale=1 HotX=%d", capSink.cursors[0], 200-14)
 	}
 }

@@ -172,6 +172,22 @@ func (c *Client) SetCursors(cs *Cursors) {
 // Cursors returns the installed software cursor, or nil.
 func (c *Client) Cursors() *Cursors { return c.cursors }
 
+// SetCursorScale sets the Enhanced battle software cursor integer magnification
+// factor (<=1 draws native 1x). Call at a joined host boundary (PrepareUI or
+// teardown), never during speculative recording.
+func (c *Client) SetCursorScale(scale int32) {
+	if c == nil {
+		return
+	}
+	scale = max(scale, 1)
+	if c.cursorScale == scale {
+		return
+	}
+	c.cursorScale = scale
+	c.pausedWorldRevision++
+	c.BumpPresentationEpoch()
+}
+
 // PinCursorToRecord keeps the cursor recorded in this frame at its host-step
 // pointer through Modern late positioning (PositionPresentationCursor). The
 // battle shell calls it when it draws the build placement ghost: the ghost was
@@ -215,16 +231,20 @@ func (c *Client) drawCursor() {
 	if c.cursorRestorePending {
 		mouse.X, mouse.Y = c.cursorRestoreX, c.cursorRestoreY
 	}
-	x, y := render.CursorHotspot(f, int(mouse.X), int(mouse.Y))
+	scale := 1
+	if c.enhanced && c.cursorScale > 1 {
+		scale = int(c.cursorScale)
+	}
+	x, y := render.CursorHotspotScaled(f, int(mouse.X), int(mouse.Y), scale)
 	centerOnPointer := c.cursors.Index() == render.CursorFindSite
 	if centerOnPointer {
 		// Nanolathe host presentation policy: centre the placement reticle on
 		// the pointer that resolves the build site. The authored hotspot
 		// places this one shape down-right of that point [03 R-FX-01 §5].
-		x = int(mouse.X) - (int(f.Width)-1)/2
-		y = int(mouse.Y) - (int(f.Height)-1)/2
+		x = int(mouse.X) - (int(f.Width)*scale-1)/2
+		y = int(mouse.Y) - (int(f.Height)*scale-1)/2
 	}
 	// Record then execute inline: classicSink.Cursor runs the same UIBlit at the
 	// hotspot-resolved origin this used to call directly [07 §8].
-	c.emitCursor(drawlist.Cursor{Frame: f, HotX: int32(x), HotY: int32(y), CenterOnPointer: centerOnPointer, Pinned: c.cursorPinned})
+	c.emitCursor(drawlist.Cursor{Frame: f, HotX: int32(x), HotY: int32(y), Scale: int32(scale), CenterOnPointer: centerOnPointer, Pinned: c.cursorPinned})
 }

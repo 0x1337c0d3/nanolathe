@@ -36,3 +36,14 @@ func SurfaceChromeScale(pref int, screenW, screenH, maxScale int32) int32 {
 	}
 	return k
 }
+
+// CursorScale resolves a cursor scale preference — zero for Auto, otherwise an
+// explicit factor up to maxScale — against a battle surface screenH rows tall.
+// Auto uses ChromeScale bounded by maxAuto (1x below 1440 rows, 2x at 1440p,
+// 3x at 4K 2160p, 4x at 5K 2880p).
+func CursorScale(pref int, screenH, maxAuto, maxScale int32) int32 {
+	if pref > 0 {
+		return max(min(int32(pref), maxScale), 1)
+	}
+	return ChromeScale(0, screenH, min(maxAuto, maxScale))
+}

@@ -1,6 +1,7 @@
 package main
 
 import (
+	"path/filepath"
 	"testing"
 
 	"github.com/nanolathe-gg/nanolathe/internal/camera"
@@ -135,5 +136,70 @@ func TestChromeScalePreparesFirstFrameAndAutoResize(t *testing.T) {
 	b.cl.BeginPresentationFrame()
 	if b.cam.Chrome != (camera.ChromeInsets{}) || h.chromeScale != 1 {
 		t.Fatal("Classic retained magnified chrome")
+	}
+}
+
+func TestBattleCursorScaleAutoAndExplicitAt5K(t *testing.T) {
+	cs, err := openContent(Options{Root: probeRetail(t)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer cs.Close()
+	cursors, err := client.LoadCursors(cs.fs)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	b := chromeCameraFixture(t, 5120, 2880)
+	cl := b.cl
+	cl.SetCursors(cursors)
+	b.hostPresentation.CursorScale = settings.CursorScaleAuto
+	cl.BeginPresentationFrame()
+
+	var col placementCursorCollector
+	cl.RecordModernFrame().Replay(&col)
+	if len(col.cursors) != 1 || col.cursors[0].Scale != 4 {
+		t.Fatalf("5K Auto cursor = %+v, want Scale=4", col.cursors)
+	}
+
+	b.hostPresentation.CursorScale = 6
+	cl.BeginPresentationFrame()
+	col.cursors = nil
+	cl.RecordModernFrame().Replay(&col)
+	if len(col.cursors) != 1 || col.cursors[0].Scale != 6 {
+		t.Fatalf("5K explicit 6x cursor = %+v, want Scale=6", col.cursors)
+	}
+
+	// Battle teardown resets cursor scale to 1x for 640x480 frontend menus.
+	b.teardown(cl)
+	cl.SetUIStage(nil)
+	col.cursors = nil
+	cl.RecordModernFrame().Replay(&col)
+	if len(col.cursors) != 1 || col.cursors[0].Scale != 1 {
+		t.Fatalf("post-teardown cursor = %+v, want Scale=1", col.cursors)
+	}
+
+	// Controls -> Mouse -> Cursor size persists through Nanolathe screen Apply.
+	t.Setenv(settings.EnvPath, filepath.Join(t.TempDir(), "settings.json"))
+	g, s := settingsRegressionScreen(nil, settings.Defaults())
+	g.settingsWritable = true
+	var cursorCard *nlCard
+	for _, c := range s.controlRows() {
+		if c.key == "cursorscale" {
+			cursorCard = c
+			break
+		}
+	}
+	if cursorCard == nil {
+		t.Fatal("missing cursorscale row on Controls -> Mouse")
+	}
+	s.setCard(*cursorCard, 5)
+	s.apply()
+	loaded, err := settings.Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if loaded.Presentation.CursorScale != 5 || g.presentation.CursorScale != 5 {
+		t.Fatalf("saved CursorScale = %d (shell %d), want 5", loaded.Presentation.CursorScale, g.presentation.CursorScale)
 	}
 }

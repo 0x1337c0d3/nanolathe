@@ -333,6 +333,19 @@ func CursorHotspot(f *formats.GAFFrame, x, y int) (int, int) {
 	return x - int(f.XOffset), y - int(f.YOffset)
 }
 
+// CursorHotspotScaled returns the top-left blit origin for a cursor frame
+// magnified by an integer scale factor while keeping its authored hotspot on
+// pointer (x, y).
+func CursorHotspotScaled(f *formats.GAFFrame, x, y, scale int) (int, int) {
+	if scale <= 1 {
+		return CursorHotspot(f, x, y)
+	}
+	if f == nil {
+		return x, y
+	}
+	return x - int(f.XOffset)*scale, y - int(f.YOffset)*scale
+}
+
 // Interface cursor sequences use a scaled wall-clock delta; registered model
 // textures use the simulation-tick walker [03 §4.4]. Re-selecting the shape
 // already shown does not restart it, because the index writer checks for a

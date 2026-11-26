@@ -696,10 +696,13 @@ const (
 	RadarDotsAttackable = 2
 )
 
-// Chrome scale preferences (DESIGN_INTERFACE_HUD_INPUT "Modern UI scale").
+// Chrome and cursor scale preferences (DESIGN_INTERFACE_HUD_INPUT "Modern UI scale").
 const (
-	ChromeScaleAuto = 0
-	MaxChromeScale  = 2
+	ChromeScaleAuto    = 0
+	MaxChromeScale     = 2
+	CursorScaleAuto    = 0
+	MaxAutoCursorScale = 4
+	MaxCursorScale     = 6
 )
 
 // Periodic autosave interval preferences, in minutes of game time
@@ -757,6 +760,10 @@ type Presentation struct {
 	// UI scale"): ChromeScaleAuto, the default, follows the window height; 1
 	// to MaxChromeScale is fixed.
 	UIScale int `json:"uiScale"`
+	// CursorScale magnifies the Enhanced battle software cursor: CursorScaleAuto
+	// (0) scales proportionally from 1440 rows up to MaxAutoCursorScale (4x at
+	// 5K 2880p); 1 to MaxCursorScale chooses an explicit integer factor.
+	CursorScale int `json:"cursorScale"`
 	// LegacySidebarScale keeps the retired key in the schema used to validate
 	// mod configs. UnmarshalJSON migrates it before decoding, and Normalize
 	// clears it, so ordinary settings never retain or write the retired key.
@@ -951,6 +958,10 @@ func (p *Presentation) Normalize() {
 		p.UIScale = ChromeScaleAuto
 	}
 	p.UIScale = min(p.UIScale, MaxChromeScale)
+	if p.CursorScale < CursorScaleAuto {
+		p.CursorScale = CursorScaleAuto
+	}
+	p.CursorScale = min(p.CursorScale, MaxCursorScale)
 	if p.AutosaveMinutes < AutosaveOff {
 		p.AutosaveMinutes = DefaultAutosaveMinutes
 	}
