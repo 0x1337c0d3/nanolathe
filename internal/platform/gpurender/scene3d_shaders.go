@@ -135,6 +135,39 @@ func sampleTerrainFiltered(mapUV vec2, gridW, gridH float) vec3 {
 	return mix(mix(c00, c10, f.x), mix(c01, c11, f.x), f.y)
 }
 
+// sampleCliffTriplanar samples within the local 32x32 TNT tile using world
+// elevation wy to wrap vertical rock grain across steep cliff faces, eliminating
+// top-down UV smearing while keeping the map's exact authored biome palette.
+func sampleCliffTriplanar(mapUV vec2, wy, gridW, gridH float) vec3 {
+	maxX := max(gridW*32.0-1.0, 0.0)
+	maxZ := max(gridH*32.0-1.0, 0.0)
+	px := abs(mapUV.x)
+	pz := abs(mapUV.y)
+	cx := clamp(floor(px), 0.0, maxX)
+	cz := clamp(floor(pz), 0.0, maxZ)
+	tx := floor(cx / 32.0)
+	tz := floor(cz / 32.0)
+	cell := mapGridFetch(tx, tz, gridW, gridH)
+	col := floor(cell.r*255.0 + 0.5)
+	row := floor(cell.g*255.0 + 0.5)
+
+	// Two orthogonal side-planar intra-tile projections (XY and ZY planes),
+	// kept strictly inside [1..30] of the local tile so neighbor tiles never bleed.
+	ux := 1.0 + fract((px*0.03125)+(wy*0.015))*29.0
+	vy := 1.0 + fract((wy*0.046875)+sin(px*0.06)*0.08)*29.0
+	uz := 1.0 + fract((pz*0.03125)-(wy*0.015))*29.0
+
+	idxXY := floor(imageSrc3AtFromSrc0Pos(imageSrc0Origin()+vec2(col*tileStride3D+tilePad3D+floor(ux)+0.5, row*tileStride3D+tilePad3D+floor(vy)+0.5)).r*255.0 + 0.5)
+	idxZY := floor(imageSrc3AtFromSrc0Pos(imageSrc0Origin()+vec2(col*tileStride3D+tilePad3D+floor(uz)+0.5, row*tileStride3D+tilePad3D+floor(vy)+0.5)).r*255.0 + 0.5)
+	rockRGB := 0.5 * (pal3D(idxXY) + pal3D(idxZY))
+
+	// Crisp sedimentary cliff strata + vertical fracture micro-relief.
+	warp := sin(px*0.045+pz*0.041) * 2.2
+	strata := 0.87 + 0.13*sin(wy*0.58+warp)
+	fissure := 0.92 + 0.08*sin(px*0.37+wy*0.18)*cos(pz*0.35-wy*0.21)
+	return rockRGB * strata * fissure
+}
+
 func Fragment(dstPos vec4, srcPos vec2, color vec4, custom vec4) vec4 {
 	op := int(floor(custom.w + 0.5))
 
@@ -150,6 +183,13 @@ func Fragment(dstPos vec4, srcPos vec2, color vec4, custom vec4) vec4 {
 
 	if op == ` + fmt.Sprint(op3DTerrain) + ` {
 		rgb := sampleTerrainFiltered(mapUV, gridW, gridH)
+		wy := custom.x / invZ
+		slope := clamp(custom.y/invZ, 0.0, 1.0)
+		if slope > 0.12 {
+			cliffW := smoothstep(0.15, 0.78, slope)
+			cliffRGB := sampleCliffTriplanar(mapUV, wy, gridW, gridH)
+			rgb = mix(rgb, cliffRGB, cliffW*0.72)
+		}
 		shade := color.r / invZ
 		// Darken deep underwater TNT tiles smoothly so repeating 32x32 water-tile
 		// highlights fade into deep ocean abyss beneath the translucent water plane.

@@ -163,6 +163,73 @@ func (c *Client) DrawMinimapViewportRect(dst hud.Rect, marker hud.Rect, color by
 	c.emitPoints(off, drawlist.PointPlain)
 }
 
+// DrawMinimapViewportQuad strokes a 4-corner 3D camera frustum trapezoid over
+// the radar surface, clipped to dst and thickened by thickness pixels for
+// scaled chrome.
+func (c *Client) DrawMinimapViewportQuad(dst hud.Rect, quad [4][2]int32, thickness int32, color byte) {
+	if c == nil {
+		return
+	}
+	dl, dt, dr, db := dst.Ordered()
+	if dr < dl || db < dt {
+		return
+	}
+	if thickness < 1 {
+		thickness = 1
+	}
+	off := len(c.pointArena)
+	plot := func(px, py int32) {
+		for ty := int32(0); ty < thickness; ty++ {
+			y := py + ty
+			if y < dt || y > db {
+				continue
+			}
+			for tx := int32(0); tx < thickness; tx++ {
+				x := px + tx
+				if x >= dl && x <= dr {
+					c.appendMinimapPoint(x, y, color)
+				}
+			}
+		}
+	}
+	for edge := 0; edge < 4; edge++ {
+		ax, ay := quad[edge][0], quad[edge][1]
+		bx, by := quad[(edge+1)&3][0], quad[(edge+1)&3][1]
+		// Clamp wildly out-of-bounds endpoints gently before Bresenham so even
+		// extreme zooms complete in a couple hundred steps.
+		ax = max(dl-512, min(dr+512, ax))
+		ay = max(dt-512, min(db+512, ay))
+		bx = max(dl-512, min(dr+512, bx))
+		by = max(dt-512, min(db+512, by))
+		dx := numeric.Abs(bx - ax)
+		dy := numeric.Abs(by - ay)
+		sx, sy := int32(1), int32(1)
+		if ax > bx {
+			sx = -1
+		}
+		if ay > by {
+			sy = -1
+		}
+		err := dx - dy
+		for steps := 0; steps < 2048; steps++ {
+			plot(ax, ay)
+			if ax == bx && ay == by {
+				break
+			}
+			e2 := 2 * err
+			if e2 > -dy {
+				err -= dy
+				ax += sx
+			}
+			if e2 < dx {
+				err += dx
+				ay += sy
+			}
+		}
+	}
+	c.emitPoints(off, drawlist.PointPlain)
+}
+
 // DrawMinimapEntryMarker draws an outlined triangle pointing inward from the
 // announced entry at canonical canvas x,y. Bearing points from the base toward
 // the entry (east at zero, south at a quarter turn). Fit the whole marker into

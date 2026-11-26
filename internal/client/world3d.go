@@ -100,6 +100,9 @@ func (c *Client) drawCommittedWorld3D(cur *frame.Frame, ok bool) {
 	// 4. Debris, shatter fragments, explosions, and smoke/flame/nano strips.
 	c.collectEffectsAndStrips3D(cur, &view)
 
+	// 5. Armed 3D build-placement ghost, Shift-queued sites, and terrain-draped range rings.
+	c.collectOverlay3D(cur, &view)
+
 	packet := drawlist.Scene3D{
 		Terrain:    c.terrain,
 		Detail:     c.detailTiles(),

@@ -281,6 +281,11 @@ func (b *battleSession) drawBuildGhost(c *client.Client) {
 	// cursor ahead of the ghost while the mouse sweeps (DESIGN_INTERFACE_HUD_INPUT,
 	// placement feedback).
 	c.PinCursorToRecord()
+	if b.cam.Is3D() {
+		// Scene3D renders the translucent 3DO model ghost and 3D terrain-draped
+		// footprint border directly in world space.
+		return
+	}
 	l, t, r, btm := b.placementRect()
 	col := c.GUIColor(hud.GhostColorIllegal)
 	if b.battleState().Input.BuildOK {

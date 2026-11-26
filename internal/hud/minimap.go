@@ -111,3 +111,62 @@ func MinimapViewportRect(cam *camera.Camera, m camera.Minimap, playW, playH int3
 	}
 	return r, true
 }
+
+// MinimapViewportQuad3D projects the tilted 3D camera frustum's four battle
+// viewport corners onto the focus ground plane and maps them to minimap display
+// coordinates (top-left, top-right, bottom-right, bottom-left). Under tilted
+// perspective this forms a trapezoid whose wide edge faces the camera's look
+// direction and rotates smoothly with Yaw.
+func MinimapViewportQuad3D(cam *camera.Camera, m camera.Minimap, playW, playH int32, dst Rect) ([4][2]int32, bool) {
+	var out [4][2]int32
+	if cam == nil || !cam.Is3D() || m.W <= 0 || m.H <= 0 || playW <= 0 || playH <= 0 {
+		return out, false
+	}
+	hl, ht, hr, hb := dst.Ordered()
+	dw, dh := hr-hl+1, hb-ht+1
+	if dw <= 0 || dh <= 0 {
+		return out, false
+	}
+	v := cam.ResolveView3D()
+	if v.ClipRight <= v.ClipLeft || v.ClipBot <= v.ClipTop {
+		return out, false
+	}
+	screenCorners := [4][2]float64{
+		{float64(v.ClipLeft), float64(v.ClipTop)},
+		{float64(v.ClipRight - 1), float64(v.ClipTop)},
+		{float64(v.ClipRight - 1), float64(v.ClipBot - 1)},
+		{float64(v.ClipLeft), float64(v.ClipBot - 1)},
+	}
+	// Cap far horizon rays so shallow-pitch close-ups show a clean wide wedge
+	// on the minimap rather than shooting tens of thousands of pixels off-map.
+	playDiag := float64(playW)
+	if float64(playH) > playDiag {
+		playDiag = float64(playH)
+	}
+	maxSpan := playDiag * 0.85
+	planeY := v.Target[1]
+
+	for i, sc := range screenCorners {
+		ox, oy, oz, dx, dy, dz := v.ScreenRay(sc[0], sc[1])
+		var wx, wz float64
+		if dy >= -0.04 {
+			wx = ox + dx*maxSpan
+			wz = oz + dz*maxSpan
+		} else {
+			t := (planeY - oy) / dy
+			if t < 0 {
+				t = 0
+			} else if t > maxSpan*1.5 {
+				t = maxSpan * 1.5
+			}
+			wx = ox + dx*t
+			wz = oz + dz*t
+		}
+		cx := float64(m.PadX) + wx*float64(m.W)/float64(playW)
+		cy := float64(m.PadY) + wz*float64(m.H)/float64(playH)
+		px := float64(hl) + cx*float64(dw)/float64(camera.MinimapLongSide)
+		py := float64(ht) + cy*float64(dh)/float64(camera.MinimapLongSide)
+		out[i] = [2]int32{int32(px + 0.5), int32(py + 0.5)}
+	}
+	return out, true
+}

@@ -604,6 +604,11 @@ func newDirectBattleView(opts Options, cs *contentSet) (*gameShell, *client.Clie
 	if err := browserStageBattle(opts, shell); err != nil {
 		return nil, nil, err
 	}
+	if opts.Camera3DCoastal > 0 && shell.battle != nil {
+		if err := stageCamera3DCoastal(opts, shell.battle); err != nil {
+			return nil, nil, err
+		}
+	}
 	if opts.LiveTrace != "" {
 		meta := map[string]any{}
 		if scene.Kind != "" {
@@ -747,7 +752,7 @@ func composeBattleEntryDetachedWithModels(sess *session.Session, cat *content.Ca
 	}
 	b := &battleSession{
 		sess: sess, cat: cat, cam: cam, hud: hud, fs: cs.fs, cs: cs, shell: shell, iconRoots: strategicIconSearchRoots(cs),
-		showRanges: cs.presentation.ShowRanges, modBuildPageSize: cs.buildMenuPageSize(),
+		showRanges: cs.presentation.ShowRanges || (shell != nil && shell.opts.Camera3DRanges), modBuildPageSize: cs.buildMenuPageSize(),
 		millisSource: newMonotonicMillisSource(), battleUI: ui.NewProductionBattleState(),
 	}
 	// A fresh battle — a load included — starts with fresh local interface
@@ -1280,6 +1285,7 @@ func (b *battleSession) viewerStep(delta float64, cl *client.Client) {
 	// this deferred bridge mirrors the input-owned gesture after every early
 	// return as well as the normal controller path [03 §1][R-SEL-02A].
 	defer b.syncSelectionDrag(cl)
+	defer b.syncOverlay3D(cl)
 	in := cl.Input()
 	producerIn := in
 	// The command palette owns its ordered accelerator peek before the battle

@@ -1,8 +1,10 @@
 package gpurender
 
 import (
+	"cmp"
 	"image"
 	"math"
+	"slices"
 
 	"github.com/hajimehoshi/ebiten/v2"
 	"github.com/nanolathe-gg/nanolathe/internal/camera"
@@ -47,6 +49,7 @@ type scene3DState struct {
 	batchIdx   []uint32
 	heights    []float32
 	shades     []float32
+	slopes     []float32
 }
 
 func (s *scene3DState) resetSources(retire func(*ebiten.Image)) {
@@ -176,6 +179,10 @@ func (st *scene3DState) precomputeTerrainRelief(t *world.Terrain) {
 		st.shades = make([]float32, n)
 	}
 	st.shades = st.shades[:n]
+	if cap(st.slopes) < n {
+		st.slopes = make([]float32, n)
+	}
+	st.slopes = st.slopes[:n]
 
 	for i := 0; i < n && i < len(t.Plot); i++ {
 		st.heights[i] = float32(t.Plot[i].Height())
@@ -213,6 +220,14 @@ func (st *scene3DState) precomputeTerrainRelief(t *world.Terrain) {
 				shade = 1.18
 			}
 			st.shades[cz*cw+cx] = shade
+			grad := float32(math.Hypot(float64(dhdx), float64(dhdz)))
+			slope := (grad - 0.22) / 0.95
+			if slope < 0 {
+				slope = 0
+			} else if slope > 1 {
+				slope = 1
+			}
+			st.slopes[cz*cw+cx] = slope
 		}
 	}
 }
@@ -480,7 +495,7 @@ func (r *Renderer) emitTerrainAndWater3D(sc *drawlist.Scene3D, view *camera.View
 		return !allBehind && !allLeft && !allRight && !allTop && !allBot
 	}
 
-	cellAt := func(cx, cz int) (h, shade float32) {
+	cellAt := func(cx, cz int) (h, shade, slope float32) {
 		if cx >= cw {
 			cx = cw - 1
 		}
@@ -488,7 +503,7 @@ func (r *Renderer) emitTerrainAndWater3D(sc *drawlist.Scene3D, view *camera.View
 			cz = ch - 1
 		}
 		idx := cz*cw + cx
-		return st.heights[idx], st.shades[idx]
+		return st.heights[idx], st.shades[idx], st.slopes[idx]
 	}
 
 	const chunkCells = 8
@@ -517,10 +532,10 @@ func (r *Renderer) emitTerrainAndWater3D(sc *drawlist.Scene3D, view *camera.View
 					nx := min(cx+step, maxCellX)
 					wx0, wx1 := float32(cx*16), float32(nx*16)
 
-					h00, s00 := cellAt(cx, cz)
-					h10, s10 := cellAt(nx, cz)
-					h11, s11 := cellAt(nx, nz)
-					h01, s01 := cellAt(cx, nz)
+					h00, s00, sl00 := cellAt(cx, cz)
+					h10, s10, sl10 := cellAt(nx, cz)
+					h11, s11, sl11 := cellAt(nx, nz)
+					h01, s01, sl01 := cellAt(cx, nz)
 
 					xc00, yc00, zc00 := view.CameraSpace(float64(wx0), float64(h00), float64(wz0))
 					xc10, yc10, zc10 := view.CameraSpace(float64(wx1), float64(h10), float64(wz0))
@@ -537,10 +552,11 @@ func (r *Renderer) emitTerrainAndWater3D(sc *drawlist.Scene3D, view *camera.View
 					sub01 := max(sea-h01, 0)
 
 					// Un-sheared TNT tile coordinates: mapV = wz - wy * 0.5!
-					quad[0] = clipVert3D{xc: xc00, yc: yc00, zc: zc00, mapX: wx0, mapZ: wz0 - h00*0.5, c0: h00, r: s00, g: sub00, b: gridWF, a: gridHF, op: op3DTerrain}
-					quad[1] = clipVert3D{xc: xc10, yc: yc10, zc: zc10, mapX: wx1, mapZ: wz0 - h10*0.5, c0: h10, r: s10, g: sub10, b: gridWF, a: gridHF, op: op3DTerrain}
-					quad[2] = clipVert3D{xc: xc11, yc: yc11, zc: zc11, mapX: wx1, mapZ: wz1 - h11*0.5, c0: h11, r: s11, g: sub11, b: gridWF, a: gridHF, op: op3DTerrain}
-					quad[3] = clipVert3D{xc: xc01, yc: yc01, zc: zc01, mapX: wx0, mapZ: wz1 - h01*0.5, c0: h01, r: s01, g: sub01, b: gridWF, a: gridHF, op: op3DTerrain}
+					// c0 = wy, c1 = steep slope [0..1] for triplanar cliff rock detail.
+					quad[0] = clipVert3D{xc: xc00, yc: yc00, zc: zc00, mapX: wx0, mapZ: wz0 - h00*0.5, c0: h00, c1: sl00, r: s00, g: sub00, b: gridWF, a: gridHF, op: op3DTerrain}
+					quad[1] = clipVert3D{xc: xc10, yc: yc10, zc: zc10, mapX: wx1, mapZ: wz0 - h10*0.5, c0: h10, c1: sl10, r: s10, g: sub10, b: gridWF, a: gridHF, op: op3DTerrain}
+					quad[2] = clipVert3D{xc: xc11, yc: yc11, zc: zc11, mapX: wx1, mapZ: wz1 - h11*0.5, c0: h11, c1: sl11, r: s11, g: sub11, b: gridWF, a: gridHF, op: op3DTerrain}
+					quad[3] = clipVert3D{xc: xc01, yc: yc01, zc: zc01, mapX: wx0, mapZ: wz1 - h01*0.5, c0: h01, c1: sl01, r: s01, g: sub01, b: gridWF, a: gridHF, op: op3DTerrain}
 
 					avgZ := float32(0.25 * (zc00 + zc10 + zc11 + zc01))
 					r.emitClippedPoly3D(view, quad[:], avgZ, 0, nil)
@@ -912,7 +928,7 @@ func (r *Renderer) emitLines3D(sc *drawlist.Scene3D, view *camera.View3D) {
 		if allBehind {
 			continue
 		}
-		r.emitClippedPoly3D(view, quad[:], float32(zSum*0.25)-1.8, 800+int32(i), nil)
+		r.emitClippedPoly3D(view, quad[:], float32(zSum*0.25)-6.5, 800+int32(i), nil)
 	}
 }
 
@@ -921,13 +937,27 @@ func (r *Renderer) flushScene3D(view *camera.View3D) {
 	if len(st.prims) == 0 {
 		return
 	}
-	near := float32(view.Near)
-	far := max(float32(view.Far), near+64)
-	invSpan := float32(scene3DBuckets-1) / (far - near)
+	// Fit all 4,096 buckets tightly to this frame's actual visible depth range
+	// instead of view.Far (which can be 35,000+ on 24x24 maps), giving sub-pixel
+	// depth bucket resolution in dense 500+ unit battles.
+	minZ := st.prims[0].sortZ
+	maxZ := minZ
+	for i := 1; i < len(st.prims); i++ {
+		z := st.prims[i].sortZ
+		if z < minZ {
+			minZ = z
+		} else if z > maxZ {
+			maxZ = z
+		}
+	}
+	if maxZ-minZ < 16 {
+		maxZ = minZ + 16
+	}
+	invSpan := float32(scene3DBuckets-1) / (maxZ - minZ)
 
 	for i := range st.prims {
 		z := st.prims[i].sortZ
-		b := int((far - z) * invSpan)
+		b := int((maxZ - z) * invSpan)
 		if b < 0 {
 			b = 0
 		} else if b >= scene3DBuckets {
@@ -987,6 +1017,14 @@ func (r *Renderer) flushScene3D(view *camera.View3D) {
 				}
 				list[j+1] = key
 			}
+		} else if len(list) > 64 {
+			slices.SortFunc(list, func(a, b int32) int {
+				pa, pb := st.prims[a], st.prims[b]
+				if c := cmp.Compare(pb.sortZ, pa.sortZ); c != 0 {
+					return c
+				}
+				return cmp.Compare(pa.tie, pb.tie)
+			})
 		}
 		for _, idx := range list {
 			pr := st.prims[idx]

@@ -116,6 +116,18 @@ func drawQueueOverlay(c *client.Client, b *battleSession, f *frame.Frame, tick u
 	// WorldToScreenPx keeps that origin, so the overlay has to remove it or the
 	// whole overlay lands one view origin down and to the right of the units and
 	// the build ghost it is supposed to sit on [03 §2.5].
+	is3D := b.cam != nil && b.cam.Is3D()
+	var view3D camera.View3D
+	if is3D {
+		view3D = b.cam.ResolveView3D()
+	}
+	inFront3D := func(x, y, z numeric.Fixed) bool {
+		if !is3D {
+			return true
+		}
+		_, _, zc, ok := view3D.ProjectFloat(float64(x.Raw())/65536.0, float64(y.Raw())/65536.0, float64(z.Raw())/65536.0)
+		return ok && zc >= view3D.Near
+	}
 	project := func(x, y, z numeric.Fixed) hud.QueuePoint {
 		sx, sy := c.WorldToScreenPx(x, y, z)
 		return hud.QueuePoint{X: sx - camera.OriginX, Y: sy - camera.OriginY}
@@ -127,8 +139,8 @@ func drawQueueOverlay(c *client.Client, b *battleSession, f *frame.Frame, tick u
 		TrackedUnit:            tracked,
 		HoveredUnit:            hovered,
 		Project:                project,
-		ShowRanges:             b.rangesShown(),
-		StationaryWeaponRanges: c.Enhanced() && b.battleState().Input.ShiftHeld,
+		ShowRanges:             !is3D && b.rangesShown(),
+		StationaryWeaponRanges: !is3D && c.Enhanced() && b.battleState().Input.ShiftHeld,
 		Range:                  b.snapshotRanges,
 		GroundHeight:           c.GroundHeightAt,
 		// TODO(I10): bind the separate target-circle radius and replace
@@ -147,6 +159,10 @@ func drawQueueOverlay(c *client.Client, b *battleSession, f *frame.Frame, tick u
 			return queueIconFrame(queueIconEntry(b.fs, cursorIndex), at)
 		},
 		BuildRect: func(o frame.OrderView) (hud.QueueRect, bool) {
+			if is3D {
+				// Scene3D renders 3D queued build-site holograms and footprints.
+				return hud.QueueRect{}, false
+			}
 			fx, fz := int32(o.FootX), int32(o.FootZ)
 			if fx <= 0 || fz <= 0 {
 				// A missing authored footprint is not a square to be guessed.
@@ -165,7 +181,9 @@ func drawQueueOverlay(c *client.Client, b *battleSession, f *frame.Frame, tick u
 	if show {
 		ops = hud.QueueOverlay(queueAnchorFrame(f), opts)
 	}
-	ops = append(ops, b.placementRangeOverlay(c, opts)...)
+	if !is3D {
+		ops = append(ops, b.placementRangeOverlay(c, opts)...)
+	}
 	// The overlay's positions come through the projection and scale with it;
 	// its sprites do not, so a magnified view takes the resampled variant of
 	// the dash and icon art — the same nearest resampling the client applies
@@ -176,22 +194,26 @@ func drawQueueOverlay(c *client.Client, b *battleSession, f *frame.Frame, tick u
 	for _, op := range ops {
 		switch op.Kind {
 		case hud.QueuePrimitiveMarker:
+			if is3D {
+				continue
+			}
 			for _, seg := range op.Segments {
 				drawQueueLine(c, hud.QueuePoint{X: seg.X0, Y: seg.Y0}, hud.QueuePoint{X: seg.X1, Y: seg.Y1}, c.GUIColor(seg.Color))
 			}
 		case hud.QueuePrimitiveDash:
-			drawDashChain(c, dashChainEntry(b.fs), op, project, scale)
+			drawDashChain(c, dashChainEntry(b.fs), op, project, scale, inFront3D)
 		case hud.QueuePrimitiveCircle:
-			// Chords carry the established GUI colour of their helper branch.
-			if op.ColorKnown {
+			if !is3D && op.ColorKnown {
 				drawQueueLine(c, op.A, op.B, c.GUIColor(op.Color))
 			}
 		case hud.QueuePrimitiveLabel:
-			if b.hud != nil {
+			if b.hud != nil && (!is3D || (op.A.X >= 0 && op.A.X < int32(b.surfaceW) && op.A.Y >= 0 && op.A.Y < int32(b.surfaceH))) {
 				c.UIText(b.hud.console, op.Text, int(op.A.X), int(op.A.Y), c.GUIColor(op.Color))
 			}
 		case hud.QueuePrimitiveIcon:
-			drawQueueIcon(c, queueIconEntry(b.fs, op.IconCursor), op, scale)
+			if !is3D || inFront3D(op.WorldB.X, op.WorldB.Y, op.WorldB.Z) {
+				drawQueueIcon(c, queueIconEntry(b.fs, op.IconCursor), op, scale)
+			}
 		}
 	}
 }
@@ -274,7 +296,7 @@ func queueAnchorFrame(f *frame.Frame) *frame.Frame {
 // segment.  The frame's authored offsets are its hotspot, exactly as for the
 // software cursor: the sprite is placed so that pixel lands on the interpolated
 // point [R-P0-11 §3][fmt gaf "Placement offsets"].
-func drawDashChain(c *client.Client, entry *formats.GAFEntry, op hud.QueuePrimitive, project func(x, y, z numeric.Fixed) hud.QueuePoint, scale camera.ViewScale) {
+func drawDashChain(c *client.Client, entry *formats.GAFEntry, op hud.QueuePrimitive, project func(x, y, z numeric.Fixed) hud.QueuePoint, scale camera.ViewScale, inFront func(x, y, z numeric.Fixed) bool) {
 	if entry == nil || len(entry.Frames) == 0 {
 		return
 	}
@@ -282,6 +304,9 @@ func drawDashChain(c *client.Client, entry *formats.GAFEntry, op hud.QueuePrimit
 	// The spacing along the segment is world distance and scales with the
 	// projection; only the sprite itself needs the variant.
 	hud.DashSprites(op.WorldA, op.WorldB, op.DashAge, ticksPerFrame, len(entry.Frames), func(index int, x, y, z numeric.Fixed) {
+		if inFront != nil && !inFront(x, y, z) {
+			return
+		}
 		f := overlayViewFrame(entry.Frames[index].Frame, scale)
 		if f == nil {
 			return

@@ -117,6 +117,7 @@ type Client struct {
 	fragmentTransform compiledmodel.Transform
 	fragmentCompose   compiledmodel.ComposeScratch
 	s3d               scene3DScratch
+	overlay3D         Overlay3DState
 	// packetHeaders are sameModelPacket's two header copies. Each stage-one
 	// worker compares through its own client copy.
 	packetHeaders [2]drawlist.ModelGeometry

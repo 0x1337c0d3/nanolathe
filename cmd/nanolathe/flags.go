@@ -256,13 +256,15 @@ type Options struct {
 	ProfileSeconds int    // with --shot, drive the real viewer loop headlessly for this many seconds of battle time before capturing
 
 	// Experimental tilted 3D perspective camera (prototype).
-	Camera3D      bool
-	Camera3DPitch float64
-	Camera3DYaw   float64
-	Camera3DFOV   float64
-	Camera3DZoom  float64
-	Camera3DPan   string
-	Camera3DNoFog bool
+	Camera3D        bool
+	Camera3DPitch   float64
+	Camera3DYaw     float64
+	Camera3DFOV     float64
+	Camera3DZoom    float64
+	Camera3DPan     string
+	Camera3DNoFog   bool
+	Camera3DRanges  bool
+	Camera3DCoastal float64
 }
 
 // ErrHelp reports that usage was requested and printed.
@@ -387,6 +389,8 @@ func parseFlags(args []string, out io.Writer) (Options, error) {
 	set.Float64Var(&opts.Camera3DZoom, "camera-3d-zoom", 1, "experimental: extra 3D camera closeness multiplier")
 	set.StringVar(&opts.Camera3DPan, "camera-3d-pan", "", "experimental: initial \"dx,dz\" map-pixel pan offset for 3D captures")
 	set.BoolVar(&opts.Camera3DNoFog, "camera-3d-nofog", false, "experimental: light the full 3D terrain surface without shroud darkening (toggle in battle with Shift+0 or Backspace)")
+	set.BoolVar(&opts.Camera3DRanges, "camera-3d-ranges", false, "experimental: enable terrain-draped 3D sensor, weapon and build range rings at battle start")
+	set.Float64Var(&opts.Camera3DCoastal, "camera-3d-coastal", 0, "experimental: stage a scaled land/sea/air coastal army battle (e.g. 2.5 for 200+ units) for 3D stress testing")
 	set.Func("mod-config", "path of a nanolathe-mod.json whose content layout, limits and rules apply to a manual --root stack or benchmark run, or replace an installed --mod's own; omitted uses the mod's own config, then the saved preference, then plain content (docs/DESIGN_MODS_MUTATORS.md §4.3)", func(text string) error {
 		// Read here only to reject an unusable file while the command line is
 		// still the thing being read; the mount boundary reads it again.

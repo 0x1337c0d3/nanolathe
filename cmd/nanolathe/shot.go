@@ -210,6 +210,21 @@ func runShot(opts Options, cs *contentSet) error {
 		b.cam.ViewW, b.cam.ViewH = int32(shotW), int32(shotH)
 		b.cam.Clamp()
 	}
+	if opts.Camera3DRanges {
+		b.showRanges = true
+	}
+	var coastalShotCenter *[2]int32
+	if opts.Camera3DCoastal > 0 {
+		staged := opts
+		staged.BenchmarkScale = opts.Camera3DCoastal
+		scene, stErr := stageCoastalBenchmark(staged, b.sess)
+		if stErr != nil {
+			return stErr
+		}
+		pt := [2]int32{scene.X, scene.Z}
+		coastalShotCenter = &pt
+		b.cam.JumpToBattleViewCenter(scene.X, scene.Z)
+	}
 	if err := b.configureDeveloperShot(opts); err != nil {
 		return err
 	}
@@ -328,7 +343,12 @@ func runShot(opts Options, cs *contentSet) error {
 	// (DESIGN_GPU_RENDERER §14.1).
 	if opts.Camera3D && b.cam != nil {
 		b.cam.ThreeD.Enabled = true
-		b.placeEntryCamera(shotW, shotH)
+		if coastalShotCenter != nil {
+			b.cam.ViewW, b.cam.ViewH = int32(shotW), int32(shotH)
+			b.cam.JumpToBattleViewCenter(coastalShotCenter[0], coastalShotCenter[1])
+		} else {
+			b.placeEntryCamera(shotW, shotH)
+		}
 	}
 	if opts.Zoom != 0 && opts.Zoom != camera.ZoomUnit && b.cam != nil {
 		fx, fy := int32(shotW/2), int32(shotH/2)
@@ -389,9 +409,16 @@ func runShot(opts Options, cs *contentSet) error {
 		if f, ok := b.currentSnapshot(); ok && b.cam != nil {
 			for _, v := range f.Units {
 				if v.Owner == f.ViewingPlayer && v.Flags&hud.SelectionFlag != 0 {
-					mx = b.cam.Zoom.Project(int32(v.X>>16)-b.cam.X) + 48
-					my = b.cam.Zoom.Project(int32(v.Z>>16)-int32(v.Y>>17)-b.cam.Z) + 32
-					mx, my = max(140, min(int32(shotW)-16, mx)), max(40, min(int32(shotH)-48, my))
+					if b.cam.Is3D() {
+						sx, sy := cl.WorldToScreenPx(v.X+(96<<16), v.Y, v.Z)
+						mx, my = sx-camera.OriginX, sy-camera.OriginY
+					} else {
+						mx = b.cam.Zoom.Project(int32(v.X>>16)-b.cam.X) + 48
+						my = b.cam.Zoom.Project(int32(v.Z>>16)-int32(v.Y>>17)-b.cam.Z) + 32
+					}
+					left, top, bottom := b.cam.ChromeInset()
+					mx = max(left+16, min(int32(shotW)-16, mx))
+					my = max(top+16, min(int32(shotH)-bottom-16, my))
 					break
 				}
 			}
@@ -400,6 +427,7 @@ func runShot(opts Options, cs *contentSet) error {
 		b.armPlacement(def)
 		b.updatePlacement(mx, my)
 	}
+	b.syncOverlay3D(cl)
 
 	// `--profile-seconds` is the render-side measurement path. It drives the
 	// two calls the Ebitengine adapter makes — the viewer step and Present —

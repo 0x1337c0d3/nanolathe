@@ -341,7 +341,12 @@ func (h *retailBattleHUD) drawMinimap(c *client.Client, b *battleSession, cur *f
 	// drawn here instead is a film-mode diagnostic the **world** composer draws
 	// over the game viewport [03 §3.12] — a different figure. A magnified rail
 	// strokes it as many pixels thick as its scale.
-	if marker, ok := hud.MinimapViewportRect(b.cam, layout, playW, playH, dst); ok {
+	if b.cam.Is3D() {
+		if quad, ok := hud.MinimapViewportQuad3D(b.cam, layout, playW, playH, dst); ok {
+			color := h.paletteIndex(hud.ViewportMarkerLogicalColor)
+			c.DrawMinimapViewportQuad(dst, quad, scale, color)
+		}
+	} else if marker, ok := hud.MinimapViewportRect(b.cam, layout, playW, playH, dst); ok {
 		color := h.paletteIndex(hud.ViewportMarkerLogicalColor)
 		for i := range scale {
 			inset := hud.Rect{X1: marker.X1 + i, Y1: marker.Y1 + i, X2: marker.X2 - i, Y2: marker.Y2 - i}

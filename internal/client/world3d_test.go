@@ -6,6 +6,8 @@ import (
 
 	"github.com/nanolathe-gg/nanolathe/internal/camera"
 	"github.com/nanolathe-gg/nanolathe/internal/drawlist"
+	"github.com/nanolathe-gg/nanolathe/internal/hud"
+	"github.com/nanolathe-gg/nanolathe/internal/sim/numeric"
 	"github.com/nanolathe-gg/nanolathe/internal/world"
 )
 
@@ -161,6 +163,103 @@ func TestWorld3DWiderThanMap5KCommanderSpawnNoJump(t *testing.T) {
 				t.Fatalf("tick=%d frac=%.2f 5K camera jumped: got target=%v eye=%v, want target=%v eye=%v",
 					tick, frac, sc.View.Target, sc.View.Eye, ref.View.Target, ref.View.Eye)
 			}
+		}
+	}
+}
+
+func TestWorld3DOverlayAndMinimapTrapezoid(t *testing.T) {
+	c, err := New(Options{Width: 1280, Height: 720})
+	if err != nil {
+		t.Fatal(err)
+	}
+	const cellW, cellH = 128, 128
+	plot := make([]world.PlotCell, cellW*cellH)
+	for i := range plot {
+		plot[i][4] = 96
+	}
+	terrain := &world.Terrain{
+		CellW:       cellW,
+		CellH:       cellH,
+		SeaLevel:    32,
+		Plot:        plot,
+		TileIndices: make([]uint16, (cellW/2)*(cellH/2)),
+		TileSet:     make([][1024]byte, 1),
+	}
+	c.SetTerrain(terrain)
+
+	cam := camera.NewFromTerrain(2048, 2048, 2048, 2048, 1280, 720)
+	cam.ThreeD.Enabled = true
+	cam.ThreeD.FocusY = 96
+	cam.JumpToBattleViewCenter(1024, 1024)
+	c.SetCamera(cam)
+	c.SetEnhanced(true)
+
+	// 1. Minimap 3D frustum trapezoid: North-looking top edge must be wider than near bottom edge.
+	mmLayout := camera.LayoutMinimap(2048, 2048)
+	dst := hud.Rect{X1: 2, Y1: 18, X2: 127, Y2: 143}
+	quadN, ok := hud.MinimapViewportQuad3D(cam, mmLayout, 2048, 2048, dst)
+	if !ok {
+		t.Fatal("MinimapViewportQuad3D returned false")
+	}
+	topSpan := quadN[1][0] - quadN[0][0]
+	botSpan := quadN[2][0] - quadN[3][0]
+	if topSpan <= botSpan {
+		t.Fatalf("expected far top edge (%d) > near bottom edge (%d) for tilted 3D frustum: %v", topSpan, botSpan, quadN)
+	}
+	cam.Orbit3D(math.Pi/2, 0) // Face East: quad must rotate
+	quadE, ok := hud.MinimapViewportQuad3D(cam, mmLayout, 2048, 2048, dst)
+	if !ok || quadE == quadN {
+		t.Fatalf("expected yaw orbit to rotate minimap frustum quad: north=%v east=%v", quadN, quadE)
+	}
+	c.DrawMinimapViewportQuad(dst, quadE, 2, 255)
+
+	// 2. 3D build ghost + terrain-draped range rings.
+	rev0 := c.pausedWorldRevision
+	ov := Overlay3DState{
+		Ghost: BuildGhost3D{
+			Active:      true,
+			CellX:       60,
+			CellZ:       60,
+			FootX:       4,
+			FootZ:       4,
+			SiteH:       96,
+			Legal:       true,
+			WeaponRadii: [3]int32{320, 0, 0},
+		},
+		Ranges: []UnitRange3D{{
+			X:           numeric.FixedFromInt(1024),
+			Y:           numeric.FixedFromInt(96),
+			Z:           numeric.FixedFromInt(1024),
+			RadarRadius: 640,
+		}},
+	}
+	c.SetOverlay3D(ov)
+	if c.pausedWorldRevision == rev0 {
+		t.Fatal("SetOverlay3D did not advance pausedWorldRevision")
+	}
+	rev1 := c.pausedWorldRevision
+	c.SetOverlay3D(ov) // identical call must be a no-op
+	if c.pausedWorldRevision != rev1 {
+		t.Fatal("identical SetOverlay3D needlessly bumped pausedWorldRevision")
+	}
+
+	_ = c.buffer.BeginWrite()
+	if err := c.buffer.Publish(1); err != nil {
+		t.Fatal(err)
+	}
+	c.Step(1.0 / 30)
+	var capSink scene3DCapture
+	c.RecordModernFrame().Replay(&capSink)
+	if len(capSink.scenes) != 1 {
+		t.Fatalf("Scene3D count = %d, want 1", len(capSink.scenes))
+	}
+	sc := capSink.scenes[0]
+	if len(sc.Lines) < 80 {
+		t.Fatalf("expected footprint + weapon & radar 3D range ring lines, got %d", len(sc.Lines))
+	}
+	for _, ln := range sc.Lines {
+		if ln.Y0 < 96.0 || ln.Y1 < 96.0 {
+			t.Fatalf("expected 3D overlay line draped at/above terrain height 96, got Y0=%v Y1=%v", ln.Y0, ln.Y1)
 		}
 	}
 }
