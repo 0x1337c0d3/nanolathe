@@ -17,7 +17,7 @@ func (b *battleSession) serviceBattleChildPanel(panel *ui.Panel, window *gui.Win
 	if panel == nil || window == nil || in == nil {
 		return result
 	}
-	frame := pointerFrame(in, in.PeekTokens(), false)
+	frame := b.modalPointerFrame(pointerFrame(in, in.PeekTokens(), false))
 	frame.DisableQuickKeys = b != nil && b.developer.quickkeysDisabled
 	if in.Kbd != nil {
 		frame.AltHeld = in.Kbd.KeyHeld(input.KeyAlt)

@@ -8,7 +8,11 @@ import (
 	"github.com/nanolathe-gg/nanolathe/internal/client"
 	"github.com/nanolathe-gg/nanolathe/internal/drawlist"
 	"github.com/nanolathe-gg/nanolathe/internal/frame"
+	"github.com/nanolathe-gg/nanolathe/internal/gui"
+	"github.com/nanolathe-gg/nanolathe/internal/hud"
+	"github.com/nanolathe-gg/nanolathe/internal/input"
 	"github.com/nanolathe-gg/nanolathe/internal/settings"
+	"github.com/nanolathe-gg/nanolathe/internal/ui"
 )
 
 // Two empty publications enable the actual Enhanced camera blend without
@@ -101,18 +105,15 @@ func TestChromeScalePreparesFirstFrameAndAutoResize(t *testing.T) {
 	b.hostPresentation.UIScale = 0
 	h := &retailBattleHUD{}
 	b.cl.SetUIStage(battleHUDUIStage{hud: h, battle: b})
-	for _, size := range [][2]int{{2560, 1440}, {2560, 720}, {1280, 1440}, {1281, 1441}, {2560, 1440}} {
+	for _, size := range [][2]int{{2560, 1440}, {3840, 2160}, {5120, 2880}, {2560, 720}, {1280, 1440}, {1281, 1441}, {2560, 1440}} {
 		width, height := size[0], size[1]
 		b.cl.Resize(width, height)
 		b.cam.ViewW, b.cam.ViewH = int32(width), int32(height)
 		cx, cz := chromeWorldCenter(b.cam)
 		b.cl.BeginPresentationFrame()
-		k := int32(1)
-		if height >= 1440 && width >= 1281 {
-			k = 2
-		}
-		if h.screenW != int32(width) || h.screenH != int32(height) || h.chromeScale != k || h.placedScale != k {
-			t.Fatalf("height %d: HUD size/scale = %dx%d at %d/%d", height, h.screenW, h.screenH, h.chromeScale, h.placedScale)
+		k := hud.SurfaceChromeScale(0, int32(width), int32(height), settings.MaxChromeScale)
+		if h.screenW != int32(width) || h.screenH != int32(height) || h.chromeScale != k || h.placedScale != k || h.modalScale != k {
+			t.Fatalf("height %d: HUD size/scale = %dx%d at %d/%d modal %d", height, h.screenW, h.screenH, h.chromeScale, h.placedScale, h.modalScale)
 		}
 		if b.stripRegion().OffsetY != int32(height)%k {
 			t.Fatal("bottom strip did not retain the framebuffer's final row")
@@ -201,5 +202,52 @@ func TestBattleCursorScaleAutoAndExplicitAt5K(t *testing.T) {
 	}
 	if loaded.Presentation.CursorScale != 5 || g.presentation.CursorScale != 5 {
 		t.Fatalf("saved CursorScale = %d (shell %d), want 5", loaded.Presentation.CursorScale, g.presentation.CursorScale)
+	}
+}
+
+func TestBattleModalScaleAndPointerHitAt5K(t *testing.T) {
+	b := chromeCameraFixture(t, 5120, 2880)
+	b.hostPresentation.UIScale = settings.ChromeScaleAuto
+	helpWin := &gui.Window{
+		Rect: gui.Rect{RawX: -1, RawY: -1, W: 300, H: 240},
+		Gadgets: []gui.Gadget{
+			{Name: "HELP", Kind: gui.KindPanel, Active: 1, Rect: gui.Rect{RawX: -1, RawY: -1, W: 300, H: 240}},
+			{Name: "OK", Kind: gui.KindButton, Active: 1, Rect: gui.Rect{X: 110, Y: 200, W: 80, H: 24}},
+		},
+	}
+	h := &retailBattleHUD{}
+	h.info.helpWin = helpWin
+	h.info.helpPanel = ui.NewPanel(helpWin)
+	b.hud = h
+	b.cl.SetUIStage(battleHUDUIStage{hud: h, battle: b})
+	b.cl.BeginPresentationFrame()
+
+	if b.chromeScale() != 4 || b.modalScale() != 4 {
+		t.Fatalf("5K scales = chrome %d, modal %d; want 4, 4", b.chromeScale(), b.modalScale())
+	}
+	// Virtual modal surface is 1280x720 with rail 128; 300x240 HELP centres at ((1280-128-300)/2 + 128, (720-240)/2) = (554, 240).
+	if helpWin.Rect.X != 554 || helpWin.Rect.Y != 240 {
+		t.Fatalf("5K HELP virtual origin = (%d,%d), want (554,240)", helpWin.Rect.X, helpWin.Rect.Y)
+	}
+	okRect := helpWin.PlacedRect(1)
+	physX, physY := (okRect.X+okRect.W/2)*4, (okRect.Y+okRect.H/2)*4
+	in := input.NewState()
+	in.Mouse.SetPosition(float32(physX), float32(physY))
+	in.Mouse.SetButton(input.MouseButtonLeft, true)
+	b.serviceBattleChildPanel(h.info.helpPanel, helpWin, nil, in)
+	in.Mouse.ResetEdges()
+	in.Mouse.SetButton(input.MouseButtonLeft, false)
+	res := b.serviceBattleChildPanel(h.info.helpPanel, helpWin, nil, in)
+	if !res.Fired || res.FiredIndex != 1 {
+		t.Fatalf("5K physical click at (%d,%d) -> %+v, want FiredIndex=1 (OK)", physX, physY, res)
+	}
+
+	// Forcing 4x on a small 1280x720 window clamps modalScale to 1x so 640x480 dialogs never clip.
+	b.cl.Resize(1280, 720)
+	b.cam.ViewW, b.cam.ViewH = 1280, 720
+	b.hostPresentation.UIScale = 4
+	b.cl.BeginPresentationFrame()
+	if b.chromeScale() != 4 || b.modalScale() != 1 {
+		t.Fatalf("720p forced 4x: chrome=%d modal=%d, want chrome=4 modal=1", b.chromeScale(), b.modalScale())
 	}
 }

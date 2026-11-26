@@ -5,7 +5,7 @@ package hud
 // draws the rail at one framebuffer pixel per authored pixel [07 R-HUD-05].
 
 // AutoChromeScaleHeight is the surface height per step of the Auto scale:
-// 1x below 1440 rows, 2x from 1440.
+// 1x below 1440 rows, 2x at 1440, 3x at 2160, 4x from 2880.
 const AutoChromeScaleHeight = 720
 
 // MinBarScaleWidth is the virtual width Auto leaves the bars right of the

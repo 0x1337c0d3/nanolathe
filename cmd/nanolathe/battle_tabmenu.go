@@ -222,13 +222,11 @@ func (h *retailBattleHUD) placeSharingWindow(window *gui.Window) {
 	if h == nil || window == nil || len(window.Gadgets) == 0 {
 		return
 	}
-	sw, sh := h.screenW, h.screenH
-	if sw <= 0 || sh <= 0 {
-		sw, sh = retailScreenW, retailScreenH
-	}
+	mw, mh, rail := h.modalSurface()
+	sw, sh := int32(mw), int32(mh)
 	header := window.Gadgets[0].Rect
 	w, height := window.Rect.W, window.Rect.H
-	x := header.RawX + railInset(max(h.chromeScale, 1)) - railInset(1)
+	x := header.RawX + rail - railInset(1)
 	y := header.RawY
 	if x+w > sw {
 		x = (sw - w) / 2
@@ -379,7 +377,7 @@ func (b *battleSession) handleSharingInput(in *input.State, cl *client.Client) {
 // list needs.
 func (b *battleSession) serviceSharingPanel(w *sharingWindow, in *input.State) ui.ServiceResult {
 	panel, window := w.panel, w.window
-	frame := pointerFrame(in, in.PeekTokens(), false)
+	frame := b.modalPointerFrame(pointerFrame(in, in.PeekTokens(), false))
 	frame.DisableQuickKeys = b.developer.quickkeysDisabled
 	if in.Kbd != nil {
 		frame.AltHeld = in.Kbd.KeyHeld(input.KeyAlt)

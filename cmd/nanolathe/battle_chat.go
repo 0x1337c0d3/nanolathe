@@ -115,7 +115,7 @@ func (b *battleSession) serviceTalk(in *input.State) {
 	b.chat.ownsFrame = true
 	// Enter commits and Escape empties then fires, so both close the line
 	// [07 R-WGT-01 §6]; keypad Enter reaches here as Enter (ebitenapp).
-	frame := pointerFrame(in, in.PeekTokens(), false)
+	frame := b.modalPointerFrame(pointerFrame(in, in.PeekTokens(), false))
 	// A right-button press anywhere cancels the line exactly as Escape does:
 	// the editor is served one Escape in place of this frame's records, so it
 	// empties the text, frees its capture and fires, and nothing is committed.

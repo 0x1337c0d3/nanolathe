@@ -71,6 +71,7 @@ type battleSession struct {
 	barOffsetY  int32
 	chromeFixed bool
 	railEvents  []input.PointerEvent
+	modalEvents []input.PointerEvent
 	hud         *retailBattleHUD
 	cs          *contentSet
 	fs          vfs.FSOps

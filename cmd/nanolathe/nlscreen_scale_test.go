@@ -19,7 +19,7 @@ func nlScaleControl(t *testing.T, s *nlScreen) (nlCard, int) {
 	c := s.sidebarCard()
 	for i, p := range c.parts {
 		if p.key == "scale" {
-			if !slices.Equal(p.steps, []string{"Auto", "1x", "2x"}) {
+			if !slices.Equal(p.steps, []string{"Auto", "1x", "2x", "3x", "4x"}) {
 				t.Fatalf("scale choices = %v", p.steps)
 			}
 			return c, i
@@ -51,7 +51,7 @@ func TestNLScreenScaleOnlyEditApplySaveReload(t *testing.T) {
 	if settings.DefaultPresentation().UIScale != 0 {
 		t.Fatal("scale default must remain Auto")
 	}
-	for _, scale := range []int{2, 1, 0} {
+	for _, scale := range []int{4, 3, 2, 1, 0} {
 		t.Run(fmt.Sprint(scale), func(t *testing.T) {
 			t.Setenv(settings.EnvPath, filepath.Join(t.TempDir(), "settings.json"))
 			initial := 0

@@ -102,7 +102,8 @@ func (h *retailBattleHUD) consumeClickDelta(b *battleSession, x, y int32, rightC
 	// The unit information screen is a child window on top of the battle: it
 	// services the release before the command page does, and a release inside
 	// it never reaches a side-panel control [07 §3][07 R-WGT-01 §1].
-	if h.unitInfoConsumeClick(x, y) {
+	mx, my := b.modalPointer(x, y)
+	if h.unitInfoConsumeClick(mx, my) {
 		if !unitInfoOpen() {
 			b.developer.quickkeysDisabled = false
 		}
@@ -161,7 +162,8 @@ func (h *retailBattleHUD) hitTestFor(b *battleSession, x, y int32) bool {
 	}
 	// An open modal that covers the pointer owns the press: world picking and
 	// camera edge behavior are gated out under it [07 §3].
-	if unitInfoCovers(x, y) {
+	mx, my := b.modalPointer(x, y)
+	if unitInfoCovers(mx, my) {
 		return true
 	}
 	x, y = b.railPointer(x, y)
@@ -239,14 +241,16 @@ func (h *retailBattleHUD) sameButton(b *battleSession, x0, y0, x1, y1 int32) boo
 	// press/release pair is identified against it, not against the command
 	// page underneath [07 §3][07 R-WGT-01 §1].
 	if unitInfoOpen() {
-		if !unitInfoCovers(x0, y0) || !unitInfoCovers(x1, y1) {
+		mx0, my0 := b.modalPointer(x0, y0)
+		mx1, my1 := b.modalPointer(x1, y1)
+		if !unitInfoCovers(mx0, my0) || !unitInfoCovers(mx1, my1) {
 			return false
 		}
 		// Inside the window the capture still belongs to one gadget: `DONE`
 		// fires only when the release lands in the gadget the press was
 		// captured by [07 R-WGT-01 §1 "Capture"]. A drag between `DONE` and the
 		// rest of the window is therefore not one click on either.
-		return h.unitInfoDoneCaptures(x0, y0) == h.unitInfoDoneCaptures(x1, y1)
+		return h.unitInfoDoneCaptures(mx0, my0) == h.unitInfoDoneCaptures(mx1, my1)
 	}
 	pressed := h.buttonAt(b, x0, y0)
 	return pressed >= 0 && pressed == h.buttonAt(b, x1, y1)

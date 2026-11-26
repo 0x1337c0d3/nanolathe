@@ -87,9 +87,11 @@ type retailBattleHUD struct {
 	// chromeScale is the last drawn rail magnification, for the pointer
 	// classification that has no session (DESIGN_INTERFACE_HUD_INPUT
 	// "Modern UI scale").
-	chromeScale int32
-	placedScale int32
-	modalFont   *formats.GAFEntry
+	chromeScale      int32
+	placedScale      int32
+	modalScale       int32
+	placedModalScale int32
+	modalFont        *formats.GAFEntry
 	// modalFontSmall is GAF-font slot 1, anims/hattfont11.gaf — the face the
 	// composer selects for the slide strip's three readouts and the kind-13
 	// score-bar painter selects for its decimal, each restoring slot 0
@@ -561,25 +563,37 @@ func buildBattleRadarCanvas(fs vfs.FSOps, cat *content.Catalog, mapName string, 
 // full surface height, at the live size [07 "Tab options menu and manual
 // exit"]. Everything else the composer derives from the surface size at draw
 // time. Repeated calls at an unchanged size are no-ops.
+func (h *retailBattleHUD) modalSurface() (int, int, int32) {
+	mk := max(h.modalScale, 1)
+	r := client.ChromeRegion{Scale: mk}
+	sw, sh := int(h.screenW), int(h.screenH)
+	if sw <= 0 || sh <= 0 {
+		sw, sh = retailScreenW, retailScreenH
+	}
+	mw, mh := r.VirtualSize(sw, sh)
+	return mw, mh, modalRailInset(h.chromeScale, mk)
+}
+
 func (h *retailBattleHUD) applyDisplaySize(w, height int) {
 	if h == nil || w <= 0 || height <= 0 {
 		return
 	}
 	scale := max(h.chromeScale, 1)
-	if int32(w) == h.screenW && int32(height) == h.screenH && scale == max(h.placedScale, 1) {
+	modalScale := max(h.modalScale, 1)
+	if int32(w) == h.screenW && int32(height) == h.screenH && scale == max(h.placedScale, 1) && modalScale == max(h.placedModalScale, 1) {
 		return
 	}
-	h.screenW, h.screenH, h.placedScale = int32(w), int32(height), scale
-	rail := railInset(scale)
-	placeBattleModal(h.exitWin, w, height, rail)
-	placeBattleModal(h.confirmWin, w, height, rail)
-	placeBattleModal(h.restartWin, w, height, rail)
+	h.screenW, h.screenH, h.placedScale, h.placedModalScale = int32(w), int32(height), scale, modalScale
+	mw, mh, rail := h.modalSurface()
+	placeBattleModal(h.exitWin, mw, mh, rail)
+	placeBattleModal(h.confirmWin, mw, mh, rail)
+	placeBattleModal(h.restartWin, mw, mh, rail)
 	// GAMEOPTIONS and HELP carry the same centring flag; the in-battle
 	// briefing opens with no flags and keeps its authored origin
 	// [07 R-FE-01 §7].
-	placeBattleModal(h.info.gameOptionsWin, w, height, rail)
-	placeBattleModal(h.info.helpWin, w, height, rail)
-	h.placeTalkWindow(w, height)
+	placeBattleModal(h.info.gameOptionsWin, mw, mh, rail)
+	placeBattleModal(h.info.helpWin, mw, mh, rail)
+	h.placeTalkWindow(mw, mh, rail)
 }
 
 // openTalkWindow completes TALK.GUI's authored bottom-strip placement and
@@ -588,7 +602,10 @@ func (h *retailBattleHUD) openTalkWindow() {
 	if h == nil || h.talkBuilt {
 		return
 	}
-	h.placeTalkWindow(int(h.screenW), int(h.screenH))
+	if h.screenW > 0 && h.screenH > 0 {
+		mw, mh, rail := h.modalSurface()
+		h.placeTalkWindow(mw, mh, rail)
+	}
 	h.installWindow(h.talkWin, nil)
 	h.talkBuilt = true
 	if h.talkWin != nil {
@@ -599,11 +616,11 @@ func (h *retailBattleHUD) openTalkWindow() {
 	}
 }
 
-func (h *retailBattleHUD) placeTalkWindow(w, height int) {
+func (h *retailBattleHUD) placeTalkWindow(w, height int, rail int32) {
 	if h == nil || h.talkWin == nil || w <= 0 || height <= 0 {
 		return
 	}
-	x, y := railInset(max(h.chromeScale, 1)), int32(height)-h.talkWin.Rect.H
+	x, y := rail, int32(height)-h.talkWin.Rect.H
 	h.talkWin.Rect.X, h.talkWin.Rect.Y = x, y
 	h.talkWin.OriginX, h.talkWin.OriginY = x, y
 	if len(h.talkWin.Gadgets) != 0 {
@@ -1045,6 +1062,8 @@ func (h *retailBattleHUD) draw(c *client.Client, b *battleSession, presented cli
 	// The optional build radial paints over the chrome but under every
 	// modal window (DESIGN_INTERFACE_HUD_INPUT §3.18).
 	h.drawBuildRadial(c, b)
+	modal := b.modalRegion()
+	c.BeginChromeRegion(modal)
 	h.drawBattleMenu(c, b)
 	// ARMOPT's read-only children paint above the surviving options root they
 	// were opened from [07 R-FE-01 §7][07 R-WGT-01 §1].
@@ -1055,6 +1074,7 @@ func (h *retailBattleHUD) draw(c *client.Client, b *battleSession, presented cli
 	// UNITINFO owns no keyboard, so Enter may open TALK while it remains on the
 	// linked window stack. TALK is the newer child and paints above it [07 §3].
 	h.drawTalk(c, b)
+	c.EndChromeRegion()
 	var result frame.ResultView
 	watching := false
 	if cur != nil {
@@ -1065,5 +1085,7 @@ func (h *retailBattleHUD) draw(c *client.Client, b *battleSession, presented cli
 	// Last layer: the frontend save/load dialog and the shell's message box.
 	// ARMOPT opens them over the battle and ENDMSN over the results surface,
 	// so they sit above both [07 R-FE-01 §7][07 R-FE-01 §8].
+	c.BeginChromeRegion(modal)
 	h.drawFrontendDialog(c, b)
+	c.EndChromeRegion()
 }

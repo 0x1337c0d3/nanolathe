@@ -64,7 +64,11 @@ func (g *gameShell) serviceMenuWidgets(p *ui.Panel, in *input.State) bool {
 	// fractional remainder in the panel and route only to the hovered list or
 	// its associated bar/arrows; the existing service owns clicks and capture.
 	if in.Mouse.Scrolled() {
-		index := p.HitTest(int32(in.Mouse.X), int32(in.Mouse.Y))
+		mx, my := int32(in.Mouse.X), int32(in.Mouse.Y)
+		if g.battle != nil {
+			mx, my = g.battle.modalPointer(mx, my)
+		}
+		index := p.HitTest(mx, my)
 		if index >= 0 {
 			gad := p.Window.Gadgets[index]
 			if gad.Kind == gui.KindScrollBar || (gad.Kind == gui.KindButton && gad.Attribs&0x1800 != 0) {
@@ -78,6 +82,9 @@ func (g *gameShell) serviceMenuWidgets(p *ui.Panel, in *input.State) bool {
 	}
 	editorIndex := p.EditorIndex()
 	frame := pointerFrame(in, widgetTokens(in), g.widgetTimerAdvanced(p))
+	if g.battle != nil {
+		frame = g.battle.modalPointerFrame(frame)
+	}
 	if g.serviceMapRemovePointer(p, frame) {
 		in.DiscardTokens(len(frame.Tokens))
 		return true
@@ -220,6 +227,9 @@ func (g *gameShell) modalInput(cl *client.Client) {
 	}
 	in := cl.Input()
 	frame := pointerFrame(in, widgetTokens(in), false)
+	if g.battle != nil {
+		frame = g.battle.modalPointerFrame(frame)
+	}
 	if g.battle != nil {
 		frame.DisableQuickKeys = g.battle.developer.quickkeysDisabled
 	}

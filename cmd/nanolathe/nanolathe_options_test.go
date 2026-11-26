@@ -303,6 +303,12 @@ func TestBattleNanolatheOptionsPointerAndLayout(t *testing.T) {
 	if g.presentation.FPS != 30 {
 		t.Fatalf("pointer did not wrap cap: %+v", g.presentation)
 	}
+	for _, want := range []int{1, 2, 3, 4, 0} {
+		click("NUISCALE")
+		if g.presentation.UIScale != want || optionsPanel.TextAt(optionsPanel.Index("NUISCALE")) != chromeScaleLabel(want) {
+			t.Fatalf("pointer cycled NUISCALE to %d (%q), want %d", g.presentation.UIScale, optionsPanel.TextAt(optionsPanel.Index("NUISCALE")), want)
+		}
+	}
 	// Every switch has button art and a hit rectangle inside the battle column,
 	// and one click cycles it to Off (DESIGN_INTERFACE_HUD_INPUT §3.4.1).
 	canvasW, canvasH := cl.Size()

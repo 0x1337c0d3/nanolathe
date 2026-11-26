@@ -70,7 +70,8 @@ func TestNLSidebarPreviewUsesTheBattleUIScale(t *testing.T) {
 	}{
 		{1920, 1080, settings.ChromeScaleAuto, "modern", 1080, 1},
 		{2560, 1440, settings.ChromeScaleAuto, "modern", 720, 2},
-		{3840, 2160, settings.ChromeScaleAuto, "modern", 1080, 2},
+		{3840, 2160, settings.ChromeScaleAuto, "modern", 720, 3},
+		{5120, 2880, settings.ChromeScaleAuto, "modern", 720, 4},
 		{1280, 1440, settings.ChromeScaleAuto, "modern", 1440, 1},
 		{1920, 1080, 2, "modern", 540, 2},
 		{3840, 2160, 1, "modern", 2160, 1},

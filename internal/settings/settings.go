@@ -699,7 +699,7 @@ const (
 // Chrome and cursor scale preferences (DESIGN_INTERFACE_HUD_INPUT "Modern UI scale").
 const (
 	ChromeScaleAuto    = 0
-	MaxChromeScale     = 2
+	MaxChromeScale     = 4
 	CursorScaleAuto    = 0
 	MaxAutoCursorScale = 4
 	MaxCursorScale     = 6

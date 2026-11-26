@@ -167,5 +167,6 @@ func (h *retailBattleHUD) applyBattleInfoPlacement(window *gui.Window, centred b
 	if h == nil || window == nil || !centred {
 		return
 	}
-	placeBattleModal(window, int(h.screenW), int(h.screenH), railInset(max(h.chromeScale, 1)))
+	mw, mh, rail := h.modalSurface()
+	placeBattleModal(window, mw, mh, rail)
 }

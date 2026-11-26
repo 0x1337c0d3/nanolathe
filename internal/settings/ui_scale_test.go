@@ -21,8 +21,13 @@ func TestUIScaleNormalize(t *testing.T) {
 	}
 	p = Presentation{UIScale: 3}
 	p.Normalize()
+	if p.UIScale != 3 {
+		t.Fatalf("UIScale 3 normalized to %d, want 3", p.UIScale)
+	}
+	p = Presentation{UIScale: 6}
+	p.Normalize()
 	if p.UIScale != MaxChromeScale {
-		t.Fatalf("UIScale 3 normalized to %d, want %d", p.UIScale, MaxChromeScale)
+		t.Fatalf("UIScale 6 normalized to %d, want %d", p.UIScale, MaxChromeScale)
 	}
 	p = Presentation{CursorScale: -2}
 	p.Normalize()

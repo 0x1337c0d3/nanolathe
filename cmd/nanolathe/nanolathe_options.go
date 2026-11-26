@@ -2,13 +2,12 @@ package main
 
 import (
 	"fmt"
-	"github.com/nanolathe-gg/nanolathe/internal/gameplay"
 	"os"
-	"strings"
 
 	"github.com/nanolathe-gg/nanolathe/internal/camera"
 	"github.com/nanolathe-gg/nanolathe/internal/client"
 	"github.com/nanolathe-gg/nanolathe/internal/drawlist"
+	"github.com/nanolathe-gg/nanolathe/internal/gameplay"
 	"github.com/nanolathe-gg/nanolathe/internal/gui"
 	"github.com/nanolathe-gg/nanolathe/internal/platform/ebitenapp"
 	"github.com/nanolathe-gg/nanolathe/internal/session"
@@ -363,7 +362,9 @@ func nanolatheOptionsPage(window *gui.Window) error {
 	}{
 		{"NFPS", "FPS: 30|FPS: 60|FPS: 120", 3},
 		{"NSIDEBAR", "Sidebar: 6|Sidebar: Flow", 2},
-		{"NUISCALE", chromeScaleLabels("UI scale: "), settings.MaxChromeScale + 1},
+		// commongui.gaf authors stagebuttn1..4 only; 5 choices (Auto, 1x..4x) use
+		// BUTTONS0 (Stages=0) with the active stage written to the caption.
+		{"NUISCALE", chromeScaleLabel(0), 0},
 		{"NZOOM", "Zoom: Smooth|Zoom: Steps|Zoom: Off", 3},
 		{"NICONS", "Icons: Modern|Icons: Comm 3.9", 2},
 		{"NRADARDOTS", "No dots|Visible dots|Attackable dots", 3},
@@ -428,7 +429,7 @@ func (g *gameShell) syncNanolatheOptions() {
 	g.syncNanolatheZoomStage()
 	optionsPanel.SetStageAt(optionsPanel.Index("NICONS"), g.presentation.StrategicIconStyle)
 	optionsPanel.SetStageAt(optionsPanel.Index("NRADARDOTS"), g.presentation.RadarDots)
-	optionsPanel.SetStageAt(optionsPanel.Index("NUISCALE"), g.presentation.UIScale)
+	optionsPanel.SetTextAt(optionsPanel.Index("NUISCALE"), chromeScaleLabel(g.presentation.UIScale))
 	// The Enhanced switches. Glow reads the display block; the others
 	// read the presentation block (DESIGN_GPU_RENDERER §30).
 	optionsPanel.SetStageAt(optionsPanel.Index("NGLOW"), boolInt(g.display.Glow != 0))
@@ -479,7 +480,7 @@ func nanolatheConfigurationHelp(name string) string {
 	case "NICONS":
 		return "Modern strategic icons: generated symbols or the running content's Community 3.9 art. Missing art keeps generated symbols."
 	case "NUISCALE":
-		return "Magnifies the battle sidebar, minimap and top and bottom bars in the Enhanced renderer. Auto uses 2x from 1440 rows. 2x always applies when chosen; below 960 rows the command page may not fit."
+		return "Magnifies the battle sidebar, minimap, in-battle menus and top and bottom bars in the Enhanced renderer. Auto steps 2x-4x from 1440 rows; fixed 1x-4x always applies when chosen."
 	case "NRADARDOTS":
 		return "Radar dots in the main view require Modern gameplay and the Enhanced renderer: hidden, display only, or attack hostile contacts without unit details. Minimap contacts are unchanged."
 	}
@@ -572,7 +573,7 @@ func (g *gameShell) activateNanolatheOption(name string) bool {
 	case "NRADARDOTS":
 		p.RadarDots = g.retailOptionsStage(name, 3, p.RadarDots)
 	case "NUISCALE":
-		p.UIScale = g.retailOptionsStage(name, settings.MaxChromeScale+1, p.UIScale)
+		p.UIScale = retailCycleStage(p.UIScale, settings.MaxChromeScale+1)
 	case "NRENDER":
 		stage := g.retailOptionsStage(name, 2, boolInt(p.Renderer == "modern"))
 		p.Renderer = "classic"
@@ -666,13 +667,13 @@ func (g *gameShell) setNanolathePreferences(p settings.Presentation) {
 	g.setPresentation(next)
 }
 
-// chromeScaleLabels lists Auto and every fixed scale for a stage control.
-func chromeScaleLabels(prefix string) string {
-	labels := []string{prefix + "Auto"}
-	for _, step := range chromeScaleSteps()[1:] {
-		labels = append(labels, prefix+step)
+// chromeScaleLabel formats the active UI scale caption for the BUTTONS0 control.
+func chromeScaleLabel(scale int) string {
+	steps := chromeScaleSteps()
+	if scale < 0 || scale >= len(steps) {
+		scale = 0
 	}
-	return strings.Join(labels, "|")
+	return "UI scale: " + steps[scale]
 }
 
 // chromeScaleSteps names the scale preference's values in stored order.

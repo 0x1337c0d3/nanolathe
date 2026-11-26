@@ -101,6 +101,51 @@ func (b *battleSession) railPointerFrame(frame ui.WidgetFrame) ui.WidgetFrame {
 // [03 §4.1][07 §6].
 func railInset(k int32) int32 { return hud.ChromeRailX*k - 1 }
 
+// modalScale magnifies in-battle menus, child windows and dialogs with the
+// Modern UI scale while keeping at least retail's 640x480 virtual surface so
+// full-size dialogs (PREFS, LOADGAME, MSGBOX) never clip when a fixed scale is
+// chosen on a small surface.
+func (b *battleSession) modalScale() int32 {
+	if b == nil || b.cl == nil {
+		return 1
+	}
+	w, h := b.cl.Size()
+	return max(1, min(b.chromeScale(), int32(w/retailScreenW), int32(h/retailScreenH)))
+}
+
+// modalRegion magnifies in-battle modal and child windows about the origin.
+func (b *battleSession) modalRegion() client.ChromeRegion {
+	return client.ChromeRegion{Scale: b.modalScale()}
+}
+
+// modalPointer maps a framebuffer pointer onto the modal region's virtual surface.
+func (b *battleSession) modalPointer(x, y int32) (int32, int32) {
+	return b.modalRegion().ToVirtual(x, y)
+}
+
+// modalPointerFrame maps a widget pass's pointer and events onto the modal region.
+func (b *battleSession) modalPointerFrame(frame ui.WidgetFrame) ui.WidgetFrame {
+	if b == nil || b.modalRegion().Identity() {
+		return frame
+	}
+	frame.PointerX, frame.PointerY = b.modalPointer(frame.PointerX, frame.PointerY)
+	events := b.modalEvents[:0]
+	for _, event := range frame.PointerEvents {
+		event.X, event.Y = b.modalPointer(event.X, event.Y)
+		events = append(events, event)
+	}
+	b.modalEvents = events
+	frame.PointerEvents = events
+	return frame
+}
+
+// modalRailInset is the magnified rail's right edge in the modal region's
+// virtual coordinates, so modals placed beside the rail never overlap it.
+func modalRailInset(chromeK, modalK int32) int32 {
+	ck, mk := max(chromeK, 1), max(modalK, 1)
+	return (hud.ChromeRailX*ck+mk-1)/mk - 1
+}
+
 // syncChromeInsets widens the camera's left inset to the magnified rail, so
 // the clamp keeps every playable column reachable beside it [03 §4.1]. The
 // point at the viewport's centre stays there, which also re-centres the

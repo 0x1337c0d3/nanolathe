@@ -2361,29 +2361,31 @@ comparisons against the retail path must match outside the rail columns.
 
 **Nanolathe host presentation policy** (issue #95), a renderer preference
 independent of gameplay selection. Retail draws the chrome at one framebuffer
-pixel per authored pixel `[07 R-HUD-05]`, which is small on a 1440- or
-2160-row surface. `presentation.uiScale` magnifies the whole battle chrome —
-rail, minimap and the top and bottom strips — together. It stores Auto (0,
-the default) or a fixed 1 or 2; a larger stored value reads as 2, and a size
-stored under the earlier sidebar-only key carries over. Auto is 2x from 1440
-rows and 1x below, which always leaves the rail at least the 480 rows every
-stock page and the side panel art are authored for, and Auto also stays at 1x
-when 2x would leave the bars fewer than the 512 columns right of the rail
-their art and readouts are authored for (`hud.MinBarScaleWidth`). A fixed 2x
-applies as chosen even when it leaves less; the bottom of a page may then fall
-off the rail (`hud.ChromeScale`; the whole-surface rule including the bar
-width is `hud.SurfaceChromeScale`, which the Nanolathe screen's sidebar
-demonstration also uses), and a centred modal too wide for the space
-beside the rail is kept on the surface. The scale is resolved at the joined
-host presentation boundary, before camera blending and world recording.
-Input until the next draw maps the pointer through that value, which is what
-the player sees. It is always 1x when the Classic executor may replay the
-recording, since that executor ignores the
-region markers below, and for captures that crop the chrome at retail's fixed
-insets: films, `--shot-renderer both` and Nanolathe screen previews. The
-Nanolathe screen's Sidebar card ("UI scale") and the in-battle Nanolathe page
-("UI scale: Auto/1x/2x") offer the choice, with the usual Undo and Restore;
-`--ui-scale` sets it for one run, captures included.
+pixel per authored pixel `[07 R-HUD-05]`, which is small on a 1440-, 2160- or
+2880-row surface. `presentation.uiScale` magnifies the whole battle chrome —
+rail, minimap, top and bottom strips, and in-battle menus and child windows —
+together. It stores Auto (0, the default) or a fixed 1..4; a larger stored
+value reads as 4, and a size stored under the earlier sidebar-only key carries
+over. Auto steps by 720 rows up to 4x (1x below 1440 rows, 2x at 1440p, 3x at
+4K 2160p, 4x from 5K 2880p), which always leaves the rail at least the 720
+rows Auto steps at, and Auto also steps down when the chosen factor would leave
+the bars fewer than the 512 columns right of the rail their art and readouts
+are authored for (`hud.MinBarScaleWidth`). A fixed factor applies as chosen even
+when it leaves less; the bottom of a page may then fall off the rail
+(`hud.ChromeScale`; the whole-surface rule including the bar width is
+`hud.SurfaceChromeScale`, which the Nanolathe screen's sidebar demonstration
+also uses), while in-battle menus, child windows and dialogs clamp their own
+modal region factor so at least retail's 640x480 virtual surface remains on
+small surfaces, and a centred modal too wide for the space beside the rail is
+kept on the surface. The scale is resolved at the joined host presentation
+boundary, before camera blending and world recording. Input until the next draw
+maps the pointer through that value, which is what the player sees. It is always
+1x when the Classic executor may replay the recording, since that executor
+ignores the region markers below, and for captures that crop the chrome at
+retail's fixed insets: films, `--shot-renderer both` and Nanolathe screen
+previews. The Nanolathe screen's Sidebar card ("UI scale") and the in-battle
+Nanolathe page ("UI scale: Auto/1x/2x/3x/4x") offer the choice, with the usual
+Undo and Restore; `--ui-scale` sets it for one run, captures included.
 
 At scale k the rail — backdrop, side page and the community rotation menu —
 is laid out on a virtual surface of the framebuffer size divided by k and
