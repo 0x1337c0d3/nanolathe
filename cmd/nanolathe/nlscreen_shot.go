@@ -250,6 +250,9 @@ func nlShotSteps(s *nlScreen, only string) []nlShotStep {
 			if card.key == "resolution" {
 				steps = append(steps, nlShotStep{name: base + "-custom", page: pi, card: ci, dialog: "resolution"})
 			}
+			if card.key == "camera3d" {
+				steps = append(steps, nlShotStep{name: base + "-3d", page: pi, card: ci, draft: func(d *nlDraft) { d.pres.Camera3D = 1 }})
+			}
 			if card.key == "profile" {
 				steps = append(steps, nlShotStep{name: base + "-community", page: pi, card: ci, draft: func(d *nlDraft) { d.controls = 2 }})
 			}

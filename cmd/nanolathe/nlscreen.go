@@ -1245,6 +1245,7 @@ func (s *nlScreen) plan(card nlCard, v int) (nlSceneKey, nlRender, *nlRender) {
 
 func applyNLDraftEffects(d *nlDraft, r *nlRender) {
 	r.effects = presentationEffects(d.pres)
+	r.camera3D = d.pres.Camera3D != 0 && d.pres.Renderer != "classic"
 	r.glow, r.glowStrength = d.glow != 0, d.glowStrength
 	r.trailStrength = d.pres.TrailStrength
 	r.groundLightStrength, r.blastRingStrength = d.pres.GroundLightStrength, d.pres.BlastRingStrength

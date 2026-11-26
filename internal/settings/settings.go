@@ -778,6 +778,9 @@ type Presentation struct {
 	SidebarOrders int `json:"sidebarOrders"`
 	// Arrival enables the Enhanced battle opening (GPU design §36).
 	Arrival int `json:"arrival"`
+	// Camera3D selects the tilted 3D perspective camera (1) over the default
+	// 2.5D orthographic view (0) when the Enhanced renderer is active.
+	Camera3D int `json:"camera3d"`
 	// PlacementWeaponRanges shows authored weapon ranges at a prospective
 	// building site (GPU design §20).
 	PlacementWeaponRanges int `json:"placementWeaponRanges"`
@@ -991,7 +994,7 @@ func (p *Presentation) Normalize() {
 	if p.CommunitySelection < 0 || p.CommunitySelection > 2 {
 		p.CommunitySelection = 0
 	}
-	for _, value := range []*int{&p.FactoryHundredBatch, &p.DoubleClickSelection, &p.CommunityCounters, &p.ReloadBars, &p.VeteranLabels, &p.GroupNumbers, &p.AlliedResources, &p.WeatherReport, &p.BuildRotationOverlay, &p.QueuedOrderDrag, &p.BuildDrag, &p.BuildRadial, &p.TeamColorNanolathe, &p.VictoryCue, &p.AlliedDotSwatches} {
+	for _, value := range []*int{&p.Camera3D, &p.FactoryHundredBatch, &p.DoubleClickSelection, &p.CommunityCounters, &p.ReloadBars, &p.VeteranLabels, &p.GroupNumbers, &p.AlliedResources, &p.WeatherReport, &p.BuildRotationOverlay, &p.QueuedOrderDrag, &p.BuildDrag, &p.BuildRadial, &p.TeamColorNanolathe, &p.VictoryCue, &p.AlliedDotSwatches} {
 		if *value < 0 {
 			*value = 0
 		} else {

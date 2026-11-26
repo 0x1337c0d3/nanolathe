@@ -49,6 +49,12 @@ func startupPresentation(opts Options, saved settings.Presentation) settings.Pre
 	if opts.ArrivalSet {
 		saved.Arrival = boolInt(opts.Arrival)
 	}
+	if opts.Camera3DSet {
+		saved.Camera3D = boolInt(opts.Camera3D)
+		if opts.Camera3D && !opts.RendererSet {
+			saved.Renderer = "modern"
+		}
+	}
 	if opts.UIScale >= 0 {
 		saved.UIScale = opts.UIScale
 	}
@@ -68,9 +74,25 @@ func validatePresentationZoom(opts Options) error {
 }
 
 func (g *gameShell) setPresentation(p settings.Presentation) {
+	prev3D := g.presentation.Camera3D
+	prevRenderer := g.presentation.Renderer
 	p.Normalize()
 	g.presentation = p
 	g.opts.Renderer, g.opts.FPS, g.opts.Arrival = p.Renderer, p.FPS, p.Arrival != 0
+	g.opts.Camera3D = p.Camera3D != 0 && p.Renderer == "modern"
+	if g.battle != nil && g.battle.cam != nil {
+		if p.Renderer != "modern" && g.battle.cam.ThreeD.Enabled {
+			g.battle.cam.ThreeD.Enabled = false
+			g.battle.cam.Clamp()
+		} else if p.Renderer == "modern" && (p.Camera3D != prev3D || (p.Renderer != prevRenderer && p.Camera3D != 0)) {
+			want := p.Camera3D != 0
+			if g.battle.cam.ThreeD.Enabled != want {
+				g.battle.cam.ThreeD.Enabled = want
+				g.battle.cam.Clamp()
+				g.battle.syncCamera3DFocus()
+			}
+		}
+	}
 	applyCommunityHUDOptions(clPtr, p)
 }
 

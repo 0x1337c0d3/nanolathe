@@ -122,6 +122,7 @@ type nlRender struct {
 	arrival         bool
 	placementRanges bool
 	classic         bool
+	camera3D        bool
 	// fps throttles background refresh. The Frame rate card overrides the
 	// ordinary 30 FPS budget; zero refreshes on every display frame.
 	fps int
@@ -721,10 +722,11 @@ func (inst *nlPreviewInstance) applyCamera(zoomScale float64) {
 	if inst.focusSeen {
 		fx, fz = inst.focusX, inst.focusZ
 	}
-	if t := inst.sess.World; t != nil {
+	if t := inst.sess.World; t != nil && !cam.Is3D() {
 		// World objects are drawn half their height up the screen, so on
 		// high ground the camera frames the ground at the focus, not the
-		// sea-level point below it [03 §2.5].
+		// sea-level point below it [03 §2.5]. In 3D perspective FocusY
+		// already carries terrain elevation directly.
 		h := max(t.HeightAt(nlFixed(int32(fx)), nlFixed(int32(fz))), t.SeaLevelWorld())
 		fz -= float64(h.Int()) / 2
 	}
@@ -1008,6 +1010,16 @@ func (p *nlPreview) render(g *nlGPU, inst *nlPreviewInstance, r nlRender, into *
 		}
 	}
 	inst.b.hostPresentation.PlacementWeaponRanges = boolInt(r.placementRanges)
+	want3D := r.camera3D && !r.classic
+	if inst.b.cam != nil && inst.b.cam.ThreeD.Enabled != want3D {
+		inst.b.cam.ThreeD.Enabled = want3D
+		inst.applyCamera(r.zoom)
+		cl.SnapCameraBlend()
+	}
+	if want3D {
+		inst.b.syncCamera3DFocus()
+		inst.b.syncOverlay3D(cl)
+	}
 	w, h := inst.key.w, inst.key.h
 	if *into == nil || (*into).Bounds().Dx() != w || (*into).Bounds().Dy() != h {
 		*into = ebiten.NewImage(w, h)

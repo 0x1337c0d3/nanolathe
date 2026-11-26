@@ -35,7 +35,7 @@ var nlPresetScopes = []struct {
 // nlGraphicsPaths are the presentation settings that change the picture.
 func nlGraphicsPaths() []string {
 	var out []string
-	for _, k := range []string{"renderer", "fps", "expandedSidebar", "sidebarOrders", "buildMenuPageSize", "trailStrength", "strategicIconConfig",
+	for _, k := range []string{"renderer", "camera3d", "fps", "expandedSidebar", "sidebarOrders", "buildMenuPageSize", "trailStrength", "strategicIconConfig",
 		"waterSurface", "waterMotion", "waterFoam", "waterReflections", "hovercraftLandWash", "modelLight", "groundLight", "groundLightStrength",
 		"finish", "glint", "supersample", "blastRings", "blastRingStrength", "fireShimmer", "wreckGlow", "wreckShimmer", "scorch", "softShadows",
 		"arrival", "placementWeaponRanges", "weaponGlowStrength", "explosionGlowStrength", "nanoGlowStrength", "shadowSoftness"} {

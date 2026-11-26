@@ -257,6 +257,7 @@ type Options struct {
 
 	// Experimental tilted 3D perspective camera (prototype).
 	Camera3D        bool
+	Camera3DSet     bool
 	Camera3DPitch   float64
 	Camera3DYaw     float64
 	Camera3DFOV     float64
@@ -538,6 +539,8 @@ func parseFlags(args []string, out io.Writer) (Options, error) {
 			opts.RendererSet = true
 		case "arrival":
 			opts.ArrivalSet = true
+		case "camera-3d":
+			opts.Camera3DSet = true
 		case "fps":
 			opts.FPSSet = true
 		case "live-seconds":

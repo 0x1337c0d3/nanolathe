@@ -1,11 +1,13 @@
 package main
 
 import (
+	"github.com/nanolathe-gg/nanolathe/internal/camera"
 	"github.com/nanolathe-gg/nanolathe/internal/client"
 	"github.com/nanolathe-gg/nanolathe/internal/gameplay"
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -623,5 +625,97 @@ func TestSavedArrivalHonorsExplicitCLIOnly(t *testing.T) {
 		if got := startupPresentation(opts, saved).Arrival; got != tc.want {
 			t.Fatalf("%v: arrival=%d", tc.args, got)
 		}
+	}
+}
+
+func TestSavedCamera3DHonorsExplicitCLIAndGraphicsScreen(t *testing.T) {
+	if !slices.Contains(nlGraphicsPaths(), "presentation.camera3d") || slices.Contains(nlControlsPaths(), "presentation.camera3d") {
+		t.Fatalf("presentation.camera3d must belong to Graphics & effects presets, not Controls & interface")
+	}
+
+	saved := settings.DefaultPresentation()
+	saved.Camera3D = 1
+	for _, tc := range []struct {
+		args         []string
+		want3D       int
+		wantRenderer string
+	}{
+		{nil, 1, "modern"},
+		{[]string{"--camera-3d=false"}, 0, "modern"},
+		{[]string{"--renderer=classic"}, 1, "classic"},
+	} {
+		opts, err := parseFlags(tc.args, io.Discard)
+		if err != nil {
+			t.Fatal(err)
+		}
+		got := startupPresentation(opts, saved)
+		if got.Camera3D != tc.want3D || got.Renderer != tc.wantRenderer {
+			t.Fatalf("args %v: got camera3d=%d renderer=%s, want %d %s", tc.args, got.Camera3D, got.Renderer, tc.want3D, tc.wantRenderer)
+		}
+	}
+
+	// Explicit --camera-3d promotes a saved classic renderer unless --renderer was also passed.
+	classicSaved := settings.DefaultPresentation()
+	classicSaved.Renderer = "classic"
+	opts, err := parseFlags([]string{"--camera-3d"}, io.Discard)
+	if err != nil {
+		t.Fatal(err)
+	}
+	promoted := startupPresentation(opts, classicSaved)
+	if promoted.Camera3D != 1 || promoted.Renderer != "modern" {
+		t.Fatalf("expected --camera-3d to promote classic saved renderer to modern, got %+v", promoted)
+	}
+
+	// Shell + live battle camera tracks saved Camera3D across F10 Classic <-> Modern switches.
+	g := &gameShell{battle: &battleSession{cam: camera.NewFromTerrain(2048, 2048, 2048, 2048, 1280, 720)}}
+	p := settings.DefaultPresentation()
+	p.Camera3D = 1
+	g.setPresentation(p)
+	if !g.opts.Camera3D || !g.battle.cam.ThreeD.Enabled || rendererMode(g.opts) != ebitenapp.RendererModern {
+		t.Fatalf("expected Camera3D=1 under modern renderer to enable 3D camera, got opts.Camera3D=%v ThreeD=%v", g.opts.Camera3D, g.battle.cam.ThreeD.Enabled)
+	}
+	g.rendererChanged(ebitenapp.RendererClassic)
+	if g.opts.Camera3D || g.battle.cam.ThreeD.Enabled || rendererMode(g.opts) != ebitenapp.RendererClassic {
+		t.Fatalf("expected F10 Classic switch to disable active 3D while retaining preference=%d, got opts.Camera3D=%v ThreeD=%v", g.presentation.Camera3D, g.opts.Camera3D, g.battle.cam.ThreeD.Enabled)
+	}
+	if g.presentation.Camera3D != 1 {
+		t.Fatalf("expected stored Camera3D preference to stay 1 under Classic, got %d", g.presentation.Camera3D)
+	}
+	g.rendererChanged(ebitenapp.RendererModern)
+	if !g.opts.Camera3D || !g.battle.cam.ThreeD.Enabled || rendererMode(g.opts) != ebitenapp.RendererModern {
+		t.Fatalf("expected F10 Modern switch to restore saved 3D camera")
+	}
+
+	// Graphics page Perspective card saves Camera3D and disables editing under Classic.
+	t.Setenv(settings.EnvPath, filepath.Join(t.TempDir(), "settings.json"))
+	shell := &gameShell{cs: &contentSet{}}
+	shell.applySettings(settings.Defaults())
+	shell.attachSettings()
+	s := newNLScreen(func() *gameShell { return shell })
+	s.draft = s.snapshot(shell)
+	var camCard nlCard
+	found := false
+	for _, c := range s.graphicsCards() {
+		if c.key == "camera3d" {
+			camCard = c
+			found = true
+			break
+		}
+	}
+	if !found {
+		t.Fatal("missing camera3d card on Graphics page")
+	}
+	s.setCard(camCard, 1)
+	s.apply()
+	loaded, err := settings.Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if loaded.Presentation.Camera3D != 1 || !shell.opts.Camera3D {
+		t.Fatalf("expected Apply to persist Camera3D=1, got saved=%d shell.opts.Camera3D=%v", loaded.Presentation.Camera3D, shell.opts.Camera3D)
+	}
+	s.draft.pres.Renderer = "classic"
+	if reason := s.cardUnavailable(camCard); reason != "Requires the Enhanced renderer." {
+		t.Fatalf("expected Classic unavailability message, got %q", reason)
 	}
 }

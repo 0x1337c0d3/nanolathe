@@ -210,6 +210,9 @@ func (c *Client) strategicView() bool {
 }
 
 func (c *Client) strategicViewAtZoom(z camera.Zoom) bool {
+	if c.cam != nil && c.cam.Is3D() {
+		return false
+	}
 	return z <= strategicModelCut || (c.enhanced && c.cam.TacticalAtFloor() && z <= c.cam.MinZoom())
 }
 

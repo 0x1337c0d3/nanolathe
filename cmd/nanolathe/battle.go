@@ -627,7 +627,7 @@ func newDirectBattleView(opts Options, cs *contentSet) (*gameShell, *client.Clie
 // the classic executor (docs/DESIGN_GPU_RENDERER.md §2.4,
 // §2.5).
 func rendererMode(opts Options) ebitenapp.RendererMode {
-	if opts.Renderer == "modern" || (opts.Camera3D && !opts.RendererSet) {
+	if opts.Renderer == "modern" || (opts.Camera3D && !opts.RendererSet && (!opts.Camera3DSet || opts.Camera3D)) {
 		return ebitenapp.RendererModern
 	}
 	return ebitenapp.RendererClassic
@@ -844,6 +844,9 @@ func installBattleClient(cl *client.Client, b *battleSession) {
 	}
 	p := s.Presentation
 	b.hostPresentation = &p
+	if b.shell == nil && !b.preview && b.cam != nil && p.Camera3D != 0 && p.Renderer == "modern" {
+		b.cam.ThreeD.Enabled = true
+	}
 	applyCommunityHUDOptions(cl, b.hostPreferences())
 	applyEffectStrengths(cl, b.hostPreferences())
 	b.placeEntryCamera(cl.Size())

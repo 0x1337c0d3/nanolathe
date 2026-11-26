@@ -619,6 +619,22 @@ func (s *nlScreen) graphicsCards() []nlCard {
 			compare: func(d *nlDraft, v int) (int, bool) { return 1 - v, true },
 		},
 		{
+			key: "camera3d", label: "Perspective", pics: []string{"armatlas", "armpeep"}, kind: nlHalves,
+			steps: []string{"2.5D Ortho", "3D Tilt"}, subs: []string{"Original top-down projection", "Tilted 3D terrain & models"},
+			get: func(d *nlDraft) int { return onOff(d.pres.Camera3D != 0) },
+			set: func(d *nlDraft, v int) { d.pres.Camera3D = v },
+			desc: func(d *nlDraft, v int) string {
+				if v == 0 {
+					return "The original orthographic top-down battlefield view. Press 0 in battle to switch views live."
+				}
+				return "Tilted 3D heightmap terrain, 24-bit Z-buffered 3DO models, auto-pitch zoom, and Alt+Middle-drag or Alt+Arrows orbit. Press 0 in battle to toggle."
+			},
+			scene:    func(*nlDraft, int) string { return "armor" },
+			render:   func(d *nlDraft, v int, r *nlRender) { r.camera3D = v == 1 && !r.classic },
+			compare:  func(d *nlDraft, v int) (int, bool) { return 1 - v, true },
+			enhanced: true,
+		},
+		{
 			key: "fps", label: "Frame rate", pics: []string{"armflash", "armpw"}, kind: nlStepper,
 			steps: []string{"30", "60", "120", "144", "Display"},
 			get: func(d *nlDraft) int {

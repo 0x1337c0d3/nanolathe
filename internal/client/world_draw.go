@@ -464,7 +464,7 @@ func (c *Client) drawCommittedFrame(cur *frame.Frame, ok bool) {
 }
 
 func (c *Client) drawCommittedWorld(cur *frame.Frame, ok bool) {
-	if c.cam != nil && c.cam.Is3D() {
+	if c.enhanced && c.cam != nil && c.cam.Is3D() {
 		c.drawCommittedWorld3D(cur, ok)
 		return
 	}

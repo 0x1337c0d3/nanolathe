@@ -262,4 +262,17 @@ func TestWorld3DOverlayAndMinimapTrapezoid(t *testing.T) {
 			t.Fatalf("expected 3D overlay line draped at/above terrain height 96, got Y0=%v Y1=%v", ln.Y0, ln.Y1)
 		}
 	}
+
+	// 3. Wide zoom in 3D mode must never trip 2D orthographic strategic view,
+	// while Classic fallback (!c.Enhanced()) must bypass Scene3D recording.
+	cam.SetZoomAbout(640, 360, camera.ZoomFloor)
+	if c.StrategicViewActive() || c.StrategicIconsActive() {
+		t.Fatal("expected StrategicViewActive/StrategicIconsActive to stay false in 3D perspective at wide zoom")
+	}
+	c.SetEnhanced(false)
+	var classicSink scene3DCapture
+	c.RecordModernFrame().Replay(&classicSink)
+	if len(classicSink.scenes) != 0 {
+		t.Fatalf("expected Classic mode (!Enhanced) to skip Scene3D, got %d scenes", len(classicSink.scenes))
+	}
 }
