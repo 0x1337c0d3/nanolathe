@@ -325,6 +325,7 @@ func NewChecked(pal *palette.Tables, w, h int) (*Renderer, error) {
 	compile(&r.ground.resolveShader, newGroundResolveShader)
 	compile(&r.ground.clearShader, newGroundClearShader)
 	compile(&r.s3d.shader, newScene3DShader)
+	compile(&r.s3d.depthShader, newScene3DDepthShader)
 	if err := r.initModelDirect(); err != nil && firstErr == nil {
 		firstErr = err
 	}

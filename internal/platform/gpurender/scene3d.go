@@ -2,7 +2,6 @@ package gpurender
 
 import (
 	"cmp"
-	"image"
 	"math"
 	"slices"
 
@@ -12,12 +11,23 @@ import (
 	"github.com/nanolathe-gg/nanolathe/internal/world"
 )
 
-const scene3DBuckets = 4096
+type primKind3D uint8
+
+const (
+	primOpaqueTerrain primKind3D = iota
+	primOpaqueModel
+	primGroundLayer // ground decals & 3D ground shadows (under water & effects)
+	primWaterLayer  // horizontal water/lava quads (non-overlapping single pass)
+	primTranslucent // translucent ghosts, explosions, smoke, 3D lines
+)
 
 type prim3D struct {
 	vertStart int32
 	vertCount int8
+	kind      primKind3D
+	op        uint8
 	sortZ     float32
+	depthBias float32
 	tie       int32
 	src2      *ebiten.Image
 }
@@ -26,12 +36,25 @@ type clipVert3D struct {
 	xc, yc, zc float64
 	mapX, mapZ float32
 	c0, c1     float32
-	r, g, b, a float32
-	op         float32
+	r, g       float32
+	op         uint8
+}
+
+type opaqueRun3D struct {
+	src2   *ebiten.Image
+	vStart int
+	vCount int
+	iStart int
+	iCount int
 }
 
 type scene3DState struct {
-	shader *ebiten.Shader
+	shader      *ebiten.Shader
+	depthShader *ebiten.Shader
+
+	depth  [2]*ebiten.Image
+	depthW int
+	depthH int
 
 	terrain     *world.Terrain
 	tileAtlas   *tileAtlas
@@ -43,13 +66,29 @@ type scene3DState struct {
 
 	primVerts []ebiten.Vertex
 	prims     []prim3D
-	buckets   [scene3DBuckets][]int32
 
-	batchVerts []ebiten.Vertex
-	batchIdx   []uint32
-	heights    []float32
-	shades     []float32
-	slopes     []float32
+	terrainVerts []ebiten.Vertex
+	terrainIdx   []uint32
+	terrainRuns  []opaqueRun3D
+
+	modelVerts []ebiten.Vertex
+	modelIdx   []uint32
+	modelRuns  []opaqueRun3D
+	modelOrder []int32
+	srcOrder   []*ebiten.Image
+
+	groundOrder []int32
+	waterOrder  []int32
+	transOrder  []int32
+	batchVerts  []ebiten.Vertex
+	batchIdx    []uint32
+
+	depthOpts ebiten.DrawTrianglesShaderOptions
+	shadeOpts ebiten.DrawTrianglesShaderOptions
+
+	heights []float32
+	shades  []float32
+	slopes  []float32
 }
 
 func (s *scene3DState) resetSources(retire func(*ebiten.Image)) {
@@ -63,9 +102,35 @@ func (s *scene3DState) resetSources(retire func(*ebiten.Image)) {
 		retire(s.mapGridTex)
 		s.mapGridTex = nil
 	}
+	for i := range s.depth {
+		if s.depth[i] != nil {
+			retire(s.depth[i])
+			s.depth[i] = nil
+		}
+	}
+	s.depthW, s.depthH = 0, 0
 	s.terrain = nil
 	s.gridW, s.gridH = 0, 0
 	s.mapGridSent = s.mapGridSent[:0]
+}
+
+func (s *scene3DState) ensureDepthPlanes(w, h int) bool {
+	if w <= 0 || h <= 0 {
+		return false
+	}
+	if s.depth[0] != nil && s.depth[1] != nil && s.depthW == w && s.depthH == h {
+		return true
+	}
+	for i := range s.depth {
+		if s.depth[i] != nil {
+			s.depth[i].Deallocate()
+			s.depth[i] = nil
+		}
+	}
+	s.depth[0] = newRendererImage(w, h)
+	s.depth[1] = newRendererImage(w, h)
+	s.depthW, s.depthH = w, h
+	return true
 }
 
 func (r *Renderer) ensureScene3DTerrain(sc *drawlist.Scene3D) bool {
@@ -130,12 +195,11 @@ func (r *Renderer) ensureScene3DTerrain(sc *drawlist.Scene3D) bool {
 				fz := int32(tz) - sc.FogOriginZ
 				if fx >= 0 && fx < sc.FogW && fz >= 0 && fz < sc.FogH {
 					fi := int(fz*sc.FogW + fx)
-					ch0 := sc.FogCh0[fi] // 0..15 unexplored black shroud
-					ch1 := sc.FogCh1[fi] // 0..15 explored gray fog
+					ch0 := sc.FogCh0[fi]
+					ch1 := sc.FogCh1[fi]
 					if ch0 >= 15 {
 						vis = 18
 					} else if ch0 > 0 {
-						// Smooth shroud border transition
 						vis = byte(255 - int(ch0)*15)
 					} else if ch1 >= 15 {
 						vis = 134
@@ -188,9 +252,6 @@ func (st *scene3DState) precomputeTerrainRelief(t *world.Terrain) {
 		st.heights[i] = float32(t.Plot[i].Height())
 	}
 
-	// Sun from NW-overhead (-0.45, 0.78, -0.43), calibrated so flat ground
-	// (normal 0,1,0) evaluates to shade == 1.000 (preserving stock TA tile
-	// colours on flat ground while giving hills and cliffs crisp 3D relief).
 	const sunX, sunY, sunZ = -0.45, 0.78, -0.43
 	at := func(cx, cz int) float32 {
 		if cx < 0 {
@@ -232,22 +293,22 @@ func (st *scene3DState) precomputeTerrainRelief(t *world.Terrain) {
 	}
 }
 
-// Scene3D executes the full 3D world render pass onto r.surfaces[0].
+// Scene3D executes the 24-bit GPU Z-buffered 3D world render pass onto r.surfaces[0].
 func (r *Renderer) Scene3D(sc drawlist.Scene3D) {
-	if r == nil || r.surfaces[0] == nil || r.s3d.shader == nil || r.tables.atlas == nil {
+	if r == nil || r.surfaces[0] == nil || r.s3d.shader == nil || r.s3d.depthShader == nil || r.tables.atlas == nil {
 		return
 	}
 	r.submitSchedule()
 	if !r.ensureScene3DTerrain(&sc) {
 		return
 	}
-
 	st := &r.s3d
+	if !st.ensureDepthPlanes(r.w, r.h) {
+		return
+	}
+
 	st.primVerts = st.primVerts[:0]
 	st.prims = st.prims[:0]
-	for i := range st.buckets {
-		st.buckets[i] = st.buckets[i][:0]
-	}
 
 	view := sc.View
 	if view.Focal <= 0 {
@@ -266,17 +327,16 @@ func (r *Renderer) Scene3D(sc drawlist.Scene3D) {
 	// 4. Emit 2D GAF features (ground decals + vertical billboards) and effects.
 	r.emitBillboards3D(&sc, &view)
 
-	// 5. Emit 3D world lines (lasers, beams, selection footprint quads).
+	// 5. Emit 3D world lines (lasers, beams, selection quads, range rings).
 	r.emitLines3D(&sc, &view)
 
-	// 6. Bucket primitives back-to-front in O(N) and submit merged GPU batches.
+	// 6. Run 24-bit Metal GPU Z-prepass, early-Z opaque shade, and Z-tested translucents.
 	r.flushScene3D(&view)
 }
 
 func (r *Renderer) drawSkyBackdrop3D(view *camera.View3D) {
 	st := &r.s3d
 	w, h := float32(r.w), float32(r.h)
-	// Subtle atmospheric slate-indigo horizon to deep space tabletop gradient.
 	topR, topG, topB := float32(0.055), float32(0.075), float32(0.115)
 	midR, midG, midB := float32(0.135), float32(0.175), float32(0.235)
 	botR, botG, botB := float32(0.045), float32(0.055), float32(0.075)
@@ -291,10 +351,10 @@ func (r *Renderer) drawSkyBackdrop3D(view *camera.View3D) {
 		}
 		base := uint32(len(st.batchVerts))
 		st.batchVerts = append(st.batchVerts,
-			ebiten.Vertex{DstX: 0, DstY: y0, ColorR: r0, ColorG: g0, ColorB: b0, ColorA: 1, Custom3: op3DSky},
-			ebiten.Vertex{DstX: w, DstY: y0, ColorR: r0, ColorG: g0, ColorB: b0, ColorA: 1, Custom3: op3DSky},
-			ebiten.Vertex{DstX: w, DstY: y1, ColorR: r1, ColorG: g1, ColorB: b1, ColorA: 1, Custom3: op3DSky},
-			ebiten.Vertex{DstX: 0, DstY: y1, ColorR: r1, ColorG: g1, ColorB: b1, ColorA: 1, Custom3: op3DSky},
+			ebiten.Vertex{DstX: 0, DstY: y0, ColorR: r0, ColorG: g0, ColorB: b0, ColorA: 1, Custom3: -1},
+			ebiten.Vertex{DstX: w, DstY: y0, ColorR: r0, ColorG: g0, ColorB: b0, ColorA: 1, Custom3: -1},
+			ebiten.Vertex{DstX: w, DstY: y1, ColorR: r1, ColorG: g1, ColorB: b1, ColorA: 1, Custom3: -1},
+			ebiten.Vertex{DstX: 0, DstY: y1, ColorR: r1, ColorG: g1, ColorB: b1, ColorA: 1, Custom3: -1},
 		)
 		st.batchIdx = append(st.batchIdx, base, base+1, base+2, base, base+2, base+3)
 	}
@@ -307,17 +367,30 @@ func (r *Renderer) drawSkyBackdrop3D(view *camera.View3D) {
 	if len(st.batchIdx) == 0 {
 		return
 	}
-	var opts ebiten.DrawTrianglesShaderOptions
-	opts.Blend = ebiten.BlendCopy
-	opts.Images[0] = r.tables.atlas
-	opts.Images[1] = st.mapGridTex
-	opts.Images[2] = r.tables.atlas
-	opts.Images[3] = st.tileAtlas.pages[0]
-	r.surfaces[0].DrawTrianglesShader32(st.batchVerts, st.batchIdx, st.shader, &opts)
+	sOpts := &st.shadeOpts
+	if sOpts.Uniforms == nil {
+		sOpts.Uniforms = make(map[string]any, 3)
+	}
+	sOpts.Blend = ebiten.BlendCopy
+	sOpts.Uniforms["DepthTie"] = float32(8.0)
+	sOpts.Uniforms["GridW"] = float32(st.gridW)
+	sOpts.Uniforms["GridH"] = float32(st.gridH)
+	sOpts.Images[0] = r.tables.atlas
+	sOpts.Images[1] = st.mapGridTex
+	sOpts.Images[2] = st.depth[0]
+	sOpts.Images[3] = st.tileAtlas.pages[0]
+	r.surfaces[0].DrawTrianglesShader32(st.batchVerts, st.batchIdx, st.shader, sOpts)
 	r.frameDraws++
 }
 
-func (r *Renderer) emitClippedPoly3D(view *camera.View3D, poly []clipVert3D, sortZ float32, tie int32, src2 *ebiten.Image) {
+func (r *Renderer) emitClippedPoly3D(
+	view *camera.View3D,
+	poly []clipVert3D,
+	kind primKind3D,
+	sortZ, depthBias float32,
+	tie int32,
+	src2 *ebiten.Image,
+) {
 	n := len(poly)
 	if n < 3 {
 		return
@@ -348,8 +421,6 @@ func (r *Renderer) emitClippedPoly3D(view *camera.View3D, poly []clipVert3D, sor
 					c1:   prev.c1 + (cur.c1-prev.c1)*tf,
 					r:    prev.r + (cur.r-prev.r)*tf,
 					g:    prev.g + (cur.g-prev.g)*tf,
-					b:    cur.b,
-					a:    cur.a,
 					op:   cur.op,
 				}
 				cn++
@@ -369,6 +440,9 @@ func (r *Renderer) emitClippedPoly3D(view *camera.View3D, poly []clipVert3D, sor
 	start := int32(len(st.primVerts))
 	minSX, minSY := float32(1e9), float32(1e9)
 	maxSX, maxSY := float32(-1e9), float32(-1e9)
+	op := clipped[0].op
+	opF := float32(op)
+
 	for i := 0; i < cn; i++ {
 		cv := clipped[i]
 		invZ := float32(1.0 / cv.zc)
@@ -387,31 +461,28 @@ func (r *Renderer) emitClippedPoly3D(view *camera.View3D, poly []clipVert3D, sor
 		if sy > maxSY {
 			maxSY = sy
 		}
+		colG := cv.g
+		if op == op3DTerrain {
+			colG = cv.g * invZ
+		}
 		st.primVerts = append(st.primVerts, ebiten.Vertex{
 			DstX:    sx,
 			DstY:    sy,
 			SrcX:    cv.mapX * invZ,
 			SrcY:    cv.mapZ * invZ,
 			ColorR:  cv.r * invZ,
-			ColorG:  cv.g,
-			ColorB:  cv.b,
-			ColorA:  cv.a,
+			ColorG:  colG,
+			ColorB:  opF,
+			ColorA:  1,
 			Custom0: cv.c0 * invZ,
 			Custom1: cv.c1 * invZ,
 			Custom2: invZ,
-			Custom3: cv.op,
+			Custom3: 0, // filled with normalized 24-bit affine depth in flushScene3D
 		})
 	}
 	if maxSX < 0 || minSX > float32(r.w) || maxSY < 0 || minSY > float32(r.h) {
 		st.primVerts = st.primVerts[:start]
 		return
-	}
-	// Terrain op passes subDepth*invZ in ColorG for perspective-correct depth tinting.
-	if clipped[0].op == op3DTerrain {
-		for i := 0; i < cn; i++ {
-			invZ := st.primVerts[int(start)+i].Custom2
-			st.primVerts[int(start)+i].ColorG = clipped[i].g * invZ
-		}
 	}
 	if src2 == nil {
 		src2 = r.tables.atlas
@@ -419,7 +490,10 @@ func (r *Renderer) emitClippedPoly3D(view *camera.View3D, poly []clipVert3D, sor
 	st.prims = append(st.prims, prim3D{
 		vertStart: start,
 		vertCount: int8(cn),
+		kind:      kind,
+		op:        op,
 		sortZ:     sortZ,
+		depthBias: depthBias,
 		tie:       tie,
 		src2:      src2,
 	})
@@ -432,7 +506,6 @@ func (r *Renderer) emitTerrainAndWater3D(sc *drawlist.Scene3D, view *camera.View
 	if cw < 2 || ch < 2 {
 		return
 	}
-	gridWF, gridHF := float32(st.gridW), float32(st.gridH)
 	sea := float32(t.SeaLevel)
 	hasWater := t.SeaLevel > 0 || t.LavaWorld
 	isLava := float32(0)
@@ -441,7 +514,6 @@ func (r *Renderer) emitTerrainAndWater3D(sc *drawlist.Scene3D, view *camera.View
 	}
 	timePhase := float32(sc.Water.Tick%3600)/30.0 + float32(sc.Water.Fraction16)/(65536.0*30.0)
 
-	// Adaptive cell step so zoomed-out full-map 3D views stay well under 30k quads.
 	dist := math.Hypot(math.Hypot(view.Eye[0]-view.Target[0], view.Eye[1]-view.Target[1]), view.Eye[2]-view.Target[2])
 	step := 1
 	if dist > 4800 {
@@ -454,7 +526,6 @@ func (r *Renderer) emitTerrainAndWater3D(sc *drawlist.Scene3D, view *camera.View
 	halfTanY := (float64(r.h) * 0.55) / view.Focal
 
 	chunkVisible := func(x0, z0, x1, z1 float64) bool {
-		// Conservative frustum test over the 8 corners of [x0..x1] x [-48..256] x [z0..z1].
 		allBehind := true
 		allLeft, allRight, allTop, allBot := true, true, true, true
 		for ix := 0; ix < 2; ix++ {
@@ -510,9 +581,6 @@ func (r *Renderer) emitTerrainAndWater3D(sc *drawlist.Scene3D, view *camera.View
 	chunkStep := max(chunkCells, step*4)
 	var quad [4]clipVert3D
 
-	// Trim the unauthored retail void strips along the east (2 cols) and south
-	// (8 rows) map borders; north border mirrors texels cleanly in the shader
-	// so the tabletop slab keeps a crisp straight rectangular rim.
 	maxCellX := max(cw-3, 1)
 	maxCellZ := max(ch-8, 1)
 
@@ -551,17 +619,14 @@ func (r *Renderer) emitTerrainAndWater3D(sc *drawlist.Scene3D, view *camera.View
 					sub11 := max(sea-h11, 0)
 					sub01 := max(sea-h01, 0)
 
-					// Un-sheared TNT tile coordinates: mapV = wz - wy * 0.5!
-					// c0 = wy, c1 = steep slope [0..1] for triplanar cliff rock detail.
-					quad[0] = clipVert3D{xc: xc00, yc: yc00, zc: zc00, mapX: wx0, mapZ: wz0 - h00*0.5, c0: h00, c1: sl00, r: s00, g: sub00, b: gridWF, a: gridHF, op: op3DTerrain}
-					quad[1] = clipVert3D{xc: xc10, yc: yc10, zc: zc10, mapX: wx1, mapZ: wz0 - h10*0.5, c0: h10, c1: sl10, r: s10, g: sub10, b: gridWF, a: gridHF, op: op3DTerrain}
-					quad[2] = clipVert3D{xc: xc11, yc: yc11, zc: zc11, mapX: wx1, mapZ: wz1 - h11*0.5, c0: h11, c1: sl11, r: s11, g: sub11, b: gridWF, a: gridHF, op: op3DTerrain}
-					quad[3] = clipVert3D{xc: xc01, yc: yc01, zc: zc01, mapX: wx0, mapZ: wz1 - h01*0.5, c0: h01, c1: sl01, r: s01, g: sub01, b: gridWF, a: gridHF, op: op3DTerrain}
+					quad[0] = clipVert3D{xc: xc00, yc: yc00, zc: zc00, mapX: wx0, mapZ: wz0 - h00*0.5, c0: h00, c1: sl00, r: s00, g: sub00, op: op3DTerrain}
+					quad[1] = clipVert3D{xc: xc10, yc: yc10, zc: zc10, mapX: wx1, mapZ: wz0 - h10*0.5, c0: h10, c1: sl10, r: s10, g: sub10, op: op3DTerrain}
+					quad[2] = clipVert3D{xc: xc11, yc: yc11, zc: zc11, mapX: wx1, mapZ: wz1 - h11*0.5, c0: h11, c1: sl11, r: s11, g: sub11, op: op3DTerrain}
+					quad[3] = clipVert3D{xc: xc01, yc: yc01, zc: zc01, mapX: wx0, mapZ: wz1 - h01*0.5, c0: h01, c1: sl01, r: s01, g: sub01, op: op3DTerrain}
 
 					avgZ := float32(0.25 * (zc00 + zc10 + zc11 + zc01))
-					r.emitClippedPoly3D(view, quad[:], avgZ, 0, nil)
+					r.emitClippedPoly3D(view, quad[:], primOpaqueTerrain, avgZ, 0, 0, nil)
 
-					// Emit translucent 3D water/lava quad wherever any corner dips below SeaLevel.
 					if hasWater && (h00 < sea || h10 < sea || h11 < sea || h01 < sea) {
 						wxc00, wyc00, wzc00 := view.CameraSpace(float64(wx0), float64(sea), float64(wz0))
 						wxc10, wyc10, wzc10 := view.CameraSpace(float64(wx1), float64(sea), float64(wz0))
@@ -571,23 +636,22 @@ func (r *Renderer) emitTerrainAndWater3D(sc *drawlist.Scene3D, view *camera.View
 						d10 := max(sea-h10, 0)
 						d11 := max(sea-h11, 0)
 						d01 := max(sea-h01, 0)
-						quad[0] = clipVert3D{xc: wxc00, yc: wyc00, zc: wzc00, mapX: wx0, mapZ: wz0 - sea*0.5, c0: timePhase, c1: isLava, r: d00, b: gridWF, a: gridHF, op: op3DWater}
-						quad[1] = clipVert3D{xc: wxc10, yc: wyc10, zc: wzc10, mapX: wx1, mapZ: wz0 - sea*0.5, c0: timePhase, c1: isLava, r: d10, b: gridWF, a: gridHF, op: op3DWater}
-						quad[2] = clipVert3D{xc: wxc11, yc: wyc11, zc: wzc11, mapX: wx1, mapZ: wz1 - sea*0.5, c0: timePhase, c1: isLava, r: d11, b: gridWF, a: gridHF, op: op3DWater}
-						quad[3] = clipVert3D{xc: wxc01, yc: wyc01, zc: wzc01, mapX: wx0, mapZ: wz1 - sea*0.5, c0: timePhase, c1: isLava, r: d01, b: gridWF, a: gridHF, op: op3DWater}
-						wAvgZ := float32(0.25*(wzc00+wzc10+wzc11+wzc01)) - 0.35
-						r.emitClippedPoly3D(view, quad[:], wAvgZ, 100, nil)
+						quad[0] = clipVert3D{xc: wxc00, yc: wyc00, zc: wzc00, mapX: wx0, mapZ: wz0 - sea*0.5, c0: timePhase, c1: isLava, r: d00, g: 1, op: op3DWater}
+						quad[1] = clipVert3D{xc: wxc10, yc: wyc10, zc: wzc10, mapX: wx1, mapZ: wz0 - sea*0.5, c0: timePhase, c1: isLava, r: d10, g: 1, op: op3DWater}
+						quad[2] = clipVert3D{xc: wxc11, yc: wyc11, zc: wzc11, mapX: wx1, mapZ: wz1 - sea*0.5, c0: timePhase, c1: isLava, r: d11, g: 1, op: op3DWater}
+						quad[3] = clipVert3D{xc: wxc01, yc: wyc01, zc: wzc01, mapX: wx0, mapZ: wz1 - sea*0.5, c0: timePhase, c1: isLava, r: d01, g: 1, op: op3DWater}
+						wAvgZ := float32(0.25 * (wzc00 + wzc10 + wzc11 + wzc01))
+						r.emitClippedPoly3D(view, quad[:], primWaterLayer, wAvgZ, 0.30, 100, nil)
 					}
 				}
 			}
 		}
 	}
 
-	// Tabletop map-border skirts (Pikmin / SupCom physical map slab edge).
-	r.emitMapSkirts3D(t, view, step, maxCellX, maxCellZ, gridWF, gridHF)
+	r.emitMapSkirts3D(t, view, step, maxCellX, maxCellZ)
 }
 
-func (r *Renderer) emitMapSkirts3D(t *world.Terrain, view *camera.View3D, step, maxCellX, maxCellZ int, gridWF, gridHF float32) {
+func (r *Renderer) emitMapSkirts3D(t *world.Terrain, view *camera.View3D, step, maxCellX, maxCellZ int) {
 	st := &r.s3d
 	cw := int(t.CellW)
 	const baseElev = float32(-48.0)
@@ -602,12 +666,12 @@ func (r *Renderer) emitMapSkirts3D(t *world.Terrain, view *camera.View3D, step, 
 		if zc0 < view.Near && zc1 < view.Near && zc2 < view.Near && zc3 < view.Near {
 			return
 		}
-		quad[0] = clipVert3D{xc: xc0, yc: yc0, zc: zc0, mapX: ax, mapZ: az - ay*0.5, c0: ay, r: shade, b: gridWF, a: gridHF, op: op3DSkirt}
-		quad[1] = clipVert3D{xc: xc1, yc: yc1, zc: zc1, mapX: bx, mapZ: bz - by*0.5, c0: by, r: shade, b: gridWF, a: gridHF, op: op3DSkirt}
-		quad[2] = clipVert3D{xc: xc2, yc: yc2, zc: zc2, mapX: bx, mapZ: bz - baseElev*0.5, c0: baseElev, r: shade * 0.65, b: gridWF, a: gridHF, op: op3DSkirt}
-		quad[3] = clipVert3D{xc: xc3, yc: yc3, zc: zc3, mapX: ax, mapZ: az - baseElev*0.5, c0: baseElev, r: shade * 0.65, b: gridWF, a: gridHF, op: op3DSkirt}
-		avgZ := float32(0.25*(zc0+zc1+zc2+zc3)) + 2.0
-		r.emitClippedPoly3D(view, quad[:], avgZ, -100, nil)
+		quad[0] = clipVert3D{xc: xc0, yc: yc0, zc: zc0, mapX: ax, mapZ: az - ay*0.5, c0: ay, r: shade, g: 1, op: op3DSkirt}
+		quad[1] = clipVert3D{xc: xc1, yc: yc1, zc: zc1, mapX: bx, mapZ: bz - by*0.5, c0: by, r: shade, g: 1, op: op3DSkirt}
+		quad[2] = clipVert3D{xc: xc2, yc: yc2, zc: zc2, mapX: bx, mapZ: bz - baseElev*0.5, c0: baseElev, r: shade * 0.65, g: 1, op: op3DSkirt}
+		quad[3] = clipVert3D{xc: xc3, yc: yc3, zc: zc3, mapX: ax, mapZ: az - baseElev*0.5, c0: baseElev, r: shade * 0.65, g: 1, op: op3DSkirt}
+		avgZ := float32(0.25 * (zc0 + zc1 + zc2 + zc3))
+		r.emitClippedPoly3D(view, quad[:], primOpaqueTerrain, avgZ, 0, -100, nil)
 	}
 
 	topH := func(cx, cz int) float32 {
@@ -628,8 +692,6 @@ func (r *Renderer) emitMapSkirts3D(t *world.Terrain, view *camera.View3D, step, 
 }
 
 func (r *Renderer) emitFaces3D(sc *drawlist.Scene3D, view *camera.View3D) {
-	st := &r.s3d
-	gridWF, gridHF := float32(st.gridW), float32(st.gridH)
 	var poly [12]clipVert3D
 
 	for fi := range sc.Faces {
@@ -643,13 +705,10 @@ func (r *Renderer) emitFaces3D(sc *drawlist.Scene3D, view *camera.View3D) {
 		}
 		verts := sc.Verts[f.VertStart : int(f.VertStart)+cnt]
 
-		// 3D backface cull on non-shadow, cullable faces using projected 2D winding
-		// (matching retail's clockwise-paints rule after the Z reflection).
 		if !f.Shadow && !f.NoCull {
 			v0, v1, v2 := verts[0], verts[1], verts[2]
 			ax, ay, az := float64(v1.X-v0.X), float64(v1.Y-v0.Y), float64(v1.Z-v0.Z)
 			bx, by, bz := float64(v2.X-v0.X), float64(v2.Y-v0.Y), float64(v2.Z-v0.Z)
-			// Because world Z was reflected from 3DO space, outward normal is (b x a).
 			nx := by*az - bz*ay
 			ny := bz*ax - bx*az
 			nz := bx*ay - by*ax
@@ -688,7 +747,7 @@ func (r *Renderer) emitFaces3D(sc *drawlist.Scene3D, view *camera.View3D) {
 				poly[i] = clipVert3D{
 					xc: xc, yc: yc, zc: zc,
 					mapX: mapX, mapZ: mapZ,
-					r: -1.0, g: opacity, b: gridWF, a: gridHF,
+					r: -1.0, g: opacity,
 					op: op3DFlat,
 				}
 			} else if textured {
@@ -698,7 +757,7 @@ func (r *Renderer) emitFaces3D(sc *drawlist.Scene3D, view *camera.View3D) {
 					xc: xc, yc: yc, zc: zc,
 					mapX: mapX, mapZ: mapZ,
 					c0: u, c1: vv,
-					r: v.Shade, g: opacity, b: gridWF, a: gridHF,
+					r: v.Shade, g: opacity,
 					op: op3DModelTex,
 				}
 			} else {
@@ -706,7 +765,7 @@ func (r *Renderer) emitFaces3D(sc *drawlist.Scene3D, view *camera.View3D) {
 					xc: xc, yc: yc, zc: zc,
 					mapX: mapX, mapZ: mapZ,
 					c0: float32(f.Color),
-					r:  v.Shade, g: opacity, b: gridWF, a: gridHF,
+					r:  v.Shade, g: opacity,
 					op: op3DFlat,
 				}
 			}
@@ -715,40 +774,47 @@ func (r *Renderer) emitFaces3D(sc *drawlist.Scene3D, view *camera.View3D) {
 			continue
 		}
 		avgZ := float32(zSum / float64(cnt))
-		if f.Shadow {
-			// Ground shadows sit just above the terrain mesh and beneath unit feet.
-			avgZ -= 0.75
-		} else {
-			avgZ -= 1.25
-		}
 		var src2 *ebiten.Image
 		if textured {
 			src2 = slot.img
 		}
-		r.emitClippedPoly3D(view, poly[:cnt], avgZ, f.TieOrder, src2)
+		if f.Shadow {
+			r.emitClippedPoly3D(view, poly[:cnt], primGroundLayer, avgZ-0.5, 5.0, f.TieOrder, nil)
+		} else if opacity < 0.999 {
+			r.emitClippedPoly3D(view, poly[:cnt], primTranslucent, avgZ-1.0, 1.5, f.TieOrder, src2)
+		} else {
+			r.emitClippedPoly3D(view, poly[:cnt], primOpaqueModel, avgZ, 0, f.TieOrder, src2)
+		}
 	}
 }
 
 func (r *Renderer) emitBillboards3D(sc *drawlist.Scene3D, view *camera.View3D) {
 	st := &r.s3d
-	gridWF, gridHF := float32(st.gridW), float32(st.gridH)
 	var quad [4]clipVert3D
 
 	rx, ry, rz := float32(view.Right[0]), float32(view.Right[1]), float32(view.Right[2])
+	ux, uy, uz := float32(view.Up[0]), float32(view.Up[1]), float32(view.Up[2])
+
+	// Horizontal camera-forward unit vector for keeping grounded sprite bases above terrain.
+	fwdXZLen := math.Hypot(view.Forward[0], view.Forward[2])
+	var towardCamX, towardCamZ float32
+	if fwdXZLen > 1e-4 {
+		towardCamX = float32(-view.Forward[0] / fwdXZLen)
+		towardCamZ = float32(-view.Forward[2] / fwdXZLen)
+	}
 
 	for i := range sc.Billboards {
 		bb := &sc.Billboards[i]
 		if bb.Frame == nil {
-			// Solid 3D particle square (nanolathe / sprinkle particle).
 			w := max(bb.Width, 2.0) * 0.5
 			cx, cy, cz := bb.X, bb.Y, bb.Z
-			ux, uy, uz := float32(view.Up[0])*w, float32(view.Up[1])*w, float32(view.Up[2])*w
-			sx, sy, sz := rx*w, ry*w, rz*w
+			upX, upY, upZ := ux*w, uy*w, uz*w
+			rtX, rtY, rtZ := rx*w, ry*w, rz*w
 			corners := [4][3]float32{
-				{cx - sx + ux, cy - sy + uy, cz - sz + uz},
-				{cx + sx + ux, cy + sy + uy, cz + sz + uz},
-				{cx + sx - ux, cy + sy - uy, cz + sz - uz},
-				{cx - sx - ux, cy - sy - uy, cz - sz - uz},
+				{cx - rtX + upX, cy - rtY + upY, cz - rtZ + upZ},
+				{cx + rtX + upX, cy + rtY + upY, cz + rtZ + upZ},
+				{cx + rtX - upX, cy + rtY - upY, cz + rtZ - upZ},
+				{cx - rtX - upX, cy - rtY - upY, cz - rtZ - upZ},
 			}
 			var zSum float64
 			for k, p := range corners {
@@ -758,11 +824,11 @@ func (r *Renderer) emitBillboards3D(sc *drawlist.Scene3D, view *camera.View3D) {
 					xc: xc, yc: yc, zc: zc,
 					mapX: p[0], mapZ: p[2] - p[1]*0.5,
 					c0: float32(bb.Color),
-					r:  1.15, g: 1.0, b: gridWF, a: gridHF,
+					r:  1.15, g: 1.0,
 					op: op3DFlat,
 				}
 			}
-			r.emitClippedPoly3D(view, quad[:], float32(zSum*0.25)-1.5, 500+int32(i), nil)
+			r.emitClippedPoly3D(view, quad[:], primOpaqueModel, float32(zSum*0.25), 0, 500+int32(i), nil)
 			continue
 		}
 
@@ -803,9 +869,12 @@ func (r *Renderer) emitBillboards3D(sc *drawlist.Scene3D, view *camera.View3D) {
 		uvs := [4][2]float32{{u0, v0}, {u1, v0}, {u1, v1}, {u0, v1}}
 
 		var corners [4][3]float32
-		sortBias := float32(-1.4)
+		kind := primOpaqueModel
+		depthBias := float32(0.0)
+
 		if bb.GroundDecal {
-			// Drape flat onto the terrain surface (metal deposits, craters, shadows).
+			kind = primGroundLayer
+			depthBias = 5.5
 			x0 := bb.X - bb.OffsetX
 			z0 := bb.Z - bb.OffsetY
 			x1 := x0 + w
@@ -826,7 +895,7 @@ func (r *Renderer) emitBillboards3D(sc *drawlist.Scene3D, view *camera.View3D) {
 				} else if cz >= int(sc.Terrain.CellH) {
 					cz = int(sc.Terrain.CellH) - 1
 				}
-				return st.heights[cz*int(sc.Terrain.CellW)+cx] + 0.35
+				return st.heights[cz*int(sc.Terrain.CellW)+cx] + 0.45
 			}
 			corners = [4][3]float32{
 				{x0, sampleY(x0, z0), z0},
@@ -834,23 +903,42 @@ func (r *Renderer) emitBillboards3D(sc *drawlist.Scene3D, view *camera.View3D) {
 				{x1, sampleY(x1, z1), z1},
 				{x0, sampleY(x0, z1), z1},
 			}
-			sortBias = -0.65
-		} else {
-			// Stand upright in 3D space facing camera yaw (trees, rocks, explosions, smoke).
+		} else if opacity < 0.999 || lightMode > 0.5 {
+			// Camera-facing explosions, fireballs, flames, and smoke plumes:
+			// depth-tested against terrain/units without writing Z so overlapping
+			// fire/smoke layers blend smoothly.
+			kind = primTranslucent
+			depthBias = 10.0
 			leftSpan := -bb.OffsetX
 			rightSpan := leftSpan + w
-			// In 2D GAF, YOffset is distance from top of sprite to ground anchor!
 			topSpan := bb.OffsetY
 			botSpan := topSpan - h
-			// Scale vertical height slightly to compensate for TA's oblique sprite foreshortening.
+			corners = [4][3]float32{
+				{bb.X + rx*leftSpan + ux*topSpan, bb.Y + ry*leftSpan + uy*topSpan, bb.Z + rz*leftSpan + uz*topSpan},
+				{bb.X + rx*rightSpan + ux*topSpan, bb.Y + ry*rightSpan + uy*topSpan, bb.Z + rz*rightSpan + uz*topSpan},
+				{bb.X + rx*rightSpan + ux*botSpan, bb.Y + ry*rightSpan + uy*botSpan, bb.Z + rz*rightSpan + uz*botSpan},
+				{bb.X + rx*leftSpan + ux*botSpan, bb.Y + ry*leftSpan + uy*botSpan, bb.Z + rz*leftSpan + uz*botSpan},
+			}
+		} else {
+			// Upright opaque cutout features (trees, rocks, crystals, urban props):
+			// write & test the 24-bit Z-buffer per-texel! When TA's 2D hotspot puts
+			// botSpan < 0, slide the bottom edge forward along the ground toward the
+			// camera rather than underground so the trunk base is never sliced off.
+			leftSpan := -bb.OffsetX
+			rightSpan := leftSpan + w
 			const vScale = 1.15
-			topSpan *= vScale
-			botSpan *= vScale
+			topSpan := bb.OffsetY * vScale
+			botSpan := (bb.OffsetY - h) * vScale
+			var botFwd float32
+			if botSpan < 0 {
+				botFwd = -botSpan
+				botSpan = 0
+			}
 			corners = [4][3]float32{
 				{bb.X + rx*leftSpan, bb.Y + topSpan, bb.Z + rz*leftSpan},
 				{bb.X + rx*rightSpan, bb.Y + topSpan, bb.Z + rz*rightSpan},
-				{bb.X + rx*rightSpan, bb.Y + botSpan, bb.Z + rz*rightSpan},
-				{bb.X + rx*leftSpan, bb.Y + botSpan, bb.Z + rz*leftSpan},
+				{bb.X + rx*rightSpan + towardCamX*botFwd, bb.Y + botSpan, bb.Z + rz*rightSpan + towardCamZ*botFwd},
+				{bb.X + rx*leftSpan + towardCamX*botFwd, bb.Y + botSpan, bb.Z + rz*leftSpan + towardCamZ*botFwd},
 			}
 		}
 
@@ -866,29 +954,26 @@ func (r *Renderer) emitBillboards3D(sc *drawlist.Scene3D, view *camera.View3D) {
 				xc: xc, yc: yc, zc: zc,
 				mapX: p[0], mapZ: p[2] - p[1]*0.5,
 				c0: uvs[k][0], c1: uvs[k][1],
-				r: lightMode, g: opacity, b: gridWF, a: gridHF,
+				r: lightMode, g: opacity,
 				op: op3DSprite,
 			}
 		}
 		if allBehind {
 			continue
 		}
-		r.emitClippedPoly3D(view, quad[:], float32(zSum*0.25)+sortBias, 250+int32(i), slot.img)
+		r.emitClippedPoly3D(view, quad[:], kind, float32(zSum*0.25), depthBias, 250+int32(i), slot.img)
 	}
 }
 
 func (r *Renderer) emitLines3D(sc *drawlist.Scene3D, view *camera.View3D) {
-	st := &r.s3d
-	gridWF, gridHF := float32(st.gridW), float32(st.gridH)
 	var quad [4]clipVert3D
+	fx, fy, fz := float32(view.Forward[0]), float32(view.Forward[1]), float32(view.Forward[2])
 
 	for i := range sc.Lines {
 		ln := &sc.Lines[i]
 		dx := ln.X1 - ln.X0
 		dy := ln.Y1 - ln.Y0
 		dz := ln.Z1 - ln.Z0
-		// Cross segment with camera forward vector to get a screen-facing 3D ribbon normal.
-		fx, fy, fz := float32(view.Forward[0]), float32(view.Forward[1]), float32(view.Forward[2])
 		px := dy*fz - dz*fy
 		py := dz*fx - dx*fz
 		pz := dx*fy - dy*fx
@@ -921,70 +1006,281 @@ func (r *Renderer) emitLines3D(sc *drawlist.Scene3D, view *camera.View3D) {
 				xc: xc, yc: yc, zc: zc,
 				mapX: p[0], mapZ: p[2] - p[1]*0.5,
 				c0: float32(ln.Color),
-				r:  1.2, g: opacity, b: gridWF, a: gridHF,
+				r:  1.2, g: opacity,
 				op: op3DFlat,
 			}
 		}
 		if allBehind {
 			continue
 		}
-		r.emitClippedPoly3D(view, quad[:], float32(zSum*0.25)-6.5, 800+int32(i), nil)
+		r.emitClippedPoly3D(view, quad[:], primTranslucent, float32(zSum*0.25)-2.0, 6.5, 800+int32(i), nil)
 	}
 }
 
 func (r *Renderer) flushScene3D(view *camera.View3D) {
 	st := &r.s3d
-	if len(st.prims) == 0 {
+	if len(st.prims) == 0 || len(st.primVerts) == 0 {
 		return
 	}
-	// Fit all 4,096 buckets tightly to this frame's actual visible depth range
-	// instead of view.Far (which can be 35,000+ on 24x24 maps), giving sub-pixel
-	// depth bucket resolution in dense 500+ unit battles.
-	minZ := st.prims[0].sortZ
-	maxZ := minZ
-	for i := 1; i < len(st.prims); i++ {
-		z := st.prims[i].sortZ
-		if z < minZ {
-			minZ = z
-		} else if z > maxZ {
-			maxZ = z
-		}
-	}
-	if maxZ-minZ < 16 {
-		maxZ = minZ + 16
-	}
-	invSpan := float32(scene3DBuckets-1) / (maxZ - minZ)
 
+	// 1. Compute tight screen-affine 1/z bounds across all emitted vertices so
+	// the 24-bit Z-buffer [256 .. 16,777,215] uses maximum precision on this frame.
+	nearF := float32(max(view.Near, 1.0))
+	minInvZ := float32(1e9)
+	maxInvZ := float32(0)
 	for i := range st.prims {
-		z := st.prims[i].sortZ
-		b := int((maxZ - z) * invSpan)
-		if b < 0 {
-			b = 0
-		} else if b >= scene3DBuckets {
-			b = scene3DBuckets - 1
+		pr := &st.prims[i]
+		vc := int(pr.vertCount)
+		bias := pr.depthBias
+		for k := 0; k < vc; k++ {
+			invZ := st.primVerts[int(pr.vertStart)+k].Custom2
+			if invZ < minInvZ {
+				minInvZ = invZ
+			}
+			effInvZ := invZ
+			if bias > 0 && invZ > 1e-7 {
+				zc := max(1.0/invZ-bias, nearF)
+				effInvZ = 1.0 / zc
+			}
+			if effInvZ > maxInvZ {
+				maxInvZ = effInvZ
+			}
 		}
-		st.buckets[b] = append(st.buckets[b], int32(i))
+	}
+	invSpan := maxInvZ - minInvZ
+	if invSpan < 1e-6 {
+		invSpan = 1e-6
+	}
+	const depthFloor = 256.0
+	const depthRange = 16777215.0 - depthFloor - 64.0
+	depthScale := depthRange / invSpan
+
+	// Populate Custom3 = depth24 on every vertex, plus a sub-quantum tie nudge
+	// on opaque models so coplanar 3DO logo/insignia faces order deterministically.
+	for i := range st.prims {
+		pr := &st.prims[i]
+		vc := int(pr.vertCount)
+		bias := pr.depthBias
+		tieNudge := float32(0)
+		if pr.kind == primOpaqueModel && pr.tie > 0 {
+			t := min(pr.tie, 4096)
+			tieNudge = float32(t) * (1.0 / 128.0)
+		}
+		for k := 0; k < vc; k++ {
+			v := &st.primVerts[int(pr.vertStart)+k]
+			effInvZ := v.Custom2
+			if bias > 0 && effInvZ > 1e-7 {
+				zc := max(1.0/effInvZ-bias, nearF)
+				effInvZ = 1.0 / zc
+			}
+			d24 := depthFloor + (effInvZ-minInvZ)*depthScale + tieNudge
+			if d24 < depthFloor {
+				d24 = depthFloor
+			} else if d24 > 16777215.0 {
+				d24 = 16777215.0
+			}
+			v.Custom3 = d24
+		}
 	}
 
-	st.batchVerts = st.batchVerts[:0]
-	st.batchIdx = st.batchIdx[:0]
-	var curSrc2 *ebiten.Image
+	// 2. Pack reusable vertex/index buffers for opaque terrain, opaque models,
+	// and collect translucent indices.
+	st.terrainVerts = st.terrainVerts[:0]
+	st.terrainIdx = st.terrainIdx[:0]
+	st.terrainRuns = st.terrainRuns[:0]
 
-	flush := func() {
-		if len(st.batchIdx) == 0 {
+	st.modelVerts = st.modelVerts[:0]
+	st.modelIdx = st.modelIdx[:0]
+	st.modelRuns = st.modelRuns[:0]
+	st.modelOrder = st.modelOrder[:0]
+	st.srcOrder = st.srcOrder[:0]
+
+	st.groundOrder = st.groundOrder[:0]
+	st.waterOrder = st.waterOrder[:0]
+	st.transOrder = st.transOrder[:0]
+
+	appendRunPoly := func(verts *[]ebiten.Vertex, idx *[]uint32, runs *[]opaqueRun3D, pr *prim3D) {
+		vc := int(pr.vertCount)
+		if vc < 3 {
 			return
 		}
-		src2 := curSrc2
+		needNew := len(*runs) == 0
+		if !needNew {
+			last := &(*runs)[len(*runs)-1]
+			if last.src2 != pr.src2 || last.vCount+vc > 65000 {
+				needNew = true
+			}
+		}
+		if needNew {
+			*runs = append(*runs, opaqueRun3D{
+				src2:   pr.src2,
+				vStart: len(*verts),
+				iStart: len(*idx),
+			})
+		}
+		run := &(*runs)[len(*runs)-1]
+		base := uint32(run.vCount)
+		*verts = append(*verts, st.primVerts[pr.vertStart:int(pr.vertStart)+vc]...)
+		for k := 1; k+1 < vc; k++ {
+			*idx = append(*idx, base, base+uint32(k), base+uint32(k+1))
+		}
+		run.vCount += vc
+		run.iCount += (vc - 2) * 3
+	}
+
+	for i := range st.prims {
+		pr := &st.prims[i]
+		switch pr.kind {
+		case primOpaqueTerrain:
+			appendRunPoly(&st.terrainVerts, &st.terrainIdx, &st.terrainRuns, pr)
+		case primOpaqueModel:
+			st.modelOrder = append(st.modelOrder, int32(i))
+			seenSrc := false
+			for _, s := range st.srcOrder {
+				if s == pr.src2 {
+					seenSrc = true
+					break
+				}
+			}
+			if !seenSrc {
+				st.srcOrder = append(st.srcOrder, pr.src2)
+			}
+		case primGroundLayer:
+			st.groundOrder = append(st.groundOrder, int32(i))
+		case primWaterLayer:
+			st.waterOrder = append(st.waterOrder, int32(i))
+		default:
+			st.transOrder = append(st.transOrder, int32(i))
+		}
+	}
+
+	// Because the 24-bit Z-buffer resolves occlusion per pixel (with coplanar
+	// tie nudges baked into Custom3), grouping opaque model faces by texture
+	// page collapses thousands of interleaved flat/textured faces into 2-3
+	// merged Metal draw calls per pass!
+	for _, page := range st.srcOrder {
+		for _, idx := range st.modelOrder {
+			pr := &st.prims[idx]
+			if pr.src2 == page {
+				appendRunPoly(&st.modelVerts, &st.modelIdx, &st.modelRuns, pr)
+			}
+		}
+	}
+
+	// 3. Execute 3-pass 24-bit Metal GPU Z-prepass (BlendOperationMax) across all
+	// opaque terrain & model batches -> resolves exact 24-bit depth in st.depth[0].
+	if len(st.terrainRuns) > 0 || len(st.modelRuns) > 0 {
+		dOpts := &st.depthOpts
+		if dOpts.Uniforms == nil {
+			dOpts.Uniforms = make(map[string]any, 1)
+		}
+		dOpts.Blend = modelPreviewMaxBlend
+		dOpts.Images[0] = r.tables.atlas
+		dOpts.Images[1] = st.mapGridTex
+
+		prevDepth := r.placeholderImage()
+		for pass := 0; pass < 3; pass++ {
+			target := st.depth[pass&1]
+			target.Clear()
+			dOpts.Uniforms["Pass"] = float32(pass)
+			dOpts.Images[3] = prevDepth
+
+			for _, run := range st.terrainRuns {
+				dOpts.Images[2] = r.tables.atlas
+				target.DrawTrianglesShader32(
+					st.terrainVerts[run.vStart:run.vStart+run.vCount],
+					st.terrainIdx[run.iStart:run.iStart+run.iCount],
+					st.depthShader,
+					dOpts,
+				)
+				r.frameDraws++
+			}
+			for _, run := range st.modelRuns {
+				src2 := run.src2
+				if src2 == nil {
+					src2 = r.tables.atlas
+				}
+				dOpts.Images[2] = src2
+				target.DrawTrianglesShader32(
+					st.modelVerts[run.vStart:run.vStart+run.vCount],
+					st.modelIdx[run.iStart:run.iStart+run.iCount],
+					st.depthShader,
+					dOpts,
+				)
+				r.frameDraws++
+			}
+			prevDepth = target
+		}
+	} else {
+		st.depth[0].Clear()
+	}
+
+	// 4. Pass 3: Opaque early-Z color shading pass onto r.surfaces[0].
+	sOpts := &st.shadeOpts
+	if sOpts.Uniforms == nil {
+		sOpts.Uniforms = make(map[string]any, 3)
+	}
+	sOpts.Blend = ebiten.BlendSourceOver
+	sOpts.Uniforms["DepthTie"] = float32(8.0)
+	sOpts.Uniforms["GridW"] = float32(st.gridW)
+	sOpts.Uniforms["GridH"] = float32(st.gridH)
+	sOpts.Images[0] = r.tables.atlas
+	sOpts.Images[1] = st.mapGridTex
+
+	for _, run := range st.terrainRuns {
+		sOpts.Images[2] = st.depth[0]
+		sOpts.Images[3] = st.tileAtlas.pages[0]
+		r.surfaces[0].DrawTrianglesShader32(
+			st.terrainVerts[run.vStart:run.vStart+run.vCount],
+			st.terrainIdx[run.iStart:run.iStart+run.iCount],
+			st.shader,
+			sOpts,
+		)
+		r.frameDraws++
+		r.modelStats.SubmittedVertices += run.vCount
+		r.modelStats.SubmittedIndices += run.iCount
+	}
+
+	for _, run := range st.modelRuns {
+		src2 := run.src2
 		if src2 == nil {
 			src2 = r.tables.atlas
 		}
-		var opts ebiten.DrawTrianglesShaderOptions
-		opts.Blend = ebiten.BlendSourceOver
-		opts.Images[0] = r.tables.atlas
-		opts.Images[1] = st.mapGridTex
-		opts.Images[2] = src2
-		opts.Images[3] = st.tileAtlas.pages[0]
-		r.surfaces[0].DrawTrianglesShader32(st.batchVerts, st.batchIdx, st.shader, &opts)
+		sOpts.Images[2] = src2
+		sOpts.Images[3] = st.depth[0]
+		r.surfaces[0].DrawTrianglesShader32(
+			st.modelVerts[run.vStart:run.vStart+run.vCount],
+			st.modelIdx[run.iStart:run.iStart+run.iCount],
+			st.shader,
+			sOpts,
+		)
+		r.frameDraws++
+		r.modelStats.SubmittedVertices += run.vCount
+		r.modelStats.SubmittedIndices += run.iCount
+	}
+
+	// 5. Pass 4: Z-tested decals/shadows, water, and above-ground translucents.
+	st.batchVerts = st.batchVerts[:0]
+	st.batchIdx = st.batchIdx[:0]
+	var curSrc2 *ebiten.Image
+	curWater := false
+
+	flushTrans := func() {
+		if len(st.batchIdx) == 0 {
+			return
+		}
+		if curWater {
+			sOpts.Images[2] = st.depth[0]
+			sOpts.Images[3] = st.tileAtlas.pages[0]
+		} else {
+			src2 := curSrc2
+			if src2 == nil {
+				src2 = r.tables.atlas
+			}
+			sOpts.Images[2] = src2
+			sOpts.Images[3] = st.depth[0]
+		}
+		r.surfaces[0].DrawTrianglesShader32(st.batchVerts, st.batchIdx, st.shader, sOpts)
 		r.frameDraws++
 		r.modelStats.SubmittedVertices += len(st.batchVerts)
 		r.modelStats.SubmittedIndices += len(st.batchIdx)
@@ -992,52 +1288,18 @@ func (r *Renderer) flushScene3D(view *camera.View3D) {
 		st.batchIdx = st.batchIdx[:0]
 	}
 
-	// Ensure image dimensions stay imported cleanly for SubImage checks if needed.
-	_ = image.ZR
-
-	for b := 0; b < scene3DBuckets; b++ {
-		list := st.buckets[b]
-		if len(list) == 0 {
-			continue
-		}
-		// Insertion-sort small buckets by descending sortZ then ascending tie so
-		// adjacent faces on the same 3DO unit resolve cleanly.
-		if len(list) > 1 && len(list) <= 64 {
-			for i := 1; i < len(list); i++ {
-				key := list[i]
-				kp := st.prims[key]
-				j := i - 1
-				for j >= 0 {
-					jp := st.prims[list[j]]
-					if jp.sortZ > kp.sortZ || (jp.sortZ == kp.sortZ && jp.tie <= kp.tie) {
-						break
-					}
-					list[j+1] = list[j]
-					j--
-				}
-				list[j+1] = key
-			}
-		} else if len(list) > 64 {
-			slices.SortFunc(list, func(a, b int32) int {
-				pa, pb := st.prims[a], st.prims[b]
-				if c := cmp.Compare(pb.sortZ, pa.sortZ); c != 0 {
-					return c
-				}
-				return cmp.Compare(pa.tie, pb.tie)
-			})
-		}
-		for _, idx := range list {
-			pr := st.prims[idx]
+	emitOrderedList := func(indices []int32) {
+		for _, idx := range indices {
+			pr := &st.prims[idx]
 			vc := int(pr.vertCount)
 			if vc < 3 {
 				continue
 			}
-			if curSrc2 != nil && pr.src2 != curSrc2 {
-				flush()
+			isWater := pr.op == op3DWater
+			if len(st.batchIdx) > 0 && (isWater != curWater || (!isWater && pr.src2 != curSrc2) || len(st.batchVerts)+vc > 65000) {
+				flushTrans()
 			}
-			if len(st.batchVerts)+vc > 65000 {
-				flush()
-			}
+			curWater = isWater
 			curSrc2 = pr.src2
 			base := uint32(len(st.batchVerts))
 			st.batchVerts = append(st.batchVerts, st.primVerts[pr.vertStart:int(pr.vertStart)+vc]...)
@@ -1045,6 +1307,64 @@ func (r *Renderer) flushScene3D(view *camera.View3D) {
 				st.batchIdx = append(st.batchIdx, base, base+uint32(k), base+uint32(k+1))
 			}
 		}
+		flushTrans()
 	}
-	flush()
+
+	// 5a. Ground decals & 3D ground shadows grouped by texture page (1-2 draws).
+	if len(st.groundOrder) > 0 {
+		st.srcOrder = st.srcOrder[:0]
+		for _, idx := range st.groundOrder {
+			p := st.prims[idx].src2
+			seen := false
+			for _, s := range st.srcOrder {
+				if s == p {
+					seen = true
+					break
+				}
+			}
+			if !seen {
+				st.srcOrder = append(st.srcOrder, p)
+			}
+		}
+		for _, page := range st.srcOrder {
+			for _, idx := range st.groundOrder {
+				pr := &st.prims[idx]
+				if pr.src2 != page {
+					continue
+				}
+				vc := int(pr.vertCount)
+				if vc < 3 {
+					continue
+				}
+				if len(st.batchIdx) > 0 && (curWater || curSrc2 != page || len(st.batchVerts)+vc > 65000) {
+					flushTrans()
+				}
+				curWater = false
+				curSrc2 = page
+				base := uint32(len(st.batchVerts))
+				st.batchVerts = append(st.batchVerts, st.primVerts[pr.vertStart:int(pr.vertStart)+vc]...)
+				for k := 1; k+1 < vc; k++ {
+					st.batchIdx = append(st.batchIdx, base, base+uint32(k), base+uint32(k+1))
+				}
+			}
+			flushTrans()
+		}
+	}
+
+	// 5b. Water / lava surface quads (1 merged draw call).
+	if len(st.waterOrder) > 0 {
+		emitOrderedList(st.waterOrder)
+	}
+
+	// 5c. Airborne explosions, smoke, translucent ghosts, and 3D lines (sorted back-to-front).
+	if len(st.transOrder) > 0 {
+		slices.SortFunc(st.transOrder, func(a, b int32) int {
+			pa, pb := st.prims[a], st.prims[b]
+			if c := cmp.Compare(pb.sortZ, pa.sortZ); c != 0 {
+				return c
+			}
+			return cmp.Compare(pa.tie, pb.tie)
+		})
+		emitOrderedList(st.transOrder)
+	}
 }

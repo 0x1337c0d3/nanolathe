@@ -245,6 +245,8 @@ func runShot(opts Options, cs *contentSet) error {
 		b.setMegamapShown(true, cl)
 	}
 	if opts.BattleBenchmark != "" {
+		applyCamera3DOptions(b.cam, opts)
+		b.syncCamera3DFocus()
 		return runBattleBenchmark(opts, cs, b, cl, field)
 	}
 

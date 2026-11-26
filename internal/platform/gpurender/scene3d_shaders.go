@@ -25,24 +25,105 @@ func newScene3DShader() (*ebiten.Shader, error) {
 	return s, nil
 }
 
-// scene3DShaderSource builds the unified 3D perspective fragment shader.
+func newScene3DDepthShader() (*ebiten.Shader, error) {
+	src := scene3DDepthShaderSource()
+	s, err := compileShader(src)
+	if err != nil {
+		return nil, fmt.Errorf("gpurender: compile scene3D depth shader: %w", err)
+	}
+	return s, nil
+}
+
+// scene3DDepthShaderSource builds the 3-pass 24-bit lexicographic GPU Z-prepass
+// shader (compiled to native Metal MSL on macOS). Using BlendOperationMax across
+// passes 0, 1, and 2 resolves exact 24-bit integer depth (0..16,777,215) per
+// pixel in VRAM with zero CPU readback.
 //
 // Bound image slots:
-//   - Source 0: tables.atlas (PAL at row 256, LHT at rows 289..320, Gray at 321)
+//   - Source 0: tables.atlas (unmanaged origin anchor)
+//   - Source 2: dynamic sprite/model texture page (for cutout discard on op 3 & 5)
+//   - Source 3: previous depth plane (Pass 1 reads hi; Pass 2 reads hi, mid)
+func scene3DDepthShaderSource() string {
+	return `//kage:unit pixels
+
+package main
+
+var Pass float
+
+func Fragment(dstPos vec4, srcPos vec2, color vec4, custom vec4) vec4 {
+	op := int(floor(color.b + 0.5))
+	if op == ` + fmt.Sprint(op3DModelTex) + ` || op == ` + fmt.Sprint(op3DSprite) + ` {
+		invZ := max(custom.z, 1e-7)
+		u := custom.x / invZ
+		v := custom.y / invZ
+		tex := imageSrc2AtFromSrc0Pos(imageSrc0Origin() + vec2(floor(u)+0.5, floor(v)+0.5))
+		if tex.g < 0.5 {
+			discard()
+			return vec4(0.0)
+		}
+		if op == ` + fmt.Sprint(op3DModelTex) + ` {
+			idx := floor(tex.r*255.0 + 0.5)
+			if abs(idx-1.0) < 0.25 {
+				discard()
+				return vec4(0.0)
+			}
+		}
+	}
+
+	depth := clamp(floor(custom.w), 0.0, 16777215.0)
+	hi := floor(depth / 65536.0)
+	if Pass < 0.5 {
+		return vec4(hi/255.0, 0.0, 0.0, 1.0)
+	}
+
+	px := floor(dstPos.xy-imageDstOrigin()) + vec2(0.5)
+	stored := floor(imageSrc3AtFromSrc0Pos(imageSrc0Origin()+px).rgb*255.0 + vec3(0.5))
+	mid := mod(floor(depth/256.0), 256.0)
+	if Pass < 1.5 {
+		if hi != stored.r {
+			discard()
+			return vec4(0.0)
+		}
+		return vec4(hi/255.0, mid/255.0, 0.0, 1.0)
+	}
+
+	if hi != stored.r || mid != stored.g {
+		discard()
+		return vec4(0.0)
+	}
+	low := mod(depth, 256.0)
+	return vec4(hi, mid, low, 255.0) / 255.0
+}
+`
+}
+
+// scene3DShaderSource builds the Z-tested 3D perspective fragment shader.
+//
+// Bound image slots:
+//   - Source 0: tables.atlas (PAL at row 256, LHT at rows 289..320)
 //   - Source 1: mapGridTex ((CellW/2)x(CellH/2): R=tileCol, G=tileRow, B=fogVis)
-//   - Source 2: dynamic sprite/model texture page (modelTextureAtlas or sceneAtlas)
-//   - Source 3: terrain tileAtlas page 0 (32x32 tiles with 1px border, stride 34)
+//   - Source 2:
+//   - op <= 2 (terrain, skirt, water): 24-bit resolved GPU depth texture!
+//   - op >= 3 (models, flat, sprites): dynamic sprite/model texture page
+//   - Source 3:
+//   - op <= 2 (terrain, skirt, water): terrain tileAtlas page 0
+//   - op >= 3 (models, flat, sprites): 24-bit resolved GPU depth texture!
 //
 // Perspective-correct vertex lanes:
 //   - SrcX, SrcY:     sheared map (wx * invZ, (wz - wy*0.5) * invZ)
-//   - Custom0, 1:     (u * invZ, v * invZ) [or (wy * invZ, mapGridPacked) for terrain]
+//   - ColorR, ColorG: op-specific shade/depth & subDepth/opacity
+//   - ColorB:         op selector (0..5)
+//   - Custom0, 1:     (u * invZ, v * invZ) or (wy * invZ, slope * invZ)
 //   - Custom2:        invZ = 1 / z_cam
-//   - Custom3:        op selector (constant across triangle)
-//   - ColorR,G,B,A:   op-specific parameters
+//   - Custom3:        24-bit screen-affine depth (256..16777215), or -1 for sky
 func scene3DShaderSource() string {
 	return `//kage:unit pixels
 
 package main
+
+var DepthTie float
+var GridW float
+var GridH float
 
 const palRow3D = ` + fmt.Sprint(tableRowPAL) + `.0
 const lhtRow3D = ` + fmt.Sprint(tableRowLHT) + `.0
@@ -64,8 +145,6 @@ func mapGridFetch(tx, tz, gridW, gridH float) vec4 {
 	return imageSrc1AtFromSrc0Pos(imageSrc0Origin() + vec2(cx+0.5, cz+0.5))
 }
 
-// sampleFog3D bilinearly samples the 32-pixel visibility grid so fog boundaries
-// drape smoothly across 3D hills, cliffs, water and units.
 func sampleFog3D(mapUV vec2, gridW, gridH float) float {
 	if gridW <= 0.5 || gridH <= 0.5 {
 		return 1.0
@@ -84,9 +163,6 @@ func sampleFog3D(mapUV vec2, gridW, gridH float) float {
 }
 
 func applyFog3D(rgb vec3, fog float) vec3 {
-	// fog == 1.0: live LOS (untouched)
-	// fog ~= 0.52: explored gray fog (desaturated cool tactical slate)
-	// fog ~= 0.07: unexplored shroud
 	luma := dot(rgb, vec3(0.299, 0.587, 0.114))
 	grayFog := vec3(luma*0.88, luma*0.92, luma*1.02)
 	sat := clamp((fog-0.45)/0.55, 0.0, 1.0)
@@ -94,13 +170,9 @@ func applyFog3D(rgb vec3, fog float) vec3 {
 	return mixed * clamp(fog, 0.06, 1.0)
 }
 
-// terrainTexelRGB fetches one map-pixel texel at integer (px, pz) through the
-// tile-index texture (source 1) into tileAtlas page 0 (source 3) and resolves PAL.
 func terrainTexelRGB(px, pz, gridW, gridH float) vec3 {
 	maxX := max(gridW*32.0-1.0, 0.0)
 	maxZ := max(gridH*32.0-1.0, 0.0)
-	// Mirror negative sheared Z/X at elevated north/west borders instead of
-	// clamping to row 0, avoiding edge-texel streaking across north-rim cells.
 	if px < 0.0 {
 		px = -px
 	}
@@ -122,8 +194,6 @@ func terrainTexelRGB(px, pz, gridW, gridH float) vec3 {
 	return pal3D(idx)
 }
 
-// sampleTerrainFiltered performs seamless 4-tap bilinear RGB filtering across
-// 32x32 TNT tile boundaries.
 func sampleTerrainFiltered(mapUV vec2, gridW, gridH float) vec3 {
 	q := mapUV - vec2(0.5)
 	b := floor(q)
@@ -135,9 +205,6 @@ func sampleTerrainFiltered(mapUV vec2, gridW, gridH float) vec3 {
 	return mix(mix(c00, c10, f.x), mix(c01, c11, f.x), f.y)
 }
 
-// sampleCliffTriplanar samples within the local 32x32 TNT tile using world
-// elevation wy to wrap vertical rock grain across steep cliff faces, eliminating
-// top-down UV smearing while keeping the map's exact authored biome palette.
 func sampleCliffTriplanar(mapUV vec2, wy, gridW, gridH float) vec3 {
 	maxX := max(gridW*32.0-1.0, 0.0)
 	maxZ := max(gridH*32.0-1.0, 0.0)
@@ -151,8 +218,6 @@ func sampleCliffTriplanar(mapUV vec2, wy, gridW, gridH float) vec3 {
 	col := floor(cell.r*255.0 + 0.5)
 	row := floor(cell.g*255.0 + 0.5)
 
-	// Two orthogonal side-planar intra-tile projections (XY and ZY planes),
-	// kept strictly inside [1..30] of the local tile so neighbor tiles never bleed.
 	ux := 1.0 + fract((px*0.03125)+(wy*0.015))*29.0
 	vy := 1.0 + fract((wy*0.046875)+sin(px*0.06)*0.08)*29.0
 	uz := 1.0 + fract((pz*0.03125)-(wy*0.015))*29.0
@@ -161,7 +226,6 @@ func sampleCliffTriplanar(mapUV vec2, wy, gridW, gridH float) vec3 {
 	idxZY := floor(imageSrc3AtFromSrc0Pos(imageSrc0Origin()+vec2(col*tileStride3D+tilePad3D+floor(uz)+0.5, row*tileStride3D+tilePad3D+floor(vy)+0.5)).r*255.0 + 0.5)
 	rockRGB := 0.5 * (pal3D(idxXY) + pal3D(idxZY))
 
-	// Crisp sedimentary cliff strata + vertical fracture micro-relief.
 	warp := sin(px*0.045+pz*0.041) * 2.2
 	strata := 0.87 + 0.13*sin(wy*0.58+warp)
 	fissure := 0.92 + 0.08*sin(px*0.37+wy*0.18)*cos(pz*0.35-wy*0.21)
@@ -169,17 +233,32 @@ func sampleCliffTriplanar(mapUV vec2, wy, gridW, gridH float) vec3 {
 }
 
 func Fragment(dstPos vec4, srcPos vec2, color vec4, custom vec4) vec4 {
-	op := int(floor(custom.w + 0.5))
-
-	// Atmospheric sky / tabletop backdrop (2D screen-space gradient).
-	if op == ` + fmt.Sprint(op3DSky) + ` {
+	// Atmospheric sky / tabletop backdrop passes Custom3 == -1.0.
+	if custom.w < -0.5 {
 		return vec4(color.rgb, 1.0)
+	}
+
+	op := int(floor(color.b + 0.5))
+
+	// Early 24-bit GPU Z-buffer rejection before any expensive tile/fog shading.
+	px := floor(dstPos.xy-imageDstOrigin()) + vec2(0.5)
+	var storedRGB vec3
+	if op <= ` + fmt.Sprint(op3DWater) + ` {
+		storedRGB = imageSrc2AtFromSrc0Pos(imageSrc0Origin() + px).rgb
+	} else {
+		storedRGB = imageSrc3AtFromSrc0Pos(imageSrc0Origin() + px).rgb
+	}
+	storedDepth := dot(floor(storedRGB*255.0+vec3(0.5)), vec3(65536.0, 256.0, 1.0))
+	depth := clamp(floor(custom.w), 0.0, 16777215.0)
+	if depth+DepthTie < storedDepth {
+		discard()
+		return vec4(0.0)
 	}
 
 	invZ := max(custom.z, 1e-7)
 	mapUV := (srcPos - imageSrc0Origin()) / invZ
-	gridW := color.b
-	gridH := color.a
+	gridW := GridW
+	gridH := GridH
 
 	if op == ` + fmt.Sprint(op3DTerrain) + ` {
 		rgb := sampleTerrainFiltered(mapUV, gridW, gridH)
@@ -191,8 +270,6 @@ func Fragment(dstPos vec4, srcPos vec2, color vec4, custom vec4) vec4 {
 			rgb = mix(rgb, cliffRGB, cliffW*0.72)
 		}
 		shade := color.r / invZ
-		// Darken deep underwater TNT tiles smoothly so repeating 32x32 water-tile
-		// highlights fade into deep ocean abyss beneath the translucent water plane.
 		subDepth := max(color.g/invZ, 0.0)
 		if subDepth > 0.1 {
 			tint := clamp(subDepth/18.0, 0.0, 0.88)
@@ -213,7 +290,7 @@ func Fragment(dstPos vec4, srcPos vec2, color vec4, custom vec4) vec4 {
 	}
 
 	if op == ` + fmt.Sprint(op3DWater) + ` {
-		depth := max(color.r/invZ, 0.0)
+		wDepth := max(color.r/invZ, 0.0)
 		timePhase := custom.x / invZ
 		isLava := custom.y / invZ
 		fog := sampleFog3D(mapUV, gridW, gridH)
@@ -223,7 +300,6 @@ func Fragment(dstPos vec4, srcPos vec2, color vec4, custom vec4) vec4 {
 			lava = applyFog3D(lava, max(fog, 0.25))
 			return vec4(lava*0.88, 0.88)
 		}
-		// Domain-warped ocean swells so wave crests form long organic bands rather than dots.
 		warp := vec2(
 			sin(mapUV.y*0.019+timePhase*0.7)*26.0,
 			cos(mapUV.x*0.017-timePhase*0.6)*26.0,
@@ -235,17 +311,16 @@ func Fragment(dstPos vec4, srcPos vec2, color vec4, custom vec4) vec4 {
 		crest := smoothstep(0.55, 0.98, ripple)
 
 		seabed := sampleTerrainFiltered(mapUV, gridW, gridH)
-		coastal := mix(seabed*vec3(0.62, 0.88, 0.96), vec3(0.11, 0.41, 0.56), clamp(depth/9.0, 0.25, 1.0))
+		coastal := mix(seabed*vec3(0.62, 0.88, 0.96), vec3(0.11, 0.41, 0.56), clamp(wDepth/9.0, 0.25, 1.0))
 		deep := vec3(0.04, 0.16, 0.30) + vec3(0.014, 0.028, 0.042)*ripple
-		waterRGB := mix(coastal, deep, clamp(depth/28.0, 0.0, 1.0))
+		waterRGB := mix(coastal, deep, clamp(wDepth/28.0, 0.0, 1.0))
 		waterRGB += vec3(0.035, 0.055, 0.075) * crest
 
-		// Organic shoreline surf where depth approaches zero.
 		surfWave := 0.5 + 0.5*sin(mapUV.x*0.085-mapUV.y*0.065+timePhase*2.6+w2*1.5)
-		foam := (1.0 - smoothstep(0.0, 5.5, depth)) * (0.45 + 0.55*surfWave)
+		foam := (1.0 - smoothstep(0.0, 5.5, wDepth)) * (0.45 + 0.55*surfWave)
 		waterRGB = mix(waterRGB, vec3(0.78, 0.89, 0.95), clamp(foam*0.72, 0.0, 0.72))
 
-		alpha := mix(0.45, 0.93, clamp(depth/14.0, 0.0, 1.0))
+		alpha := mix(0.45, 0.93, clamp(wDepth/14.0, 0.0, 1.0))
 		alpha = clamp(alpha+foam*0.14, 0.38, 0.95)
 		litWater := applyFog3D(waterRGB, fog)
 		return vec4(litWater*alpha, alpha)
@@ -256,8 +331,8 @@ func Fragment(dstPos vec4, srcPos vec2, color vec4, custom vec4) vec4 {
 		v := custom.y / invZ
 		tex := imageSrc2AtFromSrc0Pos(imageSrc0Origin() + vec2(floor(u)+0.5, floor(v)+0.5))
 		idx := floor(tex.r*255.0 + 0.5)
-		// Skip transparent GAF texels and 3DO transparent key index 1.
 		if tex.g < 0.5 || abs(idx-1.0) < 0.25 {
+			discard()
 			return vec4(0.0)
 		}
 		rgb := pal3D(idx)
@@ -272,7 +347,6 @@ func Fragment(dstPos vec4, srcPos vec2, color vec4, custom vec4) vec4 {
 	if op == ` + fmt.Sprint(op3DFlat) + ` {
 		shade := color.r / invZ
 		opacity := clamp(color.g, 0.0, 1.0)
-		// Negative shade signals a ground shadow polygon (darkened ALP blend).
 		if shade < 0.0 {
 			fog := sampleFog3D(mapUV, gridW, gridH)
 			a := opacity * clamp(fog, 0.15, 1.0)
@@ -285,11 +359,12 @@ func Fragment(dstPos vec4, srcPos vec2, color vec4, custom vec4) vec4 {
 		return vec4(rgb*opacity, opacity)
 	}
 
-	// op3DSprite: billboarded GAF features, explosions, smoke, flashes.
+	// op3DSprite: billboarded GAF features, decals, explosions, smoke, flashes.
 	u := custom.x / invZ
 	v := custom.y / invZ
 	tex := imageSrc2AtFromSrc0Pos(imageSrc0Origin() + vec2(floor(u)+0.5, floor(v)+0.5))
 	if tex.g < 0.5 {
+		discard()
 		return vec4(0.0)
 	}
 	idx := floor(tex.r*255.0 + 0.5)
@@ -299,12 +374,10 @@ func Fragment(dstPos vec4, srcPos vec2, color vec4, custom vec4) vec4 {
 	}
 	rgb := pal3D(idx)
 	opacity := clamp(color.g, 0.0, 1.0)
-	// Shadow billboards pass negative lightMode.
 	if lightMode < -0.5 {
 		rgb = vec3(0.0)
 	}
 	fog := sampleFog3D(mapUV, gridW, gridH)
-	// Emissive explosions/flames stay bright inside visible cells.
 	if lightMode > 0.5 {
 		rgb = rgb * clamp(fog*1.15, 0.08, 1.2)
 	} else {
