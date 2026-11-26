@@ -563,21 +563,28 @@ func (b *battleSession) handleBattleShortcuts(in *input.State, cl *client.Client
 			b.toggleViewScale(cl.Enhanced())
 		}
 	}
-	if !ctrlHeld && kbd.KeyDown(input.KeyV) {
-		if kbd.KeyHeld(input.KeyAlt) && b.cam != nil && b.cam.Is3D() {
-			b.cam.ThreeD.RevealTerrain = !b.cam.ThreeD.RevealTerrain
-		} else if !kbd.KeyHeld(input.KeyAlt) {
+	// Digit 0 has no retail, Community, or TA Zero binding (groups/pages use 1..9),
+	// making 0 and Shift+0 / Backspace conflict-free 3D camera controls.
+	if !ctrlHeld && kbd.KeyDown(input.Key0) {
+		if kbd.HasShift() {
+			if b.cam != nil && b.cam.Is3D() {
+				b.cam.ThreeD.RevealTerrain = !b.cam.ThreeD.RevealTerrain
+			}
+		} else {
 			b.toggleCamera3D(cl)
 		}
 	}
 	if b.cam != nil && b.cam.Is3D() && !ctrlHeld {
+		if kbd.KeyDown(input.KeyBackspace) {
+			b.cam.ThreeD.RevealTerrain = !b.cam.ThreeD.RevealTerrain
+		}
 		if kbd.KeyDown(input.KeyHome) {
 			b.cam.Reset3DAngles()
 		}
-		if kbd.KeyDown(input.KeyPrior) {
+		if kbd.KeyDown(input.KeyInsert) {
 			b.cam.Orbit3D(0, 0.08)
 		}
-		if kbd.KeyDown(input.KeyNext) {
+		if kbd.KeyDown(input.KeyDelete) {
 			b.cam.Orbit3D(0, -0.08)
 		}
 	}

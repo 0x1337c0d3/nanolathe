@@ -1605,10 +1605,11 @@ func (b *battleSession) viewerStep(delta float64, cl *client.Client) {
 		// the leftmost column of the map, canvas y 0 its topmost row — so the
 		// clamp has already pinned the axis the edge disjunct then pushes
 		// further in the same direction [07 R-CAM-01 §11][C3].
-		heldLeft := kbd.KeyHeld(input.KeyLeft) && !talkActive
-		heldRight := kbd.KeyHeld(input.KeyRight) && !talkActive
-		heldUp := kbd.KeyHeld(input.KeyUp) && !talkActive
-		heldDown := kbd.KeyHeld(input.KeyDown) && !talkActive
+		altOrbit3D := !talkActive && b.cam != nil && b.cam.Is3D() && kbd.KeyHeld(input.KeyAlt)
+		heldLeft := kbd.KeyHeld(input.KeyLeft) && !talkActive && !altOrbit3D
+		heldRight := kbd.KeyHeld(input.KeyRight) && !talkActive && !altOrbit3D
+		heldUp := kbd.KeyHeld(input.KeyUp) && !talkActive && !altOrbit3D
+		heldDown := kbd.KeyHeld(input.KeyDown) && !talkActive && !altOrbit3D
 		edgeReady := focused && !modalActive
 		switch { // horizontal: Left predicate, then Right only if it failed
 		case heldLeft || (edgeReady && effX == 0 && effY < hi):

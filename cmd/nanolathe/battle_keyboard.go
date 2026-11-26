@@ -51,6 +51,8 @@ func battleShortcutKeyboard(in *input.State) *input.KeyboardState {
 		switch r := token.Rune; {
 		case r >= '0' && r <= '9':
 			key = input.Key0 + input.Key(r-'0')
+		case r == ')':
+			key, modifiers.Shift = input.Key0, true
 		case r == 'n':
 			key, modifiers.Shift = input.KeyN, false
 		case r == 't' || r == 'T':

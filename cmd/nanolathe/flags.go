@@ -380,13 +380,13 @@ func parseFlags(args []string, out io.Writer) (Options, error) {
 	set.StringVar(&opts.CPUProfile, "cpuprofile", "", "write a pprof CPU profile of the --shot compose path to this file")
 	set.StringVar(&opts.MemProfile, "memprofile", "", "write a pprof allocation profile of the --shot compose path to this file")
 	set.IntVar(&opts.ProfileSeconds, "profile-seconds", 0, "with classic --shot, run the CPU viewer loop headlessly for this many seconds of battle time and report ms per frame")
-	set.BoolVar(&opts.Camera3D, "camera-3d", false, "experimental: render terrain and 3DO models in tilted 3D perspective (toggle in battle with V or Shift+F9)")
+	set.BoolVar(&opts.Camera3D, "camera-3d", false, "experimental: render terrain and 3DO models in tilted 3D perspective (toggle in battle with 0 or Shift+F9)")
 	set.Float64Var(&opts.Camera3DPitch, "camera-3d-pitch", 0, "experimental: fixed 3D camera pitch in degrees from horizontal (0 uses BAR-style auto zoom tilt)")
 	set.Float64Var(&opts.Camera3DYaw, "camera-3d-yaw", 0, "experimental: initial 3D camera yaw in degrees (0 looks North)")
 	set.Float64Var(&opts.Camera3DFOV, "camera-3d-fov", 42, "experimental: 3D vertical field of view in degrees")
 	set.Float64Var(&opts.Camera3DZoom, "camera-3d-zoom", 1, "experimental: extra 3D camera closeness multiplier")
 	set.StringVar(&opts.Camera3DPan, "camera-3d-pan", "", "experimental: initial \"dx,dz\" map-pixel pan offset for 3D captures")
-	set.BoolVar(&opts.Camera3DNoFog, "camera-3d-nofog", false, "experimental: light the full 3D terrain surface without shroud darkening (toggle in battle with Alt+V)")
+	set.BoolVar(&opts.Camera3DNoFog, "camera-3d-nofog", false, "experimental: light the full 3D terrain surface without shroud darkening (toggle in battle with Shift+0 or Backspace)")
 	set.Func("mod-config", "path of a nanolathe-mod.json whose content layout, limits and rules apply to a manual --root stack or benchmark run, or replace an installed --mod's own; omitted uses the mod's own config, then the saved preference, then plain content (docs/DESIGN_MODS_MUTATORS.md §4.3)", func(text string) error {
 		// Read here only to reject an unusable file while the command line is
 		// still the thing being read; the mount boundary reads it again.
