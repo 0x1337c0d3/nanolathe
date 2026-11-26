@@ -6,6 +6,48 @@ import (
 	"github.com/nanolathe-gg/nanolathe/internal/sim/numeric"
 )
 
+// SmoothedFocusY evaluates a pure, stateless 9-tap Gaussian height kernel around
+// ground target (tx, tz) in map-pixel units, floored at seaLevel. Keeping
+// FocusY stateless avoids frame-to-frame oscillation or data races across
+// beginCameraBlend/endCameraBlend and speculative background pre-recording.
+func SmoothedFocusY(
+	cellW, cellH int32,
+	seaLevel uint8,
+	heightAt func(x, z numeric.Fixed) numeric.Fixed,
+	tx, tz float64,
+) float64 {
+	sea := float64(seaLevel)
+	if cellW <= 0 || cellH <= 0 || heightAt == nil {
+		return sea
+	}
+	pixW := float64(cellW * 16)
+	pixH := float64(cellH * 16)
+	sample := func(px, pz float64) float64 {
+		cx := max(0.0, min(pixW-1.0, px))
+		cz := max(0.0, min(pixH-1.0, pz))
+		raw := heightAt(numeric.Fixed(int64(math.Round(cx*65536.0))), numeric.Fixed(int64(math.Round(cz*65536.0))))
+		if raw < 0 {
+			return sea
+		}
+		h := float64(raw.Raw()) / 65536.0
+		if h < sea {
+			return sea
+		}
+		return h
+	}
+	const radius = 36.0
+	offsets := [3]float64{-radius, 0, radius}
+	weights := [3]float64{0.25, 0.50, 0.25}
+	var sum float64
+	for iz, oz := range offsets {
+		wz := weights[iz]
+		for ix, ox := range offsets {
+			sum += (weights[ix] * wz) * sample(tx+ox, tz+oz)
+		}
+	}
+	return sum
+}
+
 // RaycastHeightfield intersects a 3D world-space ray (origin ox,oy,oz and unit
 // direction dx,dy,dz in map-pixel units, where 1 map pixel = 65536 Fixed)
 // against a terrain heightfield callback heightAt (floored at seaLevel).

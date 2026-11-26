@@ -840,6 +840,7 @@ func installBattleClient(cl *client.Client, b *battleSession) {
 	applyEffectStrengths(cl, b.hostPreferences())
 	b.placeEntryCamera(cl.Size())
 	b.syncCameraControls()
+	b.syncCamera3DFocus()
 	// Every successful battle rebuild, including a load, empties the visible
 	// message span before old source handles can be reused [08 R-ENTRY-01 §3].
 	cl.MessageRing().Clear()
@@ -1217,6 +1218,7 @@ func (b *battleSession) viewerStep(delta float64, cl *client.Client) {
 	b.pumpReplayTakeover(cl)
 	b.followExecutor(cl.Enhanced())
 	b.syncCameraControls()
+	b.syncCamera3DFocus()
 	b.syncStrategicIcons(cl)
 	if b.stepArrival(delta, cl) {
 		return

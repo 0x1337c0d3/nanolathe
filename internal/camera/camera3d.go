@@ -107,9 +107,48 @@ func AutoPitchRad(factor float64) float64 {
 	return deg * math.Pi / 180.0
 }
 
+// TargetGroundPoint returns the ground focus coordinates (tx, tz) in map-pixel
+// world space at the centre of c's battle viewport for presentation view pv.
+func (c *Camera) TargetGroundPoint(pv PresentationView) (tx, tz float64) {
+	if c == nil {
+		return 0, 0
+	}
+	factor := pv.Factor
+	if factor <= 0 {
+		factor = 1
+	}
+	left, top, bottom := c.ChromeInset()
+	vw, vh := c.ViewW, c.ViewH
+	if vw <= 0 {
+		vw = 640
+	}
+	if vh <= 0 {
+		vh = 480
+	}
+	clipRight := vw
+	clipBot := vh - bottom
+	if clipBot <= top {
+		clipBot = vh
+	}
+	centerX := float64(left) + float64(max(clipRight-left, 1))*0.5
+	centerY := float64(top) + float64(max(clipBot-top, 1))*0.5
+	return pv.X + centerX/factor, pv.Z + centerY/factor
+}
+
 // ResolveView3D derives the orthonormal 3D perspective view from c's current
 // presentation position, zoom, and 3D tilt parameters.
 func (c *Camera) ResolveView3D() View3D {
+	if c == nil {
+		return c.ResolveView3DAt(PresentationView{Factor: 1}, 0)
+	}
+	return c.ResolveView3DAt(c.PresentationView(), c.ThreeD.FocusY)
+}
+
+// ResolveView3DAt derives the 3D perspective view from an explicit continuous
+// PresentationView and ground focus elevation without mutating c. Recording
+// passes use this so camera interpolation (beginCameraBlend/endCameraBlend) and
+// speculative pre-recording never quantize or race on Camera fields.
+func (c *Camera) ResolveView3DAt(pv PresentationView, focusY float64) View3D {
 	if c == nil {
 		return View3D{
 			Forward: [3]float64{0, -0.7, -0.714},
@@ -121,7 +160,6 @@ func (c *Camera) ResolveView3D() View3D {
 			Factor:  1,
 		}
 	}
-	pv := c.PresentationView()
 	factor := pv.Factor
 	if factor <= 0 {
 		factor = 1
@@ -155,7 +193,7 @@ func (c *Camera) ResolveView3D() View3D {
 	// spot centred on screen.
 	targetX := pv.X + centerX/factor
 	targetZ := pv.Z + centerY/factor
-	targetY := c.ThreeD.FocusY
+	targetY := focusY
 
 	fovDeg := c.ThreeD.FOVDeg
 	if fovDeg <= 5 || fovDeg >= 150 {

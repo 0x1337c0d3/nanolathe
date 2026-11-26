@@ -42,9 +42,29 @@ func (b *battleSession) toggleCamera3D(cl *client.Client) {
 	if b == nil || b.cam == nil {
 		return
 	}
+	if cl != nil {
+		cl.CancelPreRecord()
+	}
 	if !b.cam.ThreeD.Enabled && cl != nil && !cl.Enhanced() {
 		// Ensure modern GPU renderer is active when entering 3D mode.
 		requestRendererToggle(cl)
 	}
 	b.cam.ThreeD.Enabled = !b.cam.ThreeD.Enabled
+	b.syncCamera3DFocus()
+	if cl != nil {
+		cl.BumpPresentationEpoch()
+	}
+}
+
+// syncCamera3DFocus updates cam.ThreeD.FocusY on the host goroutine so picking
+// helpers (ScreenToWorld, ScreenToRecord, selection bands) see the same ground
+// focus elevation as the stateless 3D frame recorder, without mutating cam
+// inside RecordModernFrame.
+func (b *battleSession) syncCamera3DFocus() {
+	if b == nil || b.cam == nil || !b.cam.Is3D() || b.sess == nil || b.sess.World == nil {
+		return
+	}
+	t := b.sess.World
+	tx, tz := b.cam.TargetGroundPoint(b.cam.PresentationView())
+	b.cam.ThreeD.FocusY = camera.SmoothedFocusY(t.CellW, t.CellH, t.SeaLevel, t.HeightAt, tx, tz)
 }

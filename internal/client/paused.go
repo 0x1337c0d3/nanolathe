@@ -63,6 +63,7 @@ type PausedWorldInputs struct {
 	scale                                camera.ViewScale
 	zoom                                 camera.Zoom
 	chrome                               camera.ChromeInsets
+	threeD                               camera.Camera3D
 	view                                 camera.PresentationView
 	strategic                            bool
 
@@ -104,6 +105,7 @@ func (c *Client) PausedWorldDigest() (PausedWorldInputs, bool) {
 		camX: c.cam.X, camZ: c.cam.Z, viewW: c.cam.ViewW, viewH: c.cam.ViewH,
 		mapW: c.cam.MapW, mapH: c.cam.MapH, scale: c.cam.Scale, zoom: c.cam.Zoom,
 		chrome:  c.cam.Chrome,
+		threeD:  c.cam.ThreeD,
 		terrain: c.terrain, palette: c.pal, display: c.base, detail: c.detailArt, font: c.fnt,
 		antiAlias: c.antiAlias, shadows: c.shadows, vehicleShadows: c.vehicleShadows,
 		featureShadows: c.featureShadows, shading: c.shading, ditheredFog: c.ditheredFog,

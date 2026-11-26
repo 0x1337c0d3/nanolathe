@@ -177,6 +177,9 @@ func (c *Client) UITextWidth(fnt *formats.FNT, text string, x, y, maxWidth int, 
 
 // WorldToScreenPx exposes the camera projection for overlay geometry.
 func (c *Client) WorldToScreenPx(x, y, z numeric.Fixed) (int32, int32) {
+	if c != nil && c.cam != nil && c.cam.Is3D() {
+		return c.worldToScreen3DPx(x, y, z)
+	}
 	return c.cam.WorldToScreen(x, y, z)
 }
 

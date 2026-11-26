@@ -50,7 +50,7 @@ func (c *Client) refreshRecordExtent() {
 		return
 	}
 	c.recordW, c.recordH = c.width, c.height
-	if c.cam == nil || (c.cam.AtRestStep() && !c.camBlending) {
+	if c.cam == nil || c.cam.Is3D() || (c.cam.AtRestStep() && !c.camBlending) {
 		return
 	}
 	z := c.cam.EffectiveZoom()
@@ -91,7 +91,7 @@ func (c *Client) worldSpace(begin bool) drawlist.WorldSpace {
 		RecordW: int32(recW),
 		RecordH: int32(recH),
 	}
-	if c.cam != nil {
+	if c.cam != nil && !c.cam.Is3D() {
 		w.Zoom = c.cam.EffectiveZoom()
 		w.Step = c.cam.EffectiveScale()
 		// Non-interpolated captures also need the bounded subpixel edge:

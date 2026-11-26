@@ -62,6 +62,7 @@ type PresentationInputs struct {
 	CamZoom                 camera.Zoom
 	CamScale                camera.ViewScale
 	CamChrome               camera.ChromeInsets
+	Cam3D                   camera.Camera3D
 	// Interpolation and Enhanced are the two presentation switches a record
 	// reads; Width and Height are the surface the pass composes for.
 	Interpolation bool
@@ -256,6 +257,7 @@ func (c *Client) PresentationDigest() PresentationInputs {
 		d.CamX, d.CamZ = c.cam.X, c.cam.Z
 		d.CamZoom, d.CamScale = c.cam.Zoom, c.cam.Scale
 		d.CamChrome = c.cam.Chrome
+		d.Cam3D = c.cam.ThreeD
 	}
 	return d
 }

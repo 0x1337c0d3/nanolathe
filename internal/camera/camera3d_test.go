@@ -52,3 +52,31 @@ func TestAutoPitchTiltsDownAsZoomIncreases(t *testing.T) {
 		t.Fatalf("expected pitch to tilt down with zoom: overview=%.3f mid=%.3f close=%.3f", overview, mid, closeUp)
 	}
 }
+
+func TestResolveView3DAtAndSmoothedFocusYStayStateless(t *testing.T) {
+	cam := NewFromTerrain(4096, 4096, 4064, 3968, 1280, 720)
+	cam.ThreeD.Enabled = true
+	heightAt := func(x, z numeric.Fixed) numeric.Fixed {
+		// Step cliff at x = 1024 px from height 20 to height 160.
+		if x >= numeric.FixedFromInt(1024) {
+			return numeric.FixedFromInt(160)
+		}
+		return numeric.FixedFromInt(20)
+	}
+	pv := PresentationView{X: 480.375, Z: 612.625, Factor: 1.25}
+	tx, tz := cam.TargetGroundPoint(pv)
+	focusA := SmoothedFocusY(256, 256, 32, heightAt, tx, tz)
+	focusB := SmoothedFocusY(256, 256, 32, heightAt, tx, tz)
+	if focusA != focusB || focusA < 32 || focusA > 160 {
+		t.Fatalf("SmoothedFocusY unstable or out of bounds: a=%v b=%v", focusA, focusB)
+	}
+	// Mutating cam.X/Z/FocusY (as beginCameraBlend/endCameraBlend do) must not
+	// alter ResolveView3DAt for the same continuous PresentationView + focusY.
+	v1 := cam.ResolveView3DAt(pv, focusA)
+	cam.X, cam.Z = 480, 612
+	cam.ThreeD.FocusY = 0
+	v2 := cam.ResolveView3DAt(pv, focusA)
+	if v1 != v2 {
+		t.Fatalf("ResolveView3DAt depended on mutated integer/FocusY fields: %+v != %+v", v1, v2)
+	}
+}

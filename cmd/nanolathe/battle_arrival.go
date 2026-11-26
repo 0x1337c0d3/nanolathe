@@ -27,7 +27,12 @@ func (b *battleSession) beginArrival(cl *client.Client) bool {
 	// The opening frames the landing after final viewport/zoom selection.
 	// This is presentation choreography, including the unit's height shear.
 	if b.cam != nil {
-		b.cam.JumpToBattleViewCenter(int32(u.X>>16), int32(u.Z>>16)-int32(u.Y>>17))
+		cz := int32(u.Z >> 16)
+		if !b.cam.Is3D() {
+			cz -= int32(u.Y >> 17)
+		}
+		b.cam.JumpToBattleViewCenter(int32(u.X>>16), cz)
+		b.syncCamera3DFocus()
 	}
 	cl.StartArrival(u)
 	return true

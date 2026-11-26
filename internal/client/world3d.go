@@ -18,9 +18,6 @@ type scene3DScratch struct {
 	billboards []drawlist.Billboard3D
 	lines      []drawlist.Line3D
 	tieSeq     int32
-
-	focusInit                bool
-	lastTargetX, lastTargetZ float64
 }
 
 func (s *scene3DScratch) reset() {
@@ -31,41 +28,33 @@ func (s *scene3DScratch) reset() {
 	s.tieSeq = 0
 }
 
-func (c *Client) updateCamera3DFocus() {
-	if c == nil || c.cam == nil || c.terrain == nil {
-		return
+// resolveView3D derives this frame's continuous 3D camera view from
+// presentationCameraView() and a stateless spatial terrain kernel, without
+// mutating c.cam (which beginCameraBlend/endCameraBlend restore and which
+// speculative pre-recording reads on a background goroutine).
+func (c *Client) resolveView3D() camera.View3D {
+	if c == nil || c.cam == nil {
+		var nilCam *camera.Camera
+		return nilCam.ResolveView3D()
 	}
-	pv := c.cam.PresentationView()
-	factor := pv.Factor
-	if factor <= 0 {
-		factor = 1
+	pv := c.presentationCameraView()
+	focusY := c.cam.ThreeD.FocusY
+	if c.terrain != nil {
+		tx, tz := c.cam.TargetGroundPoint(pv)
+		focusY = camera.SmoothedFocusY(c.terrain.CellW, c.terrain.CellH, c.terrain.SeaLevel, c.terrain.HeightAt, tx, tz)
 	}
-	left, top, bottom := c.cam.ChromeInset()
-	vw, vh := c.cam.ViewW, c.cam.ViewH
-	centerX := float64(left) + float64(max(vw-left, 1))*0.5
-	centerY := float64(top) + float64(max(vh-bottom-top, 1))*0.5
+	return c.cam.ResolveView3DAt(pv, focusY)
+}
 
-	tx := pv.X + centerX/factor
-	tz := pv.Z + centerY/factor
-	fx := numeric.Fixed(int64(math.Round(tx * 65536.0)))
-	fz := numeric.Fixed(int64(math.Round(tz * 65536.0)))
-	groundH := float64(c.terrain.HeightAt(fx, fz).Raw()) / 65536.0
-	seaH := float64(c.terrain.SeaLevel)
-	desiredY := max(groundH, seaH)
-	if desiredY < 0 {
-		desiredY = seaH
-	}
-
-	s := &c.s3d
-	jumpDist := math.Hypot(tx-s.lastTargetX, tz-s.lastTargetZ)
-	if !s.focusInit || jumpDist > 256.0 {
-		c.cam.ThreeD.FocusY = desiredY
-		s.focusInit = true
-	} else {
-		// Smooth elevation tracking over bumpy cliffs so panning stays silky.
-		c.cam.ThreeD.FocusY += (desiredY - c.cam.ThreeD.FocusY) * 0.22
-	}
-	s.lastTargetX, s.lastTargetZ = tx, tz
+func (c *Client) worldToScreen3DPx(x, y, z numeric.Fixed) (int32, int32) {
+	v := c.resolveView3D()
+	wx := float64(x.Raw()) / 65536.0
+	wy := float64(y.Raw()) / 65536.0
+	wz := float64(z.Raw()) / 65536.0
+	sx, sy, _, _ := v.ProjectFloat(wx, wy, wz)
+	sx = max(-32768.0, min(32768.0, sx))
+	sy = max(-32768.0, min(32768.0, sy))
+	return int32(math.Round(sx)) + camera.OriginX, int32(math.Round(sy)) + camera.OriginY
 }
 
 func sphereInFrustum3D(view *camera.View3D, wx, wy, wz, radius float64, screenW, screenH int) bool {
@@ -95,8 +84,7 @@ func (c *Client) drawCommittedWorld3D(cur *frame.Frame, ok bool) {
 		return
 	}
 
-	c.updateCamera3DFocus()
-	view := c.cam.ResolveView3D()
+	view := c.resolveView3D()
 	s := &c.s3d
 	s.reset()
 
@@ -152,9 +140,10 @@ func (c *Client) collectUnits3D(cur *frame.Frame, view *camera.View3D) {
 
 	for i := range cur.Units {
 		u := cur.Units[i]
-		if u.Slot == 0 || !unitVisibleForFrame(cur, u, viewer) {
+		if u.Slot == 0 || !unitVisibleForFrame(cur, u, viewer) || c.arrivalHidesUnit(u) {
 			continue
 		}
+		u = c.arrivalUnit(u)
 		wx := float64(u.X.Raw()) / 65536.0
 		wy := float64(u.Y.Raw()) / 65536.0
 		wz := float64(u.Z.Raw()) / 65536.0
@@ -168,11 +157,13 @@ func (c *Client) collectUnits3D(cur *frame.Frame, view *camera.View3D) {
 			continue
 		}
 		c.appendUnitAndChildren3D(u)
-		sx, sy := c.cam.WorldToScreen(u.X, u.Y, u.Z)
+		psx, psy, _, _ := view.ProjectFloat(wx, wy, wz)
+		psx = max(-32768.0, min(32768.0, psx))
+		psy = max(-32768.0, min(32768.0, psy))
 		c.selectionChrome = append(c.selectionChrome, selectionChrome{
 			view:    u,
-			screenX: sx - camera.OriginX,
-			screenY: sy - camera.OriginY,
+			screenX: int32(math.Round(psx)),
+			screenY: int32(math.Round(psy)),
 		})
 	}
 }
