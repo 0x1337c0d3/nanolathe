@@ -6,6 +6,7 @@ import (
 	"github.com/nanolathe-gg/nanolathe/internal/frame"
 	"github.com/nanolathe-gg/nanolathe/internal/pool"
 	"github.com/nanolathe-gg/nanolathe/internal/sim/numeric"
+	"math"
 	"testing"
 )
 
@@ -438,5 +439,66 @@ func TestRadarDotsAcrossModernZooms(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+func TestRadarDots3DProjectAndPickOnTerrainAndOrbit(t *testing.T) {
+	c, f := iconLayoutFixture(t)
+	c.SetRadarDots(2) // attackable main-view radar dots
+	c.cam.Zoom, c.cam.Scale = camera.ZoomUnit, camera.ViewScaleNative
+	c.cam.ThreeD.Enabled = true
+	c.cam.ThreeD.FocusY = 64
+	c.cam.JumpToBattleViewCenter(1024, 1024)
+
+	// Hostile radar contact in fog on a hillside, plus one far behind the 3D camera.
+	f.Units = nil
+	f.Radar.Contacts = []frame.RadarContactView{
+		{
+			Kind: frame.RadarContactUnit, Handle: 42, Owner: 1, PaletteKnown: true, Palette: 1, Visible: true,
+			X: numeric.FixedFromInt(1120), Y: numeric.FixedFromInt(96), Z: numeric.FixedFromInt(920),
+		},
+		{
+			Kind: frame.RadarContactUnit, Handle: 99, Owner: 1, PaletteKnown: true, Palette: 1, Visible: true,
+			X: numeric.FixedFromInt(1024), Y: numeric.FixedFromInt(64), Z: numeric.FixedFromInt(4096),
+		},
+	}
+
+	c.drawStrategicMarkers(f)
+	c.CommitStrategicPresentation()
+	if len(c.markerArena) != 1 {
+		t.Fatalf("expected 1 in-front 3D radar dot and behind-camera dot culled, got %d", len(c.markerArena))
+	}
+	v3 := c.resolveView3D()
+	sx, sy, _, ok := v3.ProjectFloat(1120, 96, 920)
+	if !ok {
+		t.Fatal("expected contact 42 in front of 3D camera")
+	}
+	wantX, wantY := int32(math.Round(sx)), int32(math.Round(sy))
+	if c.markerArena[0].X != wantX || c.markerArena[0].Y != wantY {
+		t.Fatalf("3D radar dot drawn at (%d,%d), want 3D projection (%d,%d)", c.markerArena[0].X, c.markerArena[0].Y, wantX, wantY)
+	}
+	if got := c.PickRadarDot(f, wantX, wantY, 0); got != 42 {
+		t.Fatalf("PickRadarDot at 3D dot (%d,%d) = %d, want 42", wantX, wantY, got)
+	}
+
+	// Orbiting the 3D camera must update both the drawn dot and PickRadarDot,
+	// and zooming out below the 2D strategic cut must never draw 2D strategic icons.
+	c.cam.Orbit3D(math.Pi/4, 0)
+	c.cam.SetZoomAbout(320, 240, camera.ZoomFloor)
+	f.Units = []frame.UnitView{{
+		Slot: 7, InstanceID: 1, Owner: 0, OwnerColorKnown: true, DefName: "walker",
+		X: numeric.FixedFromInt(1024), Y: numeric.FixedFromInt(64), Z: numeric.FixedFromInt(1024),
+	}}
+	c.drawStrategicMarkers(f)
+	c.CommitStrategicPresentation()
+	for _, m := range c.markerArena {
+		if m.IconAtlas != nil {
+			t.Fatal("3D perspective drew a 2D strategic unit icon at wide zoom")
+		}
+	}
+	if len(c.markerArena) == 1 {
+		if got := c.PickRadarDot(f, c.markerArena[0].X, c.markerArena[0].Y, 0); got != 42 {
+			t.Fatalf("PickRadarDot after 3D orbit/zoom = %d, want 42", got)
+		}
 	}
 }

@@ -37,6 +37,7 @@ type strategicProjectionKey struct {
 	x, z                     int32
 	viewW, viewH, mapW, mapH int32
 	prevView, curView        camera.PresentationView
+	threeD                   camera.Camera3D
 }
 type strategicProjection struct {
 	key   strategicProjectionKey
@@ -52,6 +53,7 @@ func (c *Client) strategicProjectionKey(f *frame.Frame, viewer uint8) strategicP
 		k.zoom = c.cam.EffectiveZoom()
 	}
 	k.prevView, k.curView = c.camPrevView, c.camCurView
+	k.threeD = c.cam.ThreeD
 	if k.blended {
 		k.x, k.z = int32(c.camCurView.X), int32(c.camCurView.Z)
 	}
@@ -116,6 +118,16 @@ func (c *Client) layoutStrategicMarkers(f *frame.Frame, viewer uint8, dst *strat
 	}
 	if !picking {
 		c.strategicRecorded = strategicProjection{key: key, view: view, valid: true}
+	}
+	is3D := c.cam.Is3D()
+	var view3D camera.View3D
+	if is3D {
+		focusY := c.cam.ThreeD.FocusY
+		if c.terrain != nil {
+			tx, tz := c.cam.TargetGroundPoint(view)
+			focusY = camera.SmoothedFocusY(c.terrain.CellW, c.terrain.CellH, c.terrain.SeaLevel, c.terrain.HeightAt, tx, tz)
+		}
+		view3D = c.cam.ResolveView3DAt(view, focusY)
 	}
 	alpha := c.markerAlphaAtZoom(camera.Zoom(math.Round(view.Factor * float64(camera.ZoomUnit))))
 	if alpha == 0 && !c.enhanced {
@@ -195,7 +207,16 @@ func (c *Client) layoutStrategicMarkers(f *frame.Frame, viewer uint8, dst *strat
 					index = team
 				}
 			}
-			x, y := presentationPoint(view, int64(p.X)>>16, (int64(p.Z)>>16)-(int64(p.Y)>>17))
+			var x, y int64
+			if is3D {
+				sx, sy, _, ok := view3D.ProjectFloat(float64(p.X.Raw())/65536.0, float64(p.Y.Raw())/65536.0, float64(p.Z.Raw())/65536.0)
+				if !ok {
+					continue
+				}
+				x, y = int64(math.Round(sx)), int64(math.Round(sy))
+			} else {
+				x, y = presentationPoint(view, int64(p.X)>>16, (int64(p.Z)>>16)-(int64(p.Y)>>17))
+			}
 			contactHandle := pool.Handle(0)
 			if !visible {
 				contactHandle = p.Handle

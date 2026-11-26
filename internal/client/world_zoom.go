@@ -272,6 +272,9 @@ func strategicSpriteLevel(z camera.Zoom) uint8 {
 // (docs/DESIGN_GPU_RENDERER.md §22, §33). A cross-fade is a follow-up on that
 // lane.
 func (c *Client) markerAlphaAtZoom(z camera.Zoom) uint8 {
+	if c != nil && c.cam != nil && c.cam.Is3D() {
+		return 0
+	}
 	if c.strategicViewAtZoom(z) {
 		return 255
 	}

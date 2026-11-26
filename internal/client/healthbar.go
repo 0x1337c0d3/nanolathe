@@ -14,6 +14,8 @@ package client
 // player slot.
 
 import (
+	"math"
+
 	"github.com/nanolathe-gg/nanolathe/internal/camera"
 	"github.com/nanolathe-gg/nanolathe/internal/drawlist"
 	"github.com/nanolathe-gg/nanolathe/internal/frame"
@@ -93,6 +95,11 @@ func (c *Client) drawUnitLabels(cur *frame.Frame, ok bool) {
 	bars := damageBars
 	community := c.communityHUD
 	viewer := cur.ViewingPlayer
+	is3D := c.cam.Is3D()
+	var view3D camera.View3D
+	if is3D {
+		view3D = c.resolveView3D()
+	}
 	for i := range cur.Units {
 		u := &cur.Units[i]
 		showGroup := u.Group != 0 && !community.DisableGroupNumbers
@@ -103,7 +110,18 @@ func (c *Client) drawUnitLabels(cur *frame.Frame, ok bool) {
 		if u.Owner != viewer {
 			continue
 		}
-		sx, sy := c.cam.WorldToScreen(u.X, u.Y, u.Z)
+		var sx, sy int32
+		if is3D {
+			fx, fy, _, inFront := view3D.ProjectFloat(float64(u.X.Raw())/65536.0, float64(u.Y.Raw())/65536.0, float64(u.Z.Raw())/65536.0)
+			if !inFront {
+				continue
+			}
+			fx = max(-32768.0, min(32768.0, fx))
+			fy = max(-32768.0, min(32768.0, fy))
+			sx, sy = int32(math.Round(fx))+camera.OriginX, int32(math.Round(fy))+camera.OriginY
+		} else {
+			sx, sy = c.cam.WorldToScreen(u.X, u.Y, u.Z)
+		}
 		// sy0 is the section's projection, the anchor row less the viewport's
 		// Y origin; both rows are then carried into the surface's
 		// origin-removed space. See the geometry note above.
