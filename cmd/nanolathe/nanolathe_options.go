@@ -42,6 +42,9 @@ func startupPresentation(opts Options, saved settings.Presentation) settings.Pre
 			saved.Renderer = "classic"
 		}
 	}
+	if opts.FrontendSet {
+		saved.Frontend = opts.Frontend
+	}
 	if opts.FPSSet {
 		saved.FPS = opts.FPS
 	}
@@ -77,7 +80,7 @@ func (g *gameShell) setPresentation(p settings.Presentation) {
 	prevRenderer := g.presentation.Renderer
 	p.Normalize()
 	g.presentation = p
-	g.opts.Renderer, g.opts.FPS, g.opts.Arrival = p.Renderer, p.FPS, p.Arrival != 0
+	g.opts.Renderer, g.opts.Frontend, g.opts.FPS, g.opts.Arrival = p.Renderer, p.Frontend, p.FPS, p.Arrival != 0
 	g.opts.Camera3D = p.Camera3D != 0 && p.Renderer == "modern"
 	if g.battle != nil && g.battle.cam != nil {
 		if p.Renderer != "modern" && g.battle.cam.ThreeD.Enabled {

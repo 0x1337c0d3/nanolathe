@@ -58,6 +58,16 @@ func modRecommendations(m *modlibrary.Mod) json.RawMessage {
 			pres["placementWeaponRanges"] = onOff(*ranges)
 		}
 	}
+	if fe := c.Content.Presentation.Frontend; fe != "" {
+		pres, _ := doc["presentation"].(map[string]any)
+		if pres == nil {
+			pres = map[string]any{}
+			doc["presentation"] = pres
+		}
+		if _, authored := pres["frontend"]; !authored {
+			pres["frontend"] = fe
+		}
+	}
 	if len(doc) == 0 {
 		return nil
 	}

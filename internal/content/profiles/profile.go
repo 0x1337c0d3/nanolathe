@@ -39,6 +39,12 @@ const (
 	ControlsZero      = "zero"
 )
 
+// The front-end shells a content set's presentation block may select.
+const (
+	FrontendClassic = "classic"
+	FrontendNative  = "native"
+)
+
 // Limits records the table sizes and read caps a content set needs. The
 // catalog compile reads all four through content.LimitsFromProfile, which
 // keeps the retail value for any count left zero.
@@ -58,6 +64,12 @@ type Limits struct {
 // Presentation carries optional mod-authored UI defaults, never simulation rules.
 // Omitted placement_weapon_ranges keeps the Modern placement guide enabled.
 type Presentation struct {
+	// Frontend selects "classic" (authored .GUI menus, default when empty) or
+	// "native" (the device-resolution screenkit shell, requiring no .GUI menus).
+	Frontend string `json:"frontend,omitempty"`
+	// Title overrides the NANOLATHE wordmark text on native front-end screens
+	// when authored by a standalone game or total conversion.
+	Title string `json:"title,omitempty"`
 	// These logical resource paths are host presentation inputs. Empty fields
 	// retain the retail assets; they never change the catalog or a rule set.
 	MainMenuBackground     string `json:"main_menu_background,omitempty"`
@@ -149,6 +161,11 @@ func Parse(data []byte, name, origin string) (Profile, error) {
 	profile.Name = name
 	if profile.Presentation.BuildMenuPageSize < 0 {
 		return Profile{}, fail(fmt.Sprintf("content presentation build_menu_page_size %d is negative", profile.Presentation.BuildMenuPageSize), "a positive number of products per build page or omitted")
+	}
+	switch profile.Presentation.Frontend {
+	case "", FrontendClassic, FrontendNative:
+	default:
+		return Profile{}, fail(fmt.Sprintf("content presentation frontend %q is unknown", profile.Presentation.Frontend), `"classic", "native" or omitted`)
 	}
 	if profile.Limits.Units < 0 || profile.Limits.Weapons < 0 || profile.Limits.TNTBytes < 0 || profile.Limits.LOSBytes < 0 {
 		return Profile{}, fail("a content limit is negative", "non-negative limits, or omitted for the retail value")

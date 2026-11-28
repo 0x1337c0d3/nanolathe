@@ -94,6 +94,7 @@ func TestParseRejectsShapesNoLoaderCouldUse(t *testing.T) {
 		{name: "empty row", body: `{"layout":{"units":""}}`, want: "row is empty"},
 		{name: "nested marker", body: `{"detect":["a\\b"]}`, want: "not a single directory"},
 		{name: "negative page size", body: `{"presentation":{"build_menu_page_size":-1}}`, want: "build_menu_page_size -1 is negative"},
+		{name: "unknown frontend", body: `{"presentation":{"frontend":"retro"}}`, want: `frontend "retro" is unknown`},
 		{name: "negative limit", body: `{"limits":{"tnt_bytes":-1}}`, want: "negative"},
 		{name: "trailing data", body: `{} {}`, want: "trailing data"},
 	} {
@@ -104,11 +105,12 @@ func TestParseRejectsShapesNoLoaderCouldUse(t *testing.T) {
 			}
 		})
 	}
-	authored, err := profiles.Parse([]byte(`{"detect":["houseUnits"],"layout":{"units":"houseUnits"},"limits":{"units":900}}`), "house", "house.json content")
+	authored, err := profiles.Parse([]byte(`{"detect":["houseUnits"],"layout":{"units":"houseUnits"},"limits":{"units":900},"presentation":{"frontend":"native","title":"Iron Horizon"}}`), "house", "house.json content")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if authored.Name != "house" || authored.Directories["units"] != "houseUnits" || authored.Limits.Units != 900 || authored.Detect[0] != "houseUnits" {
+	if authored.Name != "house" || authored.Directories["units"] != "houseUnits" || authored.Limits.Units != 900 || authored.Detect[0] != "houseUnits" ||
+		authored.Presentation.Frontend != profiles.FrontendNative || authored.Presentation.Title != "Iron Horizon" {
 		t.Fatalf("authored profile = %+v", authored)
 	}
 }

@@ -888,3 +888,29 @@ func TestNicknameStoredAndKept(t *testing.T) {
 		t.Fatalf("a hand-edited bad name loads as %q: %v", s.Nickname, err)
 	}
 }
+
+func TestPresentationFrontendPreferenceAndLayering(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "settings.json")
+	t.Setenv(EnvPath, path)
+	if DefaultPresentation().Frontend != FrontendClassic {
+		t.Fatalf("default frontend = %q, want %q", DefaultPresentation().Frontend, FrontendClassic)
+	}
+	block := Defaults()
+	block.Presentation.Frontend = FrontendNative
+	if err := block.Save(); err != nil {
+		t.Fatal(err)
+	}
+	loaded, err := Load()
+	if err != nil || loaded.Presentation.Frontend != FrontendNative {
+		t.Fatalf("loaded frontend = %q, err = %v", loaded.Presentation.Frontend, err)
+	}
+	bad := Presentation{Frontend: "unknown"}
+	bad.Normalize()
+	if bad.Frontend != FrontendClassic {
+		t.Fatalf("normalized invalid frontend = %q, want %q", bad.Frontend, FrontendClassic)
+	}
+	layered, err := Layer(Defaults(), []byte(`{"presentation":{"frontend":"native"}}`))
+	if err != nil || layered.Presentation.Frontend != FrontendNative {
+		t.Fatalf("layered frontend = %q, err = %v", layered.Presentation.Frontend, err)
+	}
+}

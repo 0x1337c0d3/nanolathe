@@ -770,6 +770,7 @@ type Presentation struct {
 	LegacySidebarScale int `json:"sidebarScale,omitempty"`
 
 	Renderer string `json:"renderer"`
+	Frontend string `json:"frontend"`
 	FPS      int    `json:"fps"`
 	// ZoomStyle selects continuous, stepped or disabled camera input (DESIGN_GPU_RENDERER
 	// §16), independently of gameplay selection.
@@ -918,11 +919,17 @@ type Presentation struct {
 	AutosaveMinutes int `json:"autosaveMinutes"`
 }
 
+// Front-end shell modes stored in Presentation.Frontend.
+const (
+	FrontendClassic = "classic"
+	FrontendNative  = "native"
+)
+
 // DefaultPresentation selects the modern executor with a 60 FPS cap and every
 // Enhanced effect on.
 func DefaultPresentation() Presentation {
 	return Presentation{
-		Renderer: "modern", FPS: 60, ExpandedSidebar: 1, SidebarOrders: 1, BuildMenuPageSize: -1, GroupNumbers: 1, Arrival: 1, PlacementWeaponRanges: 1, ShowRanges: -1,
+		Renderer: "modern", Frontend: FrontendClassic, FPS: 60, ExpandedSidebar: 1, SidebarOrders: 1, BuildMenuPageSize: -1, GroupNumbers: 1, Arrival: 1, PlacementWeaponRanges: 1, ShowRanges: -1,
 		ZoomStyle: ZoomSmooth, ZoomLockPercent: ZoomLockDefaultPercent, StrategicIconStyle: StrategicIconsModern,
 		RadarDots:     RadarDotsVisible,
 		MexSnapRadius: -1, WreckSnapRadius: -1, BuildRotateKey: "/", ClickSnapOverrideKey: "alt", BuildRotationOverlay: 1, BuildDrag: 1,
@@ -984,6 +991,9 @@ func (p *Presentation) Normalize() {
 
 	if p.Renderer != "classic" && p.Renderer != "modern" {
 		p.Renderer = DefaultPresentation().Renderer
+	}
+	if p.Frontend != FrontendClassic && p.Frontend != FrontendNative {
+		p.Frontend = DefaultPresentation().Frontend
 	}
 	if p.FPS < 0 {
 		p.FPS = DefaultPresentation().FPS

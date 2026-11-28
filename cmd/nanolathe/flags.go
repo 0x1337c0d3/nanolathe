@@ -206,9 +206,11 @@ type Options struct {
 	ShotRadialPose     string      // what --shot-radial shows: "open", or "<category>[:<item>]"
 	ShotSpace          bool        // hold Space for --shot captures, so the bottom slide strip is fully raised
 	RendererSet        bool        // explicit command-line override
+	FrontendSet        bool        // explicit command-line override
 	FPSSet             bool        // explicit command-line override
 	UIScale            int         // -1 keeps the saved preference; 0 Auto, 1..4 fixed
 	Renderer           string      // start-up presentation executor: "classic" or "modern" (default)
+	Frontend           string      // start-up front-end shell: "classic" (default) or "native"
 	Fullscreen         bool        // host desktop fullscreen override
 	Language           string      // --language interface language code for this run; empty uses the saved choice (language.go)
 	FullscreenSet      bool        // distinguishes an omitted flag from --fullscreen=false
@@ -492,6 +494,17 @@ func parseFlags(args []string, out io.Writer) (Options, error) {
 		return err
 	})
 	set.StringVar(&opts.Renderer, "renderer", settings.DefaultPresentation().Renderer, "start-up presentation renderer (omitted uses saved preference): \"classic\" (software) or \"modern\" (GPU); any other value is classic")
+	set.Func("frontend", "front-end shell: classic (authored .GUI menus) or native (screenkit UI); omitted uses content or saved preference", func(text string) error {
+		switch strings.ToLower(strings.TrimSpace(text)) {
+		case settings.FrontendClassic:
+			opts.Frontend = settings.FrontendClassic
+		case settings.FrontendNative:
+			opts.Frontend = settings.FrontendNative
+		default:
+			return fmt.Errorf("expected %q or %q", settings.FrontendClassic, settings.FrontendNative)
+		}
+		return nil
+	})
 	set.BoolVar(&opts.Fullscreen, "fullscreen", false, "desktop fullscreen (Alt+Enter toggles); omitted uses saved preference")
 	set.Func("language", "interface language for this run: english, chinese or ukrainian; omitted uses saved preference", func(text string) error {
 		code, err := parseLanguage(text)
@@ -537,6 +550,8 @@ func parseFlags(args []string, out io.Writer) (Options, error) {
 			opts.ModSet = true
 		case "renderer":
 			opts.RendererSet = true
+		case "frontend":
+			opts.FrontendSet = true
 		case "arrival":
 			opts.ArrivalSet = true
 		case "camera-3d":
