@@ -260,6 +260,7 @@ func (c *Client) resetTrails() {
 		c.waterMotion = waterMotionState{}
 		c.scorch = scorchState{}
 		c.debrisTrails.reset()
+		c.particles.reset()
 	}
 }
 

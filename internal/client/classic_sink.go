@@ -198,6 +198,14 @@ func (c *Client) emitPoints(off int, kind drawlist.PointKind) {
 	c.list.RecordPoints(drawlist.Points{Kind: kind, Points: rec})
 }
 
+func (c *Client) emitParticles2D(off int) {
+	if off < 0 || off >= len(c.particle2DArena) {
+		return
+	}
+	rec := c.particle2DArena[off:len(c.particle2DArena):len(c.particle2DArena)]
+	c.list.RecordParticles2D(drawlist.Particles2D{Items: rec})
+}
+
 // emitFlash records one calculated explosion disc and emitHalo one flat LHT
 // ground disc — the modern lane's form of the two lit-disc families
 // (docs/DESIGN_GPU_RENDERER.md §13.11). Neither takes the UI clip: both are

@@ -281,6 +281,7 @@ func (c *Client) composeIndexed(cur *frame.Frame, ok bool) {
 	// with fresh data and no batch survives into the next frame (WU-1.8).
 	c.pointArena = c.pointArena[:0]
 	c.surfaceArena = c.surfaceArena[:0]
+	c.particle2DArena = c.particle2DArena[:0]
 	if len(c.indexed) != c.width*c.height {
 		return
 	}

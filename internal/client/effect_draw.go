@@ -109,6 +109,7 @@ func (c *Client) drawEffectStrip(cur *frame.Frame, strip int8) {
 	}
 	effects := c.effectViewsForStrip(cur, strip)
 	if len(effects) == 0 {
+		c.emitLingeringStripBursts2D(cur, strip)
 		return
 	}
 	options := c.effectDrawOptions()
@@ -136,6 +137,7 @@ func (c *Client) drawFixedEffects(cur *frame.Frame) {
 	}
 	effects := c.unstrippedEffectViews(cur)
 	if len(effects) == 0 {
+		c.emitLingeringStripBursts2D(cur, -1)
 		return
 	}
 	options := c.effectDrawOptions()
@@ -158,6 +160,7 @@ func (c *Client) DrawEffectViews(effects []frame.EffectView, options EffectDrawO
 	c.effectDraws = render.BuildEffectDrawsInto(c.effectDraws, effects)
 	draws := c.effectDraws
 	stats.Admitted = len(draws)
+	c.emitEffectParticles2D(effects, options)
 	// Two walks over the pool, in retail's order [06 R-WFX-01 §2]: every
 	// record's SECONDARY (calculated) frame first through the flash blitter,
 	// then every record's PRIMARY (named art) frame through the ordinary frame
@@ -325,7 +328,8 @@ func (c *Client) DrawEffectViews(effects []frame.EffectView, options EffectDrawO
 			BlastAge: blastAge, BlastSize: blastSize,
 			HasBlastProfile: view.HasBlastProfile, BlastAreaOfEffect: view.BlastAreaOfEffect, BlastDamage: view.BlastDamage,
 			ReflectWater: c.reflectionWaterAt(d.X, d.Z), ReflectionHeight: c.reflectionHeight(d.Y),
-			LightingKind: lightingKind, LightingSize: lightingSize, LightingAge: lightingAge, HasLightingAge: hasLightingAge, WorldHeight: float32(d.Y.Raw()) / 65536 * scale, LightingGround: effectLightingGround, LightingScale: scale}
+			LightingKind: lightingKind, LightingSize: lightingSize, LightingAge: lightingAge, HasLightingAge: hasLightingAge, WorldHeight: float32(d.Y.Raw()) / 65536 * scale, LightingGround: effectLightingGround, LightingScale: scale,
+			ParticleFamily: c.effectSpriteParticleFamily(view)}
 		// An effect nothing of which reaches the view is one the executor
 		// would clip away whole (effect_view_cull.go).
 		if !c.effectSpriteOutsideView(&sprite) {
@@ -495,9 +499,10 @@ func (c *Client) fillStripParticle(x, y int, color uint8) bool {
 		return false
 	}
 	c.emitFill(drawlist.Fill{
-		Rect:  drawlist.Rect{X: int32(x), Y: int32(y), W: int32(side), H: int32(side)},
-		Index: color,
-		Style: drawlist.FillSolid,
+		Rect:           drawlist.Rect{X: int32(x), Y: int32(y), W: int32(side), H: int32(side)},
+		Index:          color,
+		Style:          drawlist.FillSolid,
+		ParticleFamily: c.stripFillParticleFamily(color),
 	})
 	return true
 }

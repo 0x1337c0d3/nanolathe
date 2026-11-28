@@ -99,6 +99,7 @@ func (c *Client) drawStripViews(cur *frame.Frame, views []frame.StripView) Strip
 		mode = ProjectileVisibilityModeBytes
 	}
 	local := cur.ViewingPlayer
+	particleOff := len(c.particle2DArena)
 	for i := range views {
 		v := views[i]
 		switch v.Family {
@@ -107,6 +108,7 @@ func (c *Client) drawStripViews(cur *frame.Frame, views []frame.StripView) Strip
 				stats.Gated++
 				continue
 			}
+			c.appendStripParticle2D(v)
 			if !c.blitStripFrame(v) {
 				stats.Unresolved++
 				continue
@@ -117,6 +119,7 @@ func (c *Client) drawStripViews(cur *frame.Frame, views []frame.StripView) Strip
 				stats.Gated++
 				continue
 			}
+			c.appendStripParticle2D(v)
 			if !c.blitStripFrame(v) {
 				stats.Unresolved++
 				continue
@@ -131,6 +134,7 @@ func (c *Client) drawStripViews(cur *frame.Frame, views []frame.StripView) Strip
 				stats.Gated++
 				continue
 			}
+			c.appendStripParticle2D(v)
 			sx, sy := c.cam.WorldToScreen(v.X, v.Y, v.Z)
 			// The colour byte is written raw: the sprinkle and nano ramps are NOT
 			// passed through the logical-to-physical remap the
@@ -150,15 +154,16 @@ func (c *Client) drawStripViews(cur *frame.Frame, views []frame.StripView) Strip
 				continue
 			}
 			c.emitFill(drawlist.Fill{
-				Rect:          rect,
-				Index:         index,
-				NanoTeam:      team,
-				Style:         drawlist.FillSolid,
-				Nano:          v.Family == frame.StripFamilyNano,
-				NanoSubmerged: c.nanoSubmerged(v),
-				WorldHeight:   float32(v.Y.Raw()) / 65536 * float32(c.viewScale().Float()),
-				LightingScale: float32(c.viewScale().Float()),
-				Clip:          drawlist.Rect{W: int32(rw), H: int32(rh)},
+				Rect:           rect,
+				Index:          index,
+				NanoTeam:       team,
+				Style:          drawlist.FillSolid,
+				Nano:           v.Family == frame.StripFamilyNano,
+				NanoSubmerged:  c.nanoSubmerged(v),
+				ParticleFamily: c.stripViewParticleFamily(v),
+				WorldHeight:    float32(v.Y.Raw()) / 65536 * float32(c.viewScale().Float()),
+				LightingScale:  float32(c.viewScale().Float()),
+				Clip:           drawlist.Rect{W: int32(rw), H: int32(rh)},
 			})
 			stats.Filled++
 		default:
@@ -167,6 +172,7 @@ func (c *Client) drawStripViews(cur *frame.Frame, views []frame.StripView) Strip
 			stats.Unresolved++
 		}
 	}
+	c.emitParticles2D(particleOff)
 	return stats
 }
 
@@ -240,6 +246,7 @@ func (c *Client) blitStripFrame(v frame.StripView) bool {
 		WorldHeight:     float32(v.Y.Raw()) / 65536 * scale,
 		LightingGround:  lightingGround,
 		LightingScale:   scale,
+		ParticleFamily:  c.stripViewParticleFamily(v),
 	}
 	// A puff nothing of which reaches the view is one the executor would clip
 	// away whole, so it still counts as blitted (effect_view_cull.go).

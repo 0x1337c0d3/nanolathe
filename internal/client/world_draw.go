@@ -479,6 +479,7 @@ func (c *Client) drawCommittedWorld(cur *frame.Frame, ok bool) {
 	// draw pass created it [03 R-STRIP-01 §2][04 R-COB-04 §2]. See
 	// debris_trail_store.go.
 	c.stepDebrisTrails(cur)
+	c.syncParticleField(cur)
 	// A missing terrain source is an empty indexed surface. No synthetic art is
 	// emitted when the frontend has no world attachment [I9]. The clear is the
 	// first recorded command of the frame, so replaying the list zeroes the

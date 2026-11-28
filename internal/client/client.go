@@ -365,8 +365,9 @@ type Client struct {
 	// surfaceArena owns minimap packet bytes until the frame list is reset.
 	// Separate capped sub-slices preserve multiple writes within one frame;
 	// retained lists copy their bytes through List.Clone.
-	surfaceArena []byte
-	pointArena   []drawlist.Point
+	surfaceArena    []byte
+	pointArena      []drawlist.Point
+	particle2DArena []drawlist.Particle2D
 	// effectDraws is the retained buffer each effect pass refills. The draw
 	// records are consumed inside DrawEffectViews and never recorded, so one
 	// buffer serves every strip and the fixed pool instead of allocating a list
@@ -408,6 +409,8 @@ type Client struct {
 	// draw's two producers feed [04 R-COB-04 §2][03 R-FX-01 §3]; see
 	// debris_trail_store.go.
 	debrisTrails debrisTrailStore
+	particles    particleField
+	authoredNano authoredNanoColors
 	// wakes retains Enhanced land hover particles (GPU design §26).
 	hoverScripts map[uint16]*cob.Program
 	wakes        surfaceWakeState

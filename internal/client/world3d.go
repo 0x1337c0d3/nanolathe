@@ -17,6 +17,7 @@ type scene3DScratch struct {
 	faces      []drawlist.Face3D
 	billboards []drawlist.Billboard3D
 	lines      []drawlist.Line3D
+	particles  []drawlist.Particle3D
 	tieSeq     int32
 }
 
@@ -25,6 +26,7 @@ func (s *scene3DScratch) reset() {
 	s.faces = s.faces[:0]
 	s.billboards = s.billboards[:0]
 	s.lines = s.lines[:0]
+	s.particles = s.particles[:0]
 	s.tieSeq = 0
 }
 
@@ -79,6 +81,7 @@ func (c *Client) drawCommittedWorld3D(cur *frame.Frame, ok bool) {
 		c.frameTick = cur.Tick
 	}
 	c.stepDebrisTrails(cur)
+	c.syncParticleField(cur)
 	c.emitClear()
 	if !ok || cur == nil || c.cam == nil || c.terrain == nil {
 		return
@@ -112,6 +115,7 @@ func (c *Client) drawCommittedWorld3D(cur *frame.Frame, ok bool) {
 		Faces:      s.faces,
 		Billboards: s.billboards,
 		Lines:      s.lines,
+		Particles:  s.particles,
 	}
 	if cur.Fog.Valid && !c.cam.ThreeD.RevealTerrain {
 		if _, v0 := visibilityGridSize(cur.Fog.W, cur.Fog.H, len(cur.Fog.Ch0)); v0 {
@@ -452,6 +456,7 @@ func (c *Client) collectEffectsAndStrips3D(cur *frame.Frame, view *camera.View3D
 	options := c.effectDrawOptions()
 	options.Fragments = cur.Fragments
 	options.LightingFrame = cur
+	c.collectParticles3D(cur, view, options)
 	c.effectDraws = presentationrender.BuildEffectDrawsInto(c.effectDraws, cur.Effects)
 	for i, d := range c.effectDraws {
 		if i >= len(cur.Effects) {
@@ -468,6 +473,7 @@ func (c *Client) collectEffectsAndStrips3D(cur *frame.Frame, view *camera.View3D
 			c.s3d.billboards = append(c.s3d.billboards, drawlist.Billboard3D{
 				X: float32(wx), Y: float32(wy), Z: float32(wz),
 				Width: 2.4, Height: 2.4, Color: d.StripFill,
+				ParticleFamily: c.stripFillParticleFamily(d.StripFill),
 			})
 			continue
 		}
@@ -485,16 +491,17 @@ func (c *Client) collectEffectsAndStrips3D(cur *frame.Frame, view *camera.View3D
 			lightRow = 20
 		}
 		c.s3d.billboards = append(c.s3d.billboards, drawlist.Billboard3D{
-			Frame:    fr,
-			X:        float32(wx),
-			Y:        float32(wy),
-			Z:        float32(wz),
-			Width:    float32(fr.Width),
-			Height:   float32(fr.Height),
-			OffsetX:  float32(fr.XOffset),
-			OffsetY:  float32(fr.YOffset),
-			Kind:     kind,
-			LightRow: lightRow,
+			Frame:          fr,
+			X:              float32(wx),
+			Y:              float32(wy),
+			Z:              float32(wz),
+			Width:          float32(fr.Width),
+			Height:         float32(fr.Height),
+			OffsetX:        float32(fr.XOffset),
+			OffsetY:        float32(fr.YOffset),
+			Kind:           kind,
+			LightRow:       lightRow,
+			ParticleFamily: c.effectSpriteParticleFamily(ev),
 		})
 	}
 
@@ -516,12 +523,14 @@ func (c *Client) collectEffectsAndStrips3D(cur *frame.Frame, view *camera.View3D
 			if !sphereInFrustum3D(view, wx, wy, wz, 96.0, c.width, c.height) {
 				continue
 			}
+			fam := c.stripViewParticleFamily(sv)
 			switch sv.Family {
 			case frame.StripFamilySprinkle, frame.StripFamilyNano:
 				if sv.Fill != 0 {
 					c.s3d.billboards = append(c.s3d.billboards, drawlist.Billboard3D{
 						X: float32(wx), Y: float32(wy), Z: float32(wz),
 						Width: 2.3, Height: 2.3, Color: sv.Fill,
+						ParticleFamily: fam,
 					})
 				}
 			default:
@@ -539,16 +548,17 @@ func (c *Client) collectEffectsAndStrips3D(cur *frame.Frame, view *camera.View3D
 					lightRow = 18
 				}
 				c.s3d.billboards = append(c.s3d.billboards, drawlist.Billboard3D{
-					Frame:    art,
-					X:        float32(wx),
-					Y:        float32(wy),
-					Z:        float32(wz),
-					Width:    float32(art.Width),
-					Height:   float32(art.Height),
-					OffsetX:  float32(art.XOffset),
-					OffsetY:  float32(art.YOffset),
-					Kind:     kind,
-					LightRow: lightRow,
+					Frame:          art,
+					X:              float32(wx),
+					Y:              float32(wy),
+					Z:              float32(wz),
+					Width:          float32(art.Width),
+					Height:         float32(art.Height),
+					OffsetX:        float32(art.XOffset),
+					OffsetY:        float32(art.YOffset),
+					Kind:           kind,
+					LightRow:       lightRow,
+					ParticleFamily: fam,
 				})
 			}
 		}
