@@ -152,7 +152,7 @@ func TestNanolatheOptionsPreviewCancelAndPersistence(t *testing.T) {
 	// The page's buttons are family shortcuts: each wrote every switch of its
 	// family off, Marks the trail strength too, while the glint, the soft
 	// shadows and the supersampling, in no family, keep theirs.
-	if got := host.Effects(); got != (drawlist.Effects{HovercraftLandWash: true, Glint: true, SoftShadows: true, Supersample: true, WeaponGlowStrength: 100, ExplosionGlowStrength: 100, NanoGlowStrength: 100, ShadowSoftness: 100}) || g.presentation.TrailStrength != 0 {
+	if got := host.Effects(); got != (drawlist.Effects{HovercraftLandWash: true, Glint: true, SoftShadows: true, Supersample: true, ExplosionParticles: true, SmokeParticles: true, NanoParticles: true, ParticleDensity: 100, WeaponGlowStrength: 100, ExplosionGlowStrength: 100, NanoGlowStrength: 100, ShadowSoftness: 100}) || g.presentation.TrailStrength != 0 {
 		t.Fatalf("effect preview %+v, trail strength %d", got, g.presentation.TrailStrength)
 	}
 	if g.display.Glow != 0 || cl.Glow() {
