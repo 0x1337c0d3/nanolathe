@@ -149,6 +149,7 @@ func (g *gameShell) syncFrontendMode() {
 		return
 	}
 	if g.frontendKind() == frontendNative {
+		g.startupMoviePending = false
 		g.openFrontendHome()
 		return
 	}

@@ -11,8 +11,10 @@ import (
 	"github.com/nanolathe-gg/nanolathe/formats/zrb"
 	"github.com/nanolathe-gg/nanolathe/internal/audio"
 	"github.com/nanolathe-gg/nanolathe/internal/client"
+	contentprofiles "github.com/nanolathe-gg/nanolathe/internal/content/profiles"
 	"github.com/nanolathe-gg/nanolathe/internal/frame"
 	"github.com/nanolathe-gg/nanolathe/internal/input"
+	"github.com/nanolathe-gg/nanolathe/internal/settings"
 	"github.com/nanolathe-gg/nanolathe/internal/ui"
 	"github.com/nanolathe-gg/nanolathe/vfs"
 )
@@ -230,23 +232,27 @@ type introCursorPlayer struct {
 	closed   bool
 }
 
-// The requested startup policy runs once at ordinary interactive entry and
-// leaves direct battle entry alone [07 R-FE-01 §3].
+// The requested startup policy runs once at ordinary classic interactive entry
+// and leaves direct battle entry and the native front-end alone [07 R-FE-01 §3].
 func TestStartupMovieEntry(t *testing.T) {
 	for _, tc := range []struct {
-		name string
-		opts Options
-		want bool
+		name  string
+		shell *gameShell
+		want  bool
 	}{
-		{"menu", Options{}, true},
-		{"map", Options{Map: "authored-map"}, false},
-		{"save", Options{LoadSave: "authored-save"}, false},
+		{"menu", &gameShell{}, true},
+		{"explicit-classic", &gameShell{opts: Options{Frontend: settings.FrontendClassic, FrontendSet: true}}, true},
+		{"map", &gameShell{opts: Options{Map: "authored-map"}}, false},
+		{"save", &gameShell{opts: Options{LoadSave: "authored-save"}}, false},
+		{"cli-native", &gameShell{opts: Options{Frontend: settings.FrontendNative, FrontendSet: true}}, false},
+		{"saved-native", &gameShell{presentation: settings.Presentation{Frontend: settings.FrontendNative}}, false},
+		{"content-native", &gameShell{cs: &contentSet{presentation: contentprofiles.Presentation{Frontend: contentprofiles.FrontendNative}}}, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			g := &gameShell{opts: tc.opts}
+			g := tc.shell
 			g.queueStartupMovie()
 			if g.startupMoviePending != tc.want || g.intro != nil {
-				t.Fatal("startup selection opened playback before the platform was ready")
+				t.Fatalf("startupMoviePending=%v intro=%v, want pending=%v", g.startupMoviePending, g.intro, tc.want)
 			}
 		})
 	}

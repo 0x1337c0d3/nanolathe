@@ -5943,9 +5943,11 @@ or `frontendNative` in order:
    *Front-end* card and through Home's *Classic Menu* action when classic `.GUI`
    assets are present.
 
-**Views and lifecycle.** While `frontendNative` is active and `frontend.Mode`
-is outside `modeBattle` (or at terminal skirmish results), `nlFrontend` owns
-the window through `ebitenapp.FullScreen`:
+**Views and lifecycle.** Entering `frontendNative` skips the retail `Data/1.zrb`
+startup logo FMV (`queueStartupMovie`) and opens directly onto Home. While
+`frontendNative` is active and `frontend.Mode` is outside `modeBattle` (or at
+terminal skirmish results), `nlFrontend` owns the window through
+`ebitenapp.FullScreen`:
 - **Home (`nlViewHome`):** Renders the game wordmark (`content.presentation.title`
   when authored, otherwise `NANOLATHE`), build revision, interactive loadout
   summary bar, and command deck (*Skirmish*, *Unit Viewer*, *Settings*,

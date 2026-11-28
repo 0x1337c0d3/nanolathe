@@ -36,12 +36,14 @@ type movieOutput interface {
 	NewMoviePlayer(*audio.Sample) (audio.MusicPlayer, error)
 }
 
-// queueStartupMovie arms only the normal interactive entry. It runs after
-// the platform installs its audio output, before menu music or input service.
-// The logo is Data/1.zrb [07 R-FE-01 §3]; playing it every normal launch in
-// windowed mode as well is the requested portable startup policy.
+// queueStartupMovie arms only the normal classic interactive entry. It runs
+// after the platform installs its audio output, before menu music or input
+// service. The logo is Data/1.zrb [07 R-FE-01 §3]; playing it every normal
+// classic launch in windowed mode as well is the requested portable startup
+// policy, while the native front-end skips retail startup FMVs and opens
+// straight into Home.
 func (g *gameShell) queueStartupMovie() {
-	g.startupMoviePending = g.opts.Map == "" && g.opts.LoadSave == ""
+	g.startupMoviePending = g.opts.Map == "" && g.opts.LoadSave == "" && g.frontendKind() != frontendNative
 }
 
 func (g *gameShell) startIntro(cl *client.Client) error {
@@ -73,7 +75,7 @@ func (g *gameShell) startNextMovie(cl *client.Client) error {
 		// the common credits reel [08 R-OOS-01 §4].
 	}
 	g.movieQueue = nil
-	g.openMenu(modeMenuMain)
+	g.openFrontendHome()
 	return nil
 }
 
@@ -322,7 +324,7 @@ func (g *gameShell) closeIntro(cl *client.Client) {
 		return
 	}
 	g.releaseMovie(cl)
-	g.openMenu(modeMenuMain)
+	g.openFrontendHome()
 }
 
 func (g *gameShell) finishMovie(cl *client.Client) {
