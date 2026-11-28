@@ -5946,14 +5946,22 @@ or `frontendNative` in order:
 **Views and lifecycle.** Entering `frontendNative` skips the retail `Data/1.zrb`
 startup logo FMV (`queueStartupMovie`) and opens directly onto Home. While
 `frontendNative` is active and `frontend.Mode` is outside `modeBattle` (or at
-terminal skirmish results), `nlFrontend` owns the window through
+terminal skirmish or campaign results), `nlFrontend` owns the window through
 `ebitenapp.FullScreen`:
 - **Home (`nlViewHome`):** Renders the game wordmark (`content.presentation.title`
   when authored, otherwise `NANOLATHE`), build revision, interactive loadout
-  summary bar, and command deck (*Skirmish*, *Unit Viewer*, *Settings*,
-  optional *Classic Menu*, and *Quit*) over the shared 30 Hz live battle
-  preview. Opening *Settings* (`nlScreen`) lends the running preview and
-  closing *Settings* adopts it back without restaging.
+  summary bar, and command deck (optional *Campaign* when `camps/*.tdf` are
+  present, *Skirmish*, *Unit Viewer*, *Settings*, optional *Classic Menu*, and
+  *Quit*) over the shared 30 Hz live battle preview. Opening *Settings*
+  (`nlScreen`) lends the running preview and closing *Settings* adopts it back
+  without restaging.
+- **Campaign & Mission Briefing (`nlViewCampaign`, `nlViewBriefing`):**
+  Discovers `camps/*.tdf`, filters campaigns by compiled `SIDEDATA.TDF` faction
+  names as well as `ARM`/`CORE`/`ALL`, shows completed mission marks from
+  `campaignProgress`, and drives the shared `campaignBriefingController` and
+  narration stream without requiring `SINGLE.GUI`, `NEWGAME.GUI`, or
+  `MSNBRIEF.GUI`, rendering `&G`/`&Y`/`&R` callouts, planetary/wind telemetry,
+  and optional rotating planet GAFs or terrain minimaps.
 - **Skirmish & Map Setup (`nlViewSkirmish`):** Edits the same `gameShell`
   skirmish state and validation (`skirmishConfigForStart`,
   `retailSkirmishStartError`, `setSetupMap`) as `SKIRMISH.GUI`, with 2–10
@@ -5964,18 +5972,22 @@ terminal skirmish results), `nlFrontend` owns the window through
 - **Loading (`nlViewLoading`) and Post-Battle Results (`nlViewResults`):**
   Reads the shared `loadingState` worker without resizing to 640×480 or
   requiring `loadgame2bg.pcx`, adopts the prepared battle through the single
-  render-thread `enterBattle` seam, and intercepts non-campaign `ENDMSN`
-  population to present an animated 7-column `ResultView` scoreboard at native
-  resolution with *Skirmish Setup* and *Main Menu* actions.
+  render-thread `enterBattle` seam, skips retail ending FMVs and indexed glamour
+  PCXs in native mode, and intercepts `ENDMSN` population to present an
+  animated 7-column `ResultView` scoreboard at native resolution with *Next
+  Mission* / *Retry Mission* (for campaigns), *Skirmish Setup*, and *Main Menu*
+  actions.
 
 **Verification.** `TestNativeFrontendStartsWithoutRetailGUIOrBackdrops`,
 `TestFrontendModePrecedenceAndLiveSwitching`,
 `TestNativeSkirmishSetupMatchesClassicConfig`,
-`TestNLScreenFrontendCardAvailabilityAndApply` and
-`TestNativePostBattleResultsLifecycle` lock selection precedence, `.GUI`-free
-startup, skirmish setup parity, settings card gating and post-battle routing;
-`--nl-shot <dir> --nl-shot-only native-frontend` renders headless PNG captures of Home,
-Skirmish, Map Browser, Loading, Results and custom-title configurations, and
+`TestNLScreenFrontendCardAvailabilityAndApply`,
+`TestNativePostBattleResultsLifecycle` and
+`TestNativeCampaignAndBriefingWithoutRetailGUIs` lock selection precedence,
+`.GUI`-free startup, skirmish and campaign setup parity, settings card gating
+and post-battle routing; `--nl-shot <dir> --nl-shot-only native-frontend`
+renders headless PNG captures of Home, Campaign, Briefing, Skirmish, Map
+Browser, Loading, Results and custom-title configurations, and
 `--nl-shot-only frontend` captures the Settings *Front-end* card.
 
 ## 4. Retail behaviour that is not a bug

@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"github.com/hajimehoshi/ebiten/v2"
+	"github.com/nanolathe-gg/nanolathe/internal/mission"
 	"github.com/nanolathe-gg/nanolathe/internal/platform/screenkit"
 	"github.com/nanolathe-gg/nanolathe/internal/ui"
 )
@@ -40,16 +41,43 @@ func (f *nlFrontend) leaveResults(g *gameShell, action ui.ResultAction) {
 	}
 }
 
+func (f *nlFrontend) campaignResultContinuation(g *gameShell) (label string, available bool) {
+	if g == nil || g.battle == nil || g.battle.sess == nil || g.battle.sess.Mission == nil || g.battle.sess.Mission.Type != mission.TypeCampaign || g.battle.postBattle == nil {
+		return "", false
+	}
+	if _, ok := g.battle.postBattle.SelectedMission(); !ok {
+		return "", false
+	}
+	if _, hasNext := g.battle.postBattle.NextMission(); hasNext {
+		return "Next Mission", true
+	}
+	return "Retry Mission", true
+}
+
+func (f *nlFrontend) leaveCampaignContinue(g *gameShell) {
+	if g == nil || g.battle == nil {
+		return
+	}
+	if !g.battle.prepareNativeResultMissionSelection() {
+		return
+	}
+	f.leaveResults(g, ui.ResultActionContinue)
+}
+
 func (f *nlFrontend) updateResults(g *gameShell, in screenkit.Input) {
 	enter := (in.KeyPressed(ebiten.KeyEnter) || in.KeyPressed(ebiten.KeyNumpadEnter)) && !ebiten.IsKeyPressed(ebiten.KeyAlt)
+	_, canCampaignContinue := f.campaignResultContinuation(g)
 	canSkirmish := g.battle == nil || (!g.battle.onlineBattle() && (g.battle.sess == nil || g.battle.sess.Mission == nil))
 	switch {
 	case in.KeyPressed(ebiten.KeyEscape):
 		f.leaveResults(g, ui.ResultActionMainMenu)
 	case enter:
-		if canSkirmish {
+		switch {
+		case canCampaignContinue:
+			f.leaveCampaignContinue(g)
+		case canSkirmish:
 			f.leaveResults(g, ui.ResultActionSkirmish)
-		} else {
+		default:
 			f.leaveResults(g, ui.ResultActionMainMenu)
 		}
 	}
@@ -89,7 +117,9 @@ func (f *nlFrontend) drawResults(screen *ebiten.Image, g *gameShell, dt float64)
 
 	secs := int(view.Tick / 30)
 	sub := fmt.Sprintf("Duration %02d:%02d", secs/60, secs%60)
-	if g.setup.MapName != "" {
+	if g.battle != nil && g.battle.sess != nil && g.battle.sess.Mission != nil && g.battle.sess.Mission.CampaignMissionName != "" {
+		sub = g.battle.sess.Mission.CampaignMissionName + "  ·  " + sub
+	} else if g.setup.MapName != "" {
 		sub = g.setup.MapName + "  ·  " + sub
 	}
 	bf.Draw(screen, sub, w/2, 122*u, screenkit.Style{Verbatim: true, Size: 13.5 * u, Top: nlKicker, Align: 1})
@@ -174,8 +204,21 @@ func (f *nlFrontend) drawResults(screen *ebiten.Image, g *gameShell, dt float64)
 	// Footer action buttons.
 	by := h - 78*u
 	bh := 46 * u
+	contLabel, canCampaignContinue := f.campaignResultContinuation(g)
 	canSkirmish := g.battle == nil || (!g.battle.onlineBattle() && (g.battle.sess == nil || g.battle.sess.Mission == nil))
-	if canSkirmish {
+	switch {
+	case canCampaignContinue:
+		cw, hw := 220*u, 170*u
+		total := cw + 16*u + hw
+		bx0 := w/2 - total/2
+		k.button(screen, "res-continue", screenkit.Rect{X: bx0, Y: by, W: cw, H: bh}, contLabel, true, true, func() {
+			f.leaveCampaignContinue(g)
+		})
+		k.button(screen, "res-home", screenkit.Rect{X: bx0 + cw + 16*u, Y: by, W: hw, H: bh}, "Main Menu", false, false, func() {
+			f.leaveResults(g, ui.ResultActionMainMenu)
+		})
+		k.drawHintsBar(screen, [][2]string{{"Enter", contLabel}, {"Esc", "Main Menu"}})
+	case canSkirmish:
 		sw, hw := 220*u, 170*u
 		total := sw + 16*u + hw
 		bx0 := w/2 - total/2
@@ -186,7 +229,7 @@ func (f *nlFrontend) drawResults(screen *ebiten.Image, g *gameShell, dt float64)
 			f.leaveResults(g, ui.ResultActionMainMenu)
 		})
 		k.drawHintsBar(screen, [][2]string{{"Enter", "Skirmish Setup"}, {"Esc", "Main Menu"}})
-	} else {
+	default:
 		hw := 200 * u
 		k.button(screen, "res-home", screenkit.Rect{X: w/2 - hw/2, Y: by, W: hw, H: bh}, "Main Menu", true, false, func() {
 			f.leaveResults(g, ui.ResultActionMainMenu)

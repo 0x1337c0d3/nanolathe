@@ -23,18 +23,18 @@ func (g *gameShell) openCampaignBriefing() {
 // fresh mission or preferences (DESIGN_MODS_MUTATORS §7.3).
 func (g *gameShell) openCampaignBriefingWithSources(sources *session.CommunitySources) {
 	if g == nil || g.cs == nil || g.cs.fs == nil || g.campaignIdx < 0 || g.campaignIdx >= len(g.campaignOptions) {
-		reportRetailMessageError(g.showRetailMessage("no campaign selected"))
+		g.showFrontendError("no campaign selected")
 		return
 	}
 	campaign := g.campaignOptions[g.campaignIdx]
 	if g.missionIdx < 0 || g.missionIdx >= len(campaign.Missions) {
-		reportRetailMessageError(g.showRetailMessage("no mission selected"))
+		g.showFrontendError("no mission selected")
 		return
 	}
 	stub := campaign.Missions[g.missionIdx]
 	loaded, err := mission.LoadCampaignWithSink(g.cs.fs, campaign.Path, stub.Index, g.missionDifficulty(), 0, nil)
 	if err != nil {
-		reportRetailMessageError(g.showRetailMessage(err.Error()))
+		g.showFrontendError(err.Error())
 		return
 	}
 	missionIndex := stub.Index
@@ -52,16 +52,40 @@ func (g *gameShell) openCampaignBriefingWithSources(sources *session.CommunitySo
 		return request, err
 	}
 	briefing := NewCampaignBriefingController(loaded, g.missionSide, &crt, request)
-	panel := g.loadBriefingPanel(briefing.planet)
-	if panel == nil {
-		err := g.briefingUnavailableError()
-		if messageErr := g.showRetailMessage(err.Error()); messageErr != nil {
-			reportRetailMessageError(fmt.Errorf("%w: %v", err, messageErr))
+	var panel *ui.Panel
+	if g.frontendKind() == frontendNative {
+		if g.assets != nil && g.cs != nil {
+			var prev *formats.GAF
+			if g.assets.briefing != nil {
+				prev = g.assets.briefing.art
+			}
+			if art, ok := loadBriefingArt(g.cs.fs, briefing.planet, prev); ok && art != nil {
+				if g.assets.briefing == nil {
+					g.assets.briefing = &retailPanelAssets{}
+				}
+				g.assets.briefing.art = art
+				if e, found := art.Find(briefing.planet.Panorama); found {
+					briefing.SetPanoramaFrameCount(len(e.Frames))
+				}
+				if e, found := art.Find(briefing.planet.Rotate); found {
+					briefing.SetRotationSequence(e)
+				} else {
+					briefing.SetRotationSequence(nil)
+				}
+			}
 		}
-		return
+	} else {
+		panel = g.loadBriefingPanel(briefing.planet)
+		if panel == nil {
+			err := g.briefingUnavailableError()
+			if messageErr := g.showRetailMessage(err.Error()); messageErr != nil {
+				reportRetailMessageError(fmt.Errorf("%w: %v", err, messageErr))
+			}
+			return
+		}
+		panel.SetStageAt(panel.Index("SHUTUP"), 1)
 	}
 	g.briefing, g.briefingPanel = briefing, panel
-	panel.SetStageAt(panel.Index("SHUTUP"), 1)
 	// Schedule against this visit's clock, not the elapsed time retained from
 	// the last briefing [08 R-CAMP-01 §2].
 	g.briefingNowMS = 0
@@ -83,6 +107,12 @@ func (g *gameShell) openCampaignBriefingWithSources(sources *session.CommunitySo
 	if loaded.OTA != nil {
 		globals := mission.DecodeMissionGlobals(loaded.OTA.Global)
 		g.briefing.text = readBriefingText(g.cs, globals.Brief)
+	}
+	if g.frontendKind() == frontendNative {
+		if nlFrontendInst != nil {
+			nlFrontendInst.openBriefing(g)
+		}
+		return
 	}
 	g.installBriefingTextRegion()
 }
@@ -146,7 +176,7 @@ func (g *gameShell) applyRetailContinuation(c *session.RetailCampaignContinuatio
 	if _, err := mission.LoadCampaignWithSink(g.cs.fs, c.CampaignPath, c.MissionIndex, c.Difficulty, 0, nil); err != nil {
 		return fmt.Errorf("nanolathe: retail continuation mission: %w", err)
 	}
-	if g.loadBriefingPanel(BriefingPlanet{}) == nil {
+	if g.frontendKind() != frontendNative && g.loadBriefingPanel(BriefingPlanet{}) == nil {
 		return g.briefingUnavailableError()
 	}
 	selection, err := g.resolveCampaignSelection(c.CampaignPath, c.MissionIndex, c.Side, c.Difficulty)
@@ -164,7 +194,7 @@ func (g *gameShell) applyRetailContinuation(c *session.RetailCampaignContinuatio
 		g.teardownBattle(clPtr)
 	}
 	if g.frontend != nil {
-		g.openMenu(modeMenuMission)
+		g.openFrontendCampaign()
 	}
 	g.openCampaignBriefingWithSources(sources)
 	if clPtr != nil {
@@ -196,7 +226,12 @@ func (g *gameShell) resolveCampaignSelection(path string, index, side, difficult
 	}
 	candidate := *g
 	candidate.campaigns, candidate.missionSide = campaigns, side
-	options := candidate.retailCampaignOptions()
+	var options []mission.Campaign
+	if g.frontendKind() == frontendNative {
+		options = candidate.nativeCampaignOptions(side)
+	} else {
+		options = candidate.retailCampaignOptions()
+	}
 	for i := range options {
 		if !strings.EqualFold(options[i].Path, path) {
 			continue
@@ -370,14 +405,14 @@ func (g *gameShell) dispatchBriefing(action BriefingAction) {
 	}
 	event, err := g.briefing.Dispatch(action)
 	if err != nil {
-		reportRetailMessageError(g.showRetailMessage(err.Error()))
+		g.showFrontendError(err.Error())
 		return
 	}
 	if action == BriefingActionPrev {
 		g.consumeBriefingAudio(event.Audio)
 		g.playMenuCue("Previous")
 		g.briefing, g.briefingPanel = nil, nil
-		g.openMenu(modeMenuMission)
+		g.openFrontendCampaign()
 		return
 	}
 	g.consumeBriefingAudio(event.Audio)

@@ -16,8 +16,21 @@ type nlHomeAction struct {
 }
 
 func (f *nlFrontend) homeActions(g *gameShell) []nlHomeAction {
-	actions := []nlHomeAction{
-		{
+	var actions []nlHomeAction
+	if g.hasCampaigns() {
+		actions = append(actions, nlHomeAction{
+			id:       "home-campaign",
+			label:    "Campaign",
+			subtitle: "Play story campaigns and individual missions",
+			gold:     true,
+			run: func() {
+				g.playMenuCue("BigButton")
+				g.openFrontendCampaign()
+			},
+		})
+	}
+	actions = append(actions,
+		nlHomeAction{
 			id:       "home-skirmish",
 			label:    "Skirmish",
 			subtitle: "Configure a battle against Modern or Classic AI",
@@ -27,7 +40,7 @@ func (f *nlFrontend) homeActions(g *gameShell) []nlHomeAction {
 				g.openFrontendSkirmish()
 			},
 		},
-		{
+		nlHomeAction{
 			id:       "home-viewer",
 			label:    "Unit Viewer",
 			subtitle: "Inspect 3D models, animations, stats and unit restrictions",
@@ -38,7 +51,7 @@ func (f *nlFrontend) homeActions(g *gameShell) []nlHomeAction {
 				}
 			},
 		},
-		{
+		nlHomeAction{
 			id:       "home-settings",
 			label:    "Settings",
 			subtitle: "Content, rules, mutators, graphics, effects and controls",
@@ -46,7 +59,7 @@ func (f *nlFrontend) homeActions(g *gameShell) []nlHomeAction {
 				g.openNLScreen()
 			},
 		},
-	}
+	)
 	if g.classicFrontendAvailable() {
 		actions = append(actions, nlHomeAction{
 			id:       "home-classic",
@@ -120,6 +133,9 @@ func (f *nlFrontend) drawHome(screen *ebiten.Image, g *gameShell, dt float64) {
 	y += 22 * u
 
 	cardW, cardH, gap := 470*u, 76*u, 12*u
+	if len(actions) >= 6 {
+		cardH, gap = 68*u, 10*u
+	}
 	for i, act := range actions {
 		idx := i
 		action := act

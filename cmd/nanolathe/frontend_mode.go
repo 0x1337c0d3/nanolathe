@@ -7,6 +7,7 @@ import (
 
 	"github.com/nanolathe-gg/nanolathe/formats"
 	contentprofiles "github.com/nanolathe-gg/nanolathe/internal/content/profiles"
+	"github.com/nanolathe-gg/nanolathe/internal/mission"
 	"github.com/nanolathe-gg/nanolathe/internal/palette"
 	"github.com/nanolathe-gg/nanolathe/internal/settings"
 	"github.com/nanolathe-gg/nanolathe/internal/ui"
@@ -219,6 +220,118 @@ func (g *gameShell) openFrontendSkirmish() {
 		nlFrontendInst.hideImmediate()
 	}
 	g.openMenu(modeMenuSkirmish)
+}
+
+// ensureCampaigns discovers mounted camps/*.tdf descriptors on demand.
+func (g *gameShell) ensureCampaigns() {
+	if g == nil || g.campaigns != nil || g.cs == nil || g.cs.fs == nil {
+		return
+	}
+	if campaigns, err := mission.Discover(g.cs.fs); err == nil {
+		g.campaigns = campaigns
+	}
+}
+
+// hasCampaigns reports whether the mounted content ships at least one campaign
+// with a selectable mission.
+func (g *gameShell) hasCampaigns() bool {
+	if g == nil {
+		return false
+	}
+	g.ensureCampaigns()
+	for _, c := range g.campaigns {
+		if len(c.Missions) > 0 {
+			return true
+		}
+	}
+	return false
+}
+
+// nativeCampaignOptions returns the campaigns selectable for faction index
+// side in the native front-end, matching SIDEDATA faction names as well as
+// stock ARM/CORE/ALL headers.
+func (g *gameShell) nativeCampaignOptions(side int) []mission.Campaign {
+	if g == nil {
+		return nil
+	}
+	g.ensureCampaigns()
+	sideName := g.sideLabel(side)
+	fallback := ""
+	switch side {
+	case 0:
+		fallback = "ARM"
+	case 1:
+		fallback = "CORE"
+	}
+	options := make([]mission.Campaign, 0, len(g.campaigns))
+	for _, c := range g.campaigns {
+		cSide := strings.TrimSpace(retailCampaignSide(c))
+		if cSide == "" || strings.EqualFold(cSide, "ALL") || strings.EqualFold(cSide, sideName) || (fallback != "" && strings.EqualFold(cSide, fallback)) {
+			options = append(options, c)
+		}
+	}
+	return options
+}
+
+func (g *gameShell) syncNativeCampaignSelection() {
+	if g == nil {
+		return
+	}
+	sideCount := max(2, len(g.sides))
+	if g.missionSide < 0 || g.missionSide >= sideCount {
+		g.missionSide = 0
+	}
+	g.campaignOptions = g.nativeCampaignOptions(g.missionSide)
+	if len(g.campaignOptions) == 0 {
+		for s := 0; s < sideCount; s++ {
+			if opts := g.nativeCampaignOptions(s); len(opts) > 0 {
+				g.missionSide = s
+				g.campaignOptions = opts
+				break
+			}
+		}
+	}
+	if len(g.campaignOptions) == 0 {
+		g.campaignIdx, g.missionIdx = 0, 0
+		return
+	}
+	g.campaignIdx = min(max(g.campaignIdx, 0), len(g.campaignOptions)-1)
+	missions := g.campaignOptions[g.campaignIdx].Missions
+	if len(missions) == 0 {
+		g.missionIdx = 0
+		return
+	}
+	g.missionIdx = min(max(g.missionIdx, 0), len(missions)-1)
+}
+
+// openFrontendCampaign enters the Campaign / Mission selection view of
+// whichever front-end shell is active.
+func (g *gameShell) openFrontendCampaign() {
+	if g == nil {
+		return
+	}
+	if g.frontendKind() == frontendNative {
+		if g.frontend == nil {
+			g.frontend = ui.NewFrontend(modeMenuMission)
+		}
+		if old := g.activePanel(); old != nil {
+			old.ResetPress()
+			old.CancelScrollDrag()
+		}
+		g.briefing, g.briefingPanel = nil, nil
+		g.startPlacer = nil
+		g.syncNativeCampaignSelection()
+		g.frontend.Open(modeMenuMission, nil, false)
+		g.menuBGMPending = false
+		if nlFrontendInst != nil {
+			nlFrontendInst.openCampaign(g)
+		}
+		return
+	}
+	if nlFrontendInst != nil {
+		nlFrontendInst.hideImmediate()
+	}
+	g.openMenu(modeMenuMission)
 }
 
 // switchFrontendMode switches between Classic and Native front-ends in-session,

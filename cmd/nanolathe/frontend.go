@@ -1193,14 +1193,6 @@ func (g *gameShell) step(delta float64, cl *client.Client) {
 		}
 		g.stepLoading(delta)
 	default:
-		if g.frontendKind() == frontendNative {
-			return
-		}
-		// The front end uses the idle shape throughout; the loading shape is
-		// installed by the transition that blocks on catalog and map loading
-		// [07 §8]. Menu animation still advances at the renderer's cadence so a
-		// visible hourglass keeps turning.
-		cursors := cl.Cursors()
 		if g.briefing != nil && g.briefing.State() == BriefingOpen {
 			// Renderer delta is the shell's monotonic presentation clock; the
 			// briefing callbacks consume its scaled units [07 R-CAM-01 §1].
@@ -1209,6 +1201,14 @@ func (g *gameShell) step(delta float64, cl *client.Client) {
 				g.audioOwner.TickStream(uint32(briefingPresentationTick(g.briefingNowMS)))
 			}
 		}
+		if g.frontendKind() == frontendNative {
+			return
+		}
+		// The front end uses the idle shape throughout; the loading shape is
+		// installed by the transition that blocks on catalog and map loading
+		// [07 §8]. Menu animation still advances at the renderer's cadence so a
+		// visible hourglass keeps turning.
+		cursors := cl.Cursors()
 		if cursors != nil {
 			cursors.SetIndex(render.CursorNormal)
 			g.cursorAccum += delta * 30

@@ -66,7 +66,8 @@ func (b *battleSession) ensurePostBattleController() {
 		// The portable movie player also supports windowed presentation.
 		// Admit the retail movie route independently of host window mode
 		// [08 R-CAMP-01 §6]; individual absent files skip in the shell.
-		EndingMedia:       b.shell != nil,
+		// Native front-end sessions skip retail FMVs.
+		EndingMedia:       b.shell != nil && b.shell.frontendKind() != frontendNative,
 		CampaignCDOK:      true, // no CD backend exists, so state 8 cannot strand
 		ProgressCommitted: false,
 	}
@@ -112,10 +113,13 @@ func (b *battleSession) ensurePostBattleController() {
 			cfg.GlamourSound = briefingMediaPath(g.GlamourSound, "wav")
 			// The PCX decoder is an optional-media boundary. A failed decode
 			// leaves GlamourLoaded false and the controller advances to ENDMSN.
-			if path := postBattleGlamourPath(g.Glamour); path != "" && b.fs != nil {
-				if image, err := formats.LoadPCXFile(b.fs, path); err == nil && image != nil {
-					cfg.GlamourLoaded = true
-					b.postBattleGlamour = image
+			// Native front-end sessions skip 640x480 indexed glamour PCXs.
+			if (b.shell == nil || b.shell.frontendKind() != frontendNative) && b.fs != nil {
+				if path := postBattleGlamourPath(g.Glamour); path != "" {
+					if image, err := formats.LoadPCXFile(b.fs, path); err == nil && image != nil {
+						cfg.GlamourLoaded = true
+						b.postBattleGlamour = image
+					}
 				}
 			}
 		}
@@ -136,8 +140,7 @@ func postBattleGlamourPath(name string) string {
 }
 
 func (b *battleSession) nativeResultsActive() bool {
-	return b != nil && b.shell != nil && b.shell.frontendKind() == frontendNative &&
-		(b.sess == nil || b.sess.Mission == nil || b.sess.Mission.Type != mission.TypeCampaign)
+	return b != nil && b.shell != nil && b.shell.frontendKind() == frontendNative
 }
 
 // stepPostBattle advances only whole 30-Hz presentation units. Effects are
@@ -256,6 +259,21 @@ func (b *battleSession) prepareResultMissionSelection() bool {
 		if messageErr := b.shell.showRetailMessage(err.Error()); messageErr != nil {
 			reportRetailMessageError(err)
 		}
+		return false
+	}
+	return b.postBattle.SelectMission(index)
+}
+
+func (b *battleSession) prepareNativeResultMissionSelection() bool {
+	if b == nil || b.shell == nil || b.sess == nil || b.sess.Mission == nil || b.postBattle == nil {
+		return false
+	}
+	index, ok := b.postBattle.SelectedMission()
+	if !ok {
+		return false
+	}
+	if _, err := mission.LoadCampaignWithSink(b.fs, b.sess.Mission.CampaignPath, index, b.postBattle.Summary().Difficulty, 0, nil); err != nil {
+		b.shell.showFrontendError(err.Error())
 		return false
 	}
 	return b.postBattle.SelectMission(index)
@@ -444,7 +462,7 @@ func (b *battleSession) routePostBattleStart(cl *client.Client) {
 	}
 	selection, err := shell.resolveCampaignSelection(b.sess.Mission.CampaignPath, index, side, shell.missionDifficulty())
 	if err != nil {
-		reportRetailMessageError(shell.showRetailMessage(err.Error()))
+		shell.showFrontendError(err.Error())
 		return
 	}
 	shell.installCampaignSelection(selection)
@@ -453,8 +471,8 @@ func (b *battleSession) routePostBattleStart(cl *client.Client) {
 	// controller, whose next pass opens `MSNBRIEF` under host mode 2
 	// [07 R-FE-01 §10]. The mission panel is the screen that briefing's own
 	// `PrevMenu` returns to, and opening it is also what puts the surface back
-	// to 640x480.
-	shell.openMenu(modeMenuMission)
+	// to 640x480 in classic mode.
+	shell.openFrontendCampaign()
 	shell.openCampaignBriefing()
 	shell.bindFrontendClient(cl)
 }

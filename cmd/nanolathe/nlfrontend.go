@@ -14,6 +14,8 @@ type nlView uint8
 
 const (
 	nlViewHome nlView = iota
+	nlViewCampaign
+	nlViewBriefing
 	nlViewSkirmish
 	nlViewLoading
 	nlViewResults
@@ -39,6 +41,8 @@ type nlFrontend struct {
 	previewCS *contentSet
 
 	homeFocus int
+	campaign  nlCampaignState
+	briefing  nlBriefingState
 	skirmish  nlSkirmishState
 
 	results     frame.ResultView
@@ -172,6 +176,7 @@ func (f *nlFrontend) release() {
 	}
 	f.releasePreview(true)
 	f.clearMapPic()
+	f.clearBriefingArt()
 	f.kit.release()
 }
 
@@ -182,6 +187,30 @@ func (f *nlFrontend) openHome(g *gameShell) {
 	f.hidden = false
 	f.resultsOpen = false
 	f.view = nlViewHome
+	f.kit.bindPointer(g)
+}
+
+func (f *nlFrontend) openCampaign(g *gameShell) {
+	if f == nil {
+		return
+	}
+	f.hidden = false
+	f.resultsOpen = false
+	f.errMessage = ""
+	f.view = nlViewCampaign
+	f.kit.bindPointer(g)
+}
+
+func (f *nlFrontend) openBriefing(g *gameShell) {
+	if f == nil {
+		return
+	}
+	f.hidden = false
+	f.resultsOpen = false
+	f.errMessage = ""
+	f.briefing.textScroll.top = 0
+	f.clearBriefingArt()
+	f.view = nlViewBriefing
 	f.kit.bindPointer(g)
 }
 
@@ -395,6 +424,9 @@ func (f *nlFrontend) Update() {
 	if in.Pressed || !in.Down {
 		f.skirmish.mapScroll.dragging = false
 		f.skirmish.playerScroll.dragging = false
+		f.campaign.campScroll.dragging = false
+		f.campaign.msnScroll.dragging = false
+		f.briefing.textScroll.dragging = false
 	}
 	f.kit.hits.Update(in, dt)
 	if !f.kit.ready {
@@ -413,6 +445,10 @@ func (f *nlFrontend) Update() {
 	switch f.view {
 	case nlViewHome:
 		f.updateHome(g, in)
+	case nlViewCampaign:
+		f.updateCampaign(g, in)
+	case nlViewBriefing:
+		f.updateBriefing(g, in)
 	case nlViewSkirmish:
 		f.updateSkirmish(g, in)
 	case nlViewLoading:
@@ -439,6 +475,10 @@ func (f *nlFrontend) Draw(screen *ebiten.Image) {
 	switch f.view {
 	case nlViewHome:
 		f.drawHome(screen, g, dt)
+	case nlViewCampaign:
+		f.drawCampaign(screen, g, dt)
+	case nlViewBriefing:
+		f.drawBriefing(screen, g, dt)
 	case nlViewSkirmish:
 		f.drawSkirmish(screen, g, dt)
 	case nlViewLoading:

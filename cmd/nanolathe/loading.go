@@ -566,9 +566,12 @@ func (g *gameShell) beginFreshBattleLoad(mapName string, back shellMode, request
 
 func (g *gameShell) returnFromLoadFailure(mode shellMode) {
 	if g.frontendKind() == frontendNative {
-		if mode == modeMenuSkirmish {
+		switch mode {
+		case modeMenuSkirmish:
 			g.openFrontendSkirmish()
-		} else {
+		case modeMenuMission:
+			g.openFrontendCampaign()
+		default:
 			g.openFrontendHome()
 		}
 		return

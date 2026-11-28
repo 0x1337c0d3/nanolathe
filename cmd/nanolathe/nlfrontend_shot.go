@@ -121,8 +121,8 @@ func (g *nlFrontendShotGame) Draw(screen *ebiten.Image) {
 	g.frames++
 
 	// Wait for the live battle backdrop to stage and play for ~2.5s on step 0
-	// and step 5 when maps exist.
-	if (g.step == 0 || g.step == 5) && len(g.shell.maps) > 0 && g.fe.preview != nil && g.frames < 1500 {
+	// and step 7 when maps exist.
+	if (g.step == 0 || g.step == 7) && len(g.shell.maps) > 0 && g.fe.preview != nil && g.frames < 1500 {
 		p := g.fe.preview
 		if p.Loading() || p.fadeLeft > 0 || p.cur == nil || p.cur.seconds() < 2.5 {
 			return
@@ -140,6 +140,37 @@ func (g *nlFrontendShotGame) Draw(screen *ebiten.Image) {
 		if g.err = g.write("frontend-home"); g.err != nil {
 			return
 		}
+		if g.shell.hasCampaigns() {
+			g.shell.openFrontendCampaign()
+			g.fe.preferMainStoryCampaign(g.shell)
+			g.shell.campaignProgressSet = true
+			g.shell.campaignProgress.Thumbs[0] = 'W'
+			if g.shell.campaignIdx < len(g.shell.campaignOptions) && len(g.shell.campaignOptions[g.shell.campaignIdx].Missions) > 1 {
+				g.shell.missionIdx = 1
+			}
+			g.step = 1
+			return
+		}
+		g.step = 2
+		fallthrough
+	case 1:
+		if g.shell.hasCampaigns() {
+			if g.err = g.write("frontend-campaign"); g.err != nil {
+				return
+			}
+			g.shell.openCampaignBriefing()
+			g.step = 2
+			return
+		}
+		fallthrough
+	case 2:
+		if g.shell.briefing != nil {
+			if g.err = g.write("frontend-briefing"); g.err != nil {
+				return
+			}
+		}
+		g.shell.briefing = nil
+		g.shell.campaignProgressSet = false
 		g.shell.openFrontendSkirmish()
 		g.shell.setup.NumPlayers = 4
 		g.shell.retailControllers[0] = 1
@@ -151,14 +182,14 @@ func (g *nlFrontendShotGame) Draw(screen *ebiten.Image) {
 		g.shell.setup.Players[3].Color = 6
 		g.shell.setup.Players[0].Start = session.StartPoint{Set: true, X: 960, Z: 960}
 		g.fe.skirmish.placeRow = 1
-		g.step = 1
-	case 1:
+		g.step = 3
+	case 3:
 		if g.err = g.write("frontend-skirmish"); g.err != nil {
 			return
 		}
 		g.fe.openMapBrowser(g.shell)
-		g.step = 2
-	case 2:
+		g.step = 4
+	case 4:
 		if g.err = g.write("frontend-skirmish-maps"); g.err != nil {
 			return
 		}
@@ -170,8 +201,8 @@ func (g *nlFrontendShotGame) Draw(screen *ebiten.Image) {
 		g.shell.loading = ls
 		g.shell.frontend.SetMode(modeLoading)
 		g.fe.openLoading(g.shell)
-		g.step = 3
-	case 3:
+		g.step = 5
+	case 5:
 		if g.err = g.write("frontend-loading"); g.err != nil {
 			return
 		}
@@ -192,16 +223,16 @@ func (g *nlFrontendShotGame) Draw(screen *ebiten.Image) {
 		g.shell.frontend.SetMode(modeBattle)
 		g.fe.openResults(g.shell, rv)
 		g.fe.resultsT = 1
-		g.step = 4
-	case 4:
+		g.step = 6
+	case 6:
 		if g.err = g.write("frontend-results"); g.err != nil {
 			return
 		}
 		g.shell.cs.presentation.Frontend = contentprofiles.FrontendNative
 		g.shell.cs.presentation.Title = "Iron Horizon"
 		g.shell.openFrontendHome()
-		g.step = 5
-	case 5:
+		g.step = 7
+	case 7:
 		if g.err = g.write("frontend-custom-title"); g.err != nil {
 			return
 		}

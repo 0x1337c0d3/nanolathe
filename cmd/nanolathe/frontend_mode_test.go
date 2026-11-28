@@ -9,6 +9,7 @@ import (
 
 	contentprofiles "github.com/nanolathe-gg/nanolathe/internal/content/profiles"
 	"github.com/nanolathe-gg/nanolathe/internal/frame"
+	"github.com/nanolathe-gg/nanolathe/internal/session"
 	"github.com/nanolathe-gg/nanolathe/internal/settings"
 	"github.com/nanolathe-gg/nanolathe/internal/ui"
 	"github.com/nanolathe-gg/nanolathe/vfs"
@@ -264,5 +265,96 @@ func TestNativePostBattleResultsLifecycle(t *testing.T) {
 	fe.leaveResults(shell, ui.ResultActionMainMenu)
 	if fe.view != nlViewHome || shell.frontend.Mode != modeMenuMain {
 		t.Fatalf("after ResultActionMainMenu: view=%v mode=%v", fe.view, shell.frontend.Mode)
+	}
+}
+
+func TestNativeCampaignAndBriefingWithoutRetailGUIs(t *testing.T) {
+	t.Setenv(settings.EnvPath, filepath.Join(t.TempDir(), "settings.json"))
+	// Content without camps/*.tdf omits Campaign from Home.
+	bareCS := mountSyntheticNativeContent(t, contentprofiles.Presentation{Frontend: contentprofiles.FrontendNative})
+	bareShell, err := newGameShell(Options{}, bareCS)
+	if err != nil {
+		t.Fatal(err)
+	}
+	fe := newNLFrontend(func() *gameShell { return bareShell })
+	defer fe.release()
+	for _, a := range fe.homeActions(bareShell) {
+		if a.id == "home-campaign" {
+			t.Fatal("homeActions offered Campaign when content ships no campaigns")
+		}
+	}
+
+	// Mount custom-faction campaigns with zero .GUI or .PCX files.
+	cs := mountSyntheticNativeContent(t, contentprofiles.Presentation{
+		Frontend: contentprofiles.FrontendNative,
+		Title:    "Iron Horizon",
+	})
+	root := cs.root
+	write := func(rel, body string) {
+		t.Helper()
+		full := filepath.Join(root, filepath.FromSlash(rel))
+		if err := os.MkdirAll(filepath.Dir(full), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(full, []byte(body), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write("camps/Vanguard Rising.tdf", "[HEADER]{campaignside=Vanguard;}[MISSION0]{missionname=First Drop;missionfile=drop.ota;}[MISSION1]{missionname=Iron Gate;missionfile=gate.ota;}")
+	write("maps/drop.ota", "[GlobalHeader]{planet=Green planet;brief=dropbrief;[Schema 0]{Type=Easy;}}")
+	write("maps/gate.ota", "[GlobalHeader]{planet=Lava;brief=gatebrief;[Schema 0]{Type=Easy;}}")
+	write("camps/briefs/dropbrief.txt", "Capture the &Ynorthern ridge& and hold against &Rhostile armor&.")
+	// Remount directory so VFS indexes the new campaign files.
+	fs := vfs.New()
+	t.Cleanup(func() { _ = fs.Close() })
+	if err := fs.MountDirectory(root, 0); err != nil {
+		t.Fatal(err)
+	}
+	cs.fs = fs
+	cs.unmappedMount = fs
+
+	shell, err := newGameShell(Options{}, cs)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer shell.releaseAudio()
+	feCamp := newNLFrontend(func() *gameShell { return shell })
+	defer feCamp.release()
+	previous := nlFrontendInst
+	nlFrontendInst = feCamp
+	defer func() { nlFrontendInst = previous }()
+
+	if !shell.hasCampaigns() || feCamp.homeActions(shell)[0].id != "home-campaign" {
+		t.Fatal("expected Campaign as primary Home action when campaigns exist")
+	}
+	shell.openFrontendCampaign()
+	if feCamp.view != nlViewCampaign || len(shell.campaignOptions) != 1 || shell.campaignOptions[0].Name != "Vanguard Rising" {
+		t.Fatalf("unexpected native campaign state: view=%v options=%+v", feCamp.view, shell.campaignOptions)
+	}
+	shell.openCampaignBriefing()
+	if feCamp.view != nlViewBriefing || shell.briefing == nil {
+		t.Fatalf("expected active nlViewBriefing with controller, got view=%v briefing=%v", feCamp.view, shell.briefing)
+	}
+	spans := parseBriefingSpans(shell.briefing.text)
+	if len(spans) != 5 || spans[1].text != "northern ridge" || spans[1].entry != 2 || spans[3].text != "hostile armor" || spans[3].entry != 3 || spans[4].text != "." {
+		t.Fatalf("parseBriefingSpans = %+v", spans)
+	}
+	// Continuation to mission 1 works without MSNBRIEF.GUI or NEWGAME.GUI.
+	if err := shell.applyRetailContinuation(&session.RetailCampaignContinuation{
+		CampaignPath: "camps/Vanguard Rising.tdf",
+		MissionIndex: 1,
+		Side:         0,
+		Difficulty:   2,
+		Thumbs:       [25]byte{'W'},
+	}, nil); err != nil {
+		t.Fatalf("applyRetailContinuation in native mode failed: %v", err)
+	}
+	if feCamp.view != nlViewBriefing || shell.missionIdx != 1 || shell.briefing == nil || shell.briefing.mission.TerrainKey != "gate" {
+		t.Fatalf("continuation state: view=%v idx=%d briefing=%v", feCamp.view, shell.missionIdx, shell.briefing)
+	}
+	// Back from briefing returns to Campaign selector.
+	shell.dispatchBriefing(BriefingActionPrev)
+	if feCamp.view != nlViewCampaign || shell.briefing != nil {
+		t.Fatalf("BriefingActionPrev did not return to nlViewCampaign: view=%v", feCamp.view)
 	}
 }
