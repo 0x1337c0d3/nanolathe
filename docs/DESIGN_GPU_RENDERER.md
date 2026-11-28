@@ -8515,3 +8515,19 @@ emitter field (`internal/client/particle_field.go`).
   Procedural particles emit ahead of GAF lookup so standalone RTS content
   omitting `anims/fx.gaf` and `anims/explodpt.gaf` renders full combat and
   construction effects.
+- **3D weapon projectiles, lasers, and burning features (`Scene3D`):** Under
+  `--camera-3d` with `explosionParticles` enabled, `collectProjectiles3D`
+  replaces flat palette lines and 8-bit `FX.GAF` stamps with collimated HDR
+  laser capsules (`ParticleLaserBeam` core + weapon-coloured corona + endpoint
+  flares), crackling dual-pass lightning capsules (`ParticleLightningArc`),
+  velocity-tapered tear-drop plasma/EMG shells (`ParticlePlasmaBolt`),
+  expanding flamethrower jets (`ParticleFlame`), Commander D-Gun singularity
+  spheres, 3DO rocket motor exhaust flares, and soft anti-aliased ground
+  shadows (`ParticleShadowDisc`), tagging fallback `Line3D` and `Billboard3D`
+  records with `ParticleFamilyExplosion` for replay-time switching and
+  resolving `SelectorGAF` / `LifetimeGAF` without `anims/fx.gaf` when absent.
+  With `smokeParticles` enabled, `collectFeatures3D` renders burning 2D GAF
+  features (`IsBurning`) using their static rest silhouette (`SeqName`)
+  scorched by `Billboard3D.CharAmount` in `scene3DShader` rather than the
+  pixelated 2D `EventSeqName` burn sprite, wrapped in LOS-gated 3D blackbody
+  flames, warm-underlit wind-drifted smoke plumes, and rising cinders.

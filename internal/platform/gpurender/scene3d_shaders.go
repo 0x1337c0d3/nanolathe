@@ -375,7 +375,13 @@ func Fragment(dstPos vec4, srcPos vec2, color vec4, custom vec4) vec4 {
 	}
 	rgb := pal3D(idx)
 	opacity := clamp(color.g, 0.0, 1.0)
-	if lightMode < -0.5 {
+	if lightMode < -1.5 {
+		charAmt := clamp(-lightMode-2.0, 0.0, 1.0)
+		luma := dot(rgb, vec3(0.299, 0.587, 0.114))
+		soot := vec3(0.055, 0.046, 0.042) + vec3(0.095, 0.072, 0.055)*luma
+		ember := vec3(0.68, 0.18, 0.03) * clamp(0.62-luma*1.15, 0.0, 0.55) * charAmt
+		rgb = mix(rgb, soot+ember, charAmt)
+	} else if lightMode < -0.5 {
 		rgb = vec3(0.0)
 	}
 	fog := sampleFog3D(mapUV, gridW, gridH)

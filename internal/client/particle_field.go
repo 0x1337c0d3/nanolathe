@@ -1587,3 +1587,553 @@ func (c *Client) appendStripParticle2D(sv frame.StripView) {
 		c.appendProjectedParticle2D(p3)
 	}
 }
+
+// palettePlasmaRGB resolves a logical TA palette colour into HDR emissive plasma
+// RGB, falling back to vibrant deterministic hues when a synthetic test client
+// installs a zero-initialised palette table.
+func (c *Client) palettePlasmaRGB(logical byte) [3]float32 {
+	if c != nil && c.pal != nil {
+		idx := c.paletteIndex(logical)
+		r, g, b, _ := c.pal.RGBA(idx)
+		if (r | g | b) != 0 {
+			return srgbBytesToPlasma(r, g, b)
+		}
+	}
+	switch {
+	case logical == 12 || (logical >= 200 && logical <= 208) || logical == 252:
+		return [3]float32{1.22, 0.24, 0.18} // crimson / red laser
+	case logical == 10 || logical == 209 || logical == 211:
+		return [3]float32{0.22, 1.18, 0.38} // emerald / green laser
+	case logical == 14 || logical == 212 || logical == 232:
+		return [3]float32{1.24, 0.96, 0.26} // golden-yellow laser
+	case logical >= 216 && logical <= 230:
+		return [3]float32{0.34, 0.84, 1.26} // azure / lightning cyan
+	default:
+		return [3]float32{0.46, 0.88, 1.22}
+	}
+}
+
+func (c *Client) weaponGlowFactor3D() (coreScale, haloScale float32) {
+	if c == nil {
+		return 1.0, 1.0
+	}
+	g := float32(min(max(c.effects.WeaponGlowStrength, 0), 200)) / 100.0
+	return 0.72 + 0.28*min(g, 1.4), g
+}
+
+func (c *Client) weaponParticleFamily3D() drawlist.ParticleFamily {
+	if c.modernParticlesForFamily(drawlist.ParticleFamilyExplosion) {
+		return drawlist.ParticleFamilyExplosion
+	}
+	return drawlist.ParticleFamilyNone
+}
+
+// isFeatureFireEvent3D reports whether a 3D feature is actively burning either
+// via standing wildfire (`IsBurning`) or via a non-reclaim fire/death runtime
+// sequence (`seqnameburn` / `seqnamedie` across vanilla and Core Contingency
+// foliage banks), excluding reclaim animations.
+func isFeatureFireEvent3D(f frame.FeatureView) bool {
+	if f.IsBurning {
+		return true
+	}
+	if !f.RuntimeLive || f.EventSeqName == "" {
+		return false
+	}
+	ev := strings.ToLower(f.EventSeqName)
+	if strings.Contains(ev, "reclam") {
+		return false
+	}
+	if strings.Contains(ev, "burn") || strings.Contains(ev, "fire") || strings.Contains(ev, "flame") ||
+		strings.Contains(ev, "boom") || strings.Contains(ev, "explod") {
+		return true
+	}
+	// Standing 2D sprite foliage/props across vanilla TA and Core Contingency
+	// (`trees`, `foliage`, `green`, `lush`, `jungle`, `pine`, etc.) author
+	// pixelated fire/leaf-scatter death sequences (`seqnamedie`) with Height >= 8.
+	if f.Filename != "" && (f.Height >= 8 || f.Reclaimable) && !f.Geothermal {
+		return true
+	}
+	return false
+}
+
+// evaluateBurningFeature3D emits continuous 3D blackbody flame tongues,
+// fire-underlit wind-drifted smoke plumes, and buoyant cinders across a burning
+// map feature (`isFeatureFireEvent3D`), gated by line-of-sight so unseen fires
+// in fog of war never leak light or smoke [I1][I4][I6].
+func (c *Client) evaluateBurningFeature3D(cur *frame.Frame, f frame.FeatureView, wx, wy, wz float32, dst []drawlist.Particle3D) []drawlist.Particle3D {
+	if c == nil || cur == nil || !isFeatureFireEvent3D(f) || !c.modernParticlesForFamily(drawlist.ParticleFamilySmoke) {
+		return dst
+	}
+	if cur.Visibility.Valid && !SnapshotPointVisible(cur.Visibility, f.X, f.Y, f.Z, cur.ViewingPlayer) {
+		return dst
+	}
+	frac := c.presentationSubTick()
+	windX, windZ := c.particles.interpolatedWind(frac)
+	density := c.particleDensityScale()
+	timeSec := (float32(cur.Tick%36000) + frac) * particleInvTickHz
+
+	spanX := max(float32(max(int(f.FootX), 1))*7.5, 9.0)
+	spanZ := max(float32(max(int(f.FootZ), 1))*7.5, 9.0)
+	featH := max(float32(max(int(f.Height), 12))*1.15, 18.0)
+	baseSeed := particleHash64(uint64(uint32(f.CX))*0x9e3779b1 ^ uint64(uint32(f.CZ))*0x85ebca77 ^ f.InstanceID)
+
+	// Hot incandescent hearth glow at the base of the burning trunk/foliage.
+	flicker := 0.82 + 0.18*float32(math.Sin(float64(timeSec*9.5)+float64(particleHash01(baseSeed)*6.28)))
+	dst = append(dst, drawlist.Particle3D{
+		Family:  drawlist.ParticleFamilySmoke,
+		Kind:    drawlist.ParticleFlash,
+		X:       wx,
+		Y:       wy + featH*0.24,
+		Z:       wz,
+		Radius:  max(spanX, spanZ)*0.95 + 6.0,
+		Age:     0.22,
+		Seed:    particleHash01(baseSeed),
+		Opacity: 0.72 * flicker,
+		R:       1.28, G: 0.68, B: 0.20,
+	})
+
+	// 1. Multi-tongue volumetric 3D blackbody flames licking up the trunk & canopy.
+	flameCount := 4
+	if density >= 1.4 {
+		flameCount = 5
+	}
+	for k := 0; k < flameCount; k++ {
+		sk := baseSeed + uint64(k)*0x517cc1b727220a95
+		phase := float32(math.Mod(float64(timeSec*(0.76+0.16*particleHash01(sk+1))+particleHash01(sk+2)), 1.0))
+		ox := particleHashSigned(sk+3) * spanX * 0.42
+		oz := particleHashSigned(sk+4) * spanZ * 0.42
+		rise := (0.12 + 0.58*phase) * featH
+		sway := float32(math.Sin(float64(timeSec*4.2+float32(k)*1.7))) * 2.2
+		rad := max(spanX, spanZ)*(0.78-0.22*phase) + 6.0
+		age := 0.04 + 0.52*phase
+		dst = append(dst, drawlist.Particle3D{
+			Family:  drawlist.ParticleFamilySmoke,
+			Kind:    drawlist.ParticleFlame,
+			X:       wx + ox + sway + windX*phase*3.2,
+			Y:       wy + rise,
+			Z:       wz + oz + windZ*phase*3.2,
+			Radius:  rad,
+			Age:     age,
+			Seed:    particleHash01(sk + 5),
+			Spin:    particleHashSigned(sk+6) * (0.9 + 1.4*phase),
+			Opacity: 0.96,
+			R:       1.32, G: 0.82, B: 0.28,
+		})
+	}
+
+	// 2. Rising sun-lit dark smoke column with warm firelight under-illumination.
+	smokeCount := 3
+	if density >= 1.35 {
+		smokeCount = 4
+	}
+	for k := 0; k < smokeCount; k++ {
+		sk := baseSeed + 0x9e3779b97f4a7c15 + uint64(k)*0x94d049bb133111eb
+		age := float32(math.Mod(float64(timeSec*(0.30+0.07*particleHash01(sk+1))+float32(k)/float32(smokeCount)+particleHash01(sk+2)*0.2), 1.0))
+		ox := particleHashSigned(sk+3) * spanX * 0.35
+		oz := particleHashSigned(sk+4) * spanZ * 0.35
+		rise := featH*0.52 + age*(featH*0.95+34.0)
+		drift := age * 26.0
+		rad := 8.5 + 18.0*float32(math.Sqrt(float64(age)))
+		warm := max(float32(0), 1.0-age*1.65) * 0.62
+		dst = append(dst, drawlist.Particle3D{
+			Family:  drawlist.ParticleFamilySmoke,
+			Kind:    drawlist.ParticleSmoke,
+			X:       wx + ox + windX*drift,
+			Y:       wy + rise,
+			Z:       wz + oz + windZ*drift,
+			Radius:  rad,
+			Age:     min(max(age, 0.05), 0.97),
+			Seed:    particleHash01(sk + 5),
+			Spin:    particleHashSigned(sk+6) * (0.6 + 1.8*age),
+			Opacity: 0.78,
+			R:       warm * 1.18, G: warm * 0.46, B: warm * 0.12,
+		})
+	}
+
+	// 3. Buoyant spiraling wildfire cinders.
+	emberCount := max(2, int(2.5*density+0.5))
+	for k := 0; k < emberCount; k++ {
+		sk := baseSeed + 0xd1b54a32d192ed03 + uint64(k)*0xbf58476d1ce4e5b9
+		age := float32(math.Mod(float64(timeSec*(0.85+0.25*particleHash01(sk+1))+particleHash01(sk+2)), 1.0))
+		ang := timeSec*3.4 + particleHash01(sk+3)*2.0*math.Pi
+		spiralR := (3.5 + spanX*0.38) * (0.4 + 0.7*age)
+		ex := wx + float32(math.Cos(float64(ang)))*spiralR + windX*age*14.0
+		ey := wy + featH*0.30 + age*(featH*0.95+24.0)
+		ez := wz + float32(math.Sin(float64(ang)))*spiralR + windZ*age*14.0
+		vx := -float32(math.Sin(float64(ang)))*1.8 + windX*0.8
+		vy := float32(3.6)
+		vz := float32(math.Cos(float64(ang)))*1.8 + windZ*0.8
+		dst = append(dst, drawlist.Particle3D{
+			Family:  drawlist.ParticleFamilySmoke,
+			Kind:    drawlist.ParticleEmber,
+			Segment: true,
+			X:       ex - vx*0.75, Y: ey - vy*0.75, Z: ez - vz*0.75,
+			EndX: ex, EndY: ey, EndZ: ez,
+			Radius:  1.45,
+			Age:     age * 0.92,
+			Seed:    particleHash01(sk + 4),
+			Opacity: 0.92,
+			R:       1.28, G: 0.78, B: 0.24,
+		})
+	}
+	return dst
+}
+
+func projectileTravelDir3D(pv frame.ProjectileView) (dx, dy, dz, speed float32) {
+	vx := float32(pv.VX.Raw()) / 65536.0
+	vy := float32(pv.VY.Raw()) / 65536.0
+	vz := float32(pv.VZ.Raw()) / 65536.0
+	spdSq := vx*vx + vy*vy + vz*vz
+	if spdSq > 1e-4 {
+		spd := float32(math.Sqrt(float64(spdSq)))
+		inv := 1.0 / spd
+		return vx * inv, vy * inv, vz * inv, spd
+	}
+	yawRad := float64(pv.Yaw) * (2.0 * math.Pi / 65536.0)
+	return float32(-math.Sin(yawRad)), 0, float32(-math.Cos(yawRad)), 6.0
+}
+
+// evaluateProjectile3D emits procedural 3D weapon visuals (collimated HDR laser
+// beams, jagged electric lightning arcs, velocity-tapered plasma/EMG shells,
+// billowing flamethrower tongues, Commander D-Gun singularities, rocket motor
+// exhaust flares, and soft ground shadows) in `--camera-3d` [I1][I4][I6].
+func (c *Client) evaluateProjectile3D(cur *frame.Frame, d presentationrender.ProjectileDraw, pv frame.ProjectileView, dst []drawlist.Particle3D) []drawlist.Particle3D {
+	if c == nil || cur == nil || !c.modernParticlesForFamily(drawlist.ParticleFamilyExplosion) {
+		return dst
+	}
+	frac := c.presentationSubTick()
+	timeSec := (float32(cur.Tick%36000) + frac) * particleInvTickHz
+	coreScale, haloScale := c.weaponGlowFactor3D()
+	pSeed := particleHash64(uint64(pv.Handle)*0x9e3779b97f4a7c15 ^ pv.PresentationID ^ (uint64(pv.CreationTick) << 16))
+	seed01 := particleHash01(pSeed)
+
+	wx := float32(pv.X.Raw()) / 65536.0
+	wy := float32(pv.Y.Raw()) / 65536.0
+	wz := float32(pv.Z.Raw()) / 65536.0
+
+	appendGroundShadow := func(rad, opacity float32) {
+		if !pv.FloorHeightValid {
+			return
+		}
+		floorY := float32(pv.FloorHeight) + 0.55
+		op := opacity
+		if c.terrain != nil && float32(pv.FloorHeight) < float32(c.terrain.SeaLevel) {
+			op *= 0.45
+		}
+		dst = append(dst, drawlist.Particle3D{
+			Family:       drawlist.ParticleFamilyExplosion,
+			Kind:         drawlist.ParticleShadowDisc,
+			PlaneAligned: true,
+			X:            wx, Y: floorY, Z: wz,
+			Radius:  rad,
+			Opacity: op,
+		})
+	}
+
+	switch d.RenderType {
+	case presentationrender.RenderTypeBeam:
+		tx := float32(pv.TailX.Raw()) / 65536.0
+		ty := float32(pv.TailY.Raw()) / 65536.0
+		tz := float32(pv.TailZ.Raw()) / 65536.0
+		coreRGB := c.palettePlasmaRGB(indexedColor(d.Color))
+		sheathRGB := coreRGB
+		if pv.HasSecondaryColor && d.Color2 > 0 {
+			sec := c.palettePlasmaRGB(indexedColor(d.Color2))
+			sheathRGB = [3]float32{
+				0.42*coreRGB[0] + 0.58*sec[0],
+				0.42*coreRGB[1] + 0.58*sec[1],
+				0.42*coreRGB[2] + 0.58*sec[2],
+			}
+		}
+		phaseAge := float32(math.Mod(float64(timeSec*1.5), 1.0))
+		if haloScale > 0.04 {
+			dst = append(dst, drawlist.Particle3D{
+				Family:  drawlist.ParticleFamilyExplosion,
+				Kind:    drawlist.ParticleLaserBeam,
+				Segment: true,
+				X:       tx, Y: ty, Z: tz,
+				EndX: wx, EndY: wy, EndZ: wz,
+				Radius:  4.4,
+				Age:     phaseAge,
+				Seed:    seed01,
+				Opacity: min(0.74*haloScale, 1.0),
+				R:       sheathRGB[0], G: sheathRGB[1], B: sheathRGB[2],
+			})
+		}
+		dst = append(dst, drawlist.Particle3D{
+			Family:  drawlist.ParticleFamilyExplosion,
+			Kind:    drawlist.ParticleLaserBeam,
+			Segment: true,
+			X:       tx, Y: ty, Z: tz,
+			EndX: wx, EndY: wy, EndZ: wz,
+			Radius:  2.15,
+			Age:     phaseAge,
+			Seed:    seed01,
+			Opacity: min(1.0*coreScale, 1.0),
+			R:       coreRGB[0], G: coreRGB[1], B: coreRGB[2],
+		})
+		if haloScale > 0.05 {
+			flareOp := min(0.82*haloScale, 1.0)
+			dst = append(dst,
+				drawlist.Particle3D{
+					Family: drawlist.ParticleFamilyExplosion, Kind: drawlist.ParticleFlash,
+					X: wx, Y: wy, Z: wz,
+					Radius: 5.8, Age: 0.14, Seed: seed01, Opacity: flareOp,
+					R: coreRGB[0], G: coreRGB[1], B: coreRGB[2],
+				},
+				drawlist.Particle3D{
+					Family: drawlist.ParticleFamilyExplosion, Kind: drawlist.ParticleFlash,
+					X: tx, Y: ty, Z: tz,
+					Radius: 4.0, Age: 0.26, Seed: particleHash01(pSeed + 3), Opacity: flareOp * 0.65,
+					R: sheathRGB[0], G: sheathRGB[1], B: sheathRGB[2],
+				},
+			)
+		}
+
+	case presentationrender.RenderTypeSegmented:
+		arcRGB := c.palettePlasmaRGB(indexedColor(d.Color))
+		phaseAge := float32(math.Mod(float64(timeSec*2.4), 1.0))
+		emitArcPass := func(segs []presentationrender.ProjectilePoint, rad, op float32, salt uint64) {
+			for k := 1; k < len(segs); k++ {
+				a, b := segs[k-1], segs[k]
+				ax, ay, az := float32(a.X.Raw())/65536.0, float32(a.Y.Raw())/65536.0, float32(a.Z.Raw())/65536.0
+				bx, by, bz := float32(b.X.Raw())/65536.0, float32(b.Y.Raw())/65536.0, float32(b.Z.Raw())/65536.0
+				dst = append(dst, drawlist.Particle3D{
+					Family:  drawlist.ParticleFamilyExplosion,
+					Kind:    drawlist.ParticleLightningArc,
+					Segment: true,
+					X:       ax, Y: ay, Z: az,
+					EndX: bx, EndY: by, EndZ: bz,
+					Radius:  rad,
+					Age:     phaseAge,
+					Seed:    particleHash01(pSeed + salt + uint64(k)*17),
+					Opacity: op,
+					R:       arcRGB[0], G: arcRGB[1], B: arcRGB[2],
+				})
+			}
+		}
+		emitArcPass(d.Segments, 3.1, min(1.0*coreScale, 1.0), 101)
+		emitArcPass(d.Segments2, 2.15, min(0.80*coreScale, 1.0), 307)
+		if haloScale > 0.05 && len(d.Segments) > 0 {
+			s0 := d.Segments[0]
+			sn := d.Segments[len(d.Segments)-1]
+			flareOp := min(0.86*haloScale, 1.0)
+			dst = append(dst,
+				drawlist.Particle3D{
+					Family: drawlist.ParticleFamilyExplosion, Kind: drawlist.ParticleFlash,
+					X: float32(sn.X.Raw()) / 65536.0, Y: float32(sn.Y.Raw()) / 65536.0, Z: float32(sn.Z.Raw()) / 65536.0,
+					Radius: 7.4, Age: 0.10, Seed: seed01, Opacity: flareOp,
+					R: arcRGB[0], G: arcRGB[1], B: arcRGB[2],
+				},
+				drawlist.Particle3D{
+					Family: drawlist.ParticleFamilyExplosion, Kind: drawlist.ParticleFlash,
+					X: float32(s0.X.Raw()) / 65536.0, Y: float32(s0.Y.Raw()) / 65536.0, Z: float32(s0.Z.Raw()) / 65536.0,
+					Radius: 5.2, Age: 0.20, Seed: particleHash01(pSeed + 19), Opacity: flareOp * 0.72,
+					R: arcRGB[0], G: arcRGB[1], B: arcRGB[2],
+				},
+			)
+		}
+
+	case presentationrender.RenderTypeSelectorGAF:
+		dx, dy, dz, spd := projectileTravelDir3D(pv)
+		rgb := [3]float32{1.24, 0.70, 0.22}
+		rad := float32(4.6)
+		wakeLen := min(max(spd*1.35, 9.5), 16.0)
+		shadowRad := float32(6.5)
+		superShell := false
+		switch d.Selector {
+		case 1, 4: // plasmasm (EMG / fast light energy bolt)
+			rgb = [3]float32{1.26, 0.96, 0.30}
+			rad = 3.5
+			wakeLen = min(max(spd*1.15, 8.0), 13.0)
+			shadowRad = 4.8
+		case 2: // plasmamd (medium/heavy plasma cannon)
+			rgb = [3]float32{1.26, 0.62, 0.18}
+			rad = 5.8
+			wakeLen = min(max(spd*1.45, 12.0), 19.0)
+			shadowRad = 8.0
+		case 3: // ultrashell (Big Bertha / Intimidator / Vulcan super-shell)
+			rgb = [3]float32{1.30, 0.54, 0.16}
+			rad = 8.4
+			wakeLen = min(max(spd*1.65, 16.0), 26.0)
+			shadowRad = 11.0
+			superShell = true
+		}
+		if pv.HasPrimaryColor && pv.PrimaryColor != 0 {
+			authored := c.palettePlasmaRGB(pv.PrimaryColor)
+			rgb = [3]float32{0.65*rgb[0] + 0.35*authored[0], 0.65*rgb[1] + 0.35*authored[1], 0.65*rgb[2] + 0.35*authored[2]}
+		}
+		appendGroundShadow(shadowRad, 0.85)
+		phaseAge := float32(math.Mod(float64(timeSec*2.0+seed01), 1.0))
+		dst = append(dst, drawlist.Particle3D{
+			Family:  drawlist.ParticleFamilyExplosion,
+			Kind:    drawlist.ParticlePlasmaBolt,
+			Segment: true,
+			X:       wx - dx*wakeLen, Y: wy - dy*wakeLen, Z: wz - dz*wakeLen,
+			EndX: wx + dx*(rad*0.25), EndY: wy + dy*(rad*0.25), EndZ: wz + dz*(rad*0.25),
+			Radius:  rad,
+			Age:     phaseAge,
+			Seed:    seed01,
+			Opacity: min(1.0*coreScale, 1.0),
+			R:       rgb[0], G: rgb[1], B: rgb[2],
+		})
+		if haloScale > 0.05 {
+			flashR := rad * 1.45
+			if superShell {
+				flashR = rad * 1.75
+			}
+			dst = append(dst, drawlist.Particle3D{
+				Family: drawlist.ParticleFamilyExplosion, Kind: drawlist.ParticleFlash,
+				X: wx, Y: wy, Z: wz,
+				Radius: flashR, Age: 0.18, Seed: seed01, Opacity: min(0.76*haloScale, 1.0),
+				R: rgb[0], G: rgb[1], B: rgb[2],
+			})
+		}
+		if superShell || d.Selector == 2 {
+			sx := wx - dx*(wakeLen*0.72) + particleHashSigned(pSeed+11)*2.4
+			sy := wy - dy*(wakeLen*0.72) + particleHashSigned(pSeed+12)*2.4
+			sz := wz - dz*(wakeLen*0.72) + particleHashSigned(pSeed+13)*2.4
+			dst = append(dst, drawlist.Particle3D{
+				Family: drawlist.ParticleFamilyExplosion, Kind: drawlist.ParticleEmber, Segment: true,
+				X: sx - dx*5.0, Y: sy - dy*5.0, Z: sz - dz*5.0,
+				EndX: sx, EndY: sy, EndZ: sz,
+				Radius: 1.6, Age: 0.25, Seed: particleHash01(pSeed + 14), Opacity: 0.90,
+				R: 1.28, G: 0.78, B: 0.24,
+			})
+		}
+
+	case presentationrender.RenderTypeLifetimeGAF:
+		// Pyro / flamethrower stream: expanding turbulent 3D blackbody flame jet + smoke wisp.
+		dx, dy, dz, _ := projectileTravelDir3D(pv)
+		life := max(float32(pv.Lifetime), 1.0)
+		elapsed := float32(0)
+		if cur.Tick >= pv.CreationTick {
+			elapsed = float32(cur.Tick-pv.CreationTick) + frac
+		}
+		lifeFrac := min(max(elapsed/life, 0.0), 1.0)
+		rad := 5.5 + 14.0*lifeFrac
+		age := 0.06 + 0.78*lifeFrac
+		dst = append(dst,
+			drawlist.Particle3D{
+				Family: drawlist.ParticleFamilyExplosion,
+				Kind:   drawlist.ParticleFlame,
+				X:      wx, Y: wy, Z: wz,
+				Radius:  rad,
+				Age:     age,
+				Seed:    seed01,
+				Spin:    particleHashSigned(pSeed+5) * (1.2 + 2.2*lifeFrac),
+				Opacity: 0.96,
+				R:       1.28, G: 0.76, B: 0.26,
+			},
+			drawlist.Particle3D{
+				Family: drawlist.ParticleFamilyExplosion,
+				Kind:   drawlist.ParticleFlame,
+				X:      wx - dx*rad*0.48, Y: wy - dy*rad*0.48, Z: wz - dz*rad*0.48,
+				Radius:  rad * 0.76,
+				Age:     min(age+0.12, 0.94),
+				Seed:    particleHash01(pSeed + 7),
+				Spin:    -particleHashSigned(pSeed+8) * (1.0 + 1.8*lifeFrac),
+				Opacity: 0.82,
+				R:       1.24, G: 0.68, B: 0.22,
+			},
+		)
+		if lifeFrac > 0.40 && c.modernParticlesForFamily(drawlist.ParticleFamilySmoke) {
+			smokeAge := min(max((lifeFrac-0.40)/0.60, 0.08), 0.94)
+			warm := (1.0 - smokeAge) * 0.55
+			dst = append(dst, drawlist.Particle3D{
+				Family: drawlist.ParticleFamilySmoke,
+				Kind:   drawlist.ParticleSmoke,
+				X:      wx - dx*4.0, Y: wy + 3.5 + smokeAge*7.0, Z: wz - dz*4.0,
+				Radius:  8.5 + 11.0*smokeAge,
+				Age:     smokeAge,
+				Seed:    particleHash01(pSeed + 21),
+				Spin:    particleHashSigned(pSeed+22) * 1.4,
+				Opacity: 0.58,
+				R:       warm * 1.15, G: warm * 0.45, B: warm * 0.12,
+			})
+		}
+
+	case presentationrender.RenderTypeGlobalGAF:
+		// Commander Disintegrator (D-Gun): unstable dark-plasma singularity + crackling electric arcs!
+		appendGroundShadow(11.0, 0.95)
+		spinAng := float64(timeSec*7.5) + float64(seed01)*2.0*math.Pi
+		dst = append(dst,
+			drawlist.Particle3D{
+				Family: drawlist.ParticleFamilyExplosion,
+				Kind:   drawlist.ParticleFireball,
+				X:      wx, Y: wy, Z: wz,
+				Radius:  10.5,
+				Age:     0.16,
+				Seed:    seed01,
+				Spin:    float32(spinAng * 0.4),
+				Opacity: 0.98,
+				R:       1.22, G: 0.48, B: 1.18,
+			},
+			drawlist.Particle3D{
+				Family: drawlist.ParticleFamilyExplosion,
+				Kind:   drawlist.ParticleFlash,
+				X:      wx, Y: wy, Z: wz,
+				Radius:  15.5,
+				Age:     0.08,
+				Seed:    particleHash01(pSeed + 2),
+				Opacity: min(0.92*max(haloScale, 0.4), 1.0),
+				R:       0.86, G: 0.68, B: 1.35,
+			},
+		)
+		for k := 0; k < 3; k++ {
+			a := spinAng + float64(k)*(2.0*math.Pi/3.0)
+			reach := float32(13.5)
+			ex := wx + float32(math.Cos(a))*reach
+			ey := wy + float32(math.Sin(a*1.3))*6.5
+			ez := wz + float32(math.Sin(a))*reach
+			dst = append(dst, drawlist.Particle3D{
+				Family:  drawlist.ParticleFamilyExplosion,
+				Kind:    drawlist.ParticleLightningArc,
+				Segment: true,
+				X:       wx, Y: wy, Z: wz,
+				EndX: ex, EndY: ey, EndZ: ez,
+				Radius:  2.2,
+				Age:     float32(math.Mod(float64(timeSec*3.0), 1.0)),
+				Seed:    particleHash01(pSeed + 30 + uint64(k)),
+				Opacity: 0.92,
+				R:       0.78, G: 0.86, B: 1.35,
+			})
+		}
+
+	case presentationrender.RenderTypeBaseSpriteModel, presentationrender.RenderTypeBaseModelDistinct, presentationrender.RenderTypeRecordOrientation:
+		appendGroundShadow(6.2, 0.82)
+		powered := (pv.SecondaryModel != "" && cur.Tick < pv.SecondaryModelUntil) ||
+			(pv.SmokeTrail && (pv.ExpiryTick == 0 || cur.Tick < pv.ExpiryTick))
+		if powered {
+			dx, dy, dz, _ := projectileTravelDir3D(pv)
+			nozzleX := wx - dx*6.5
+			nozzleY := wy - dy*6.5
+			nozzleZ := wz - dz*6.5
+			dst = append(dst,
+				drawlist.Particle3D{
+					Family:  drawlist.ParticleFamilyExplosion,
+					Kind:    drawlist.ParticlePlasmaBolt,
+					Segment: true,
+					X:       nozzleX - dx*11.0, Y: nozzleY - dy*11.0, Z: nozzleZ - dz*11.0,
+					EndX: nozzleX + dx*1.5, EndY: nozzleY + dy*1.5, EndZ: nozzleZ + dz*1.5,
+					Radius:  2.85,
+					Age:     float32(math.Mod(float64(timeSec*3.2+seed01), 1.0)),
+					Seed:    seed01,
+					Opacity: min(0.96*coreScale, 1.0),
+					R:       1.28, G: 0.78, B: 0.28,
+				},
+				drawlist.Particle3D{
+					Family: drawlist.ParticleFamilyExplosion,
+					Kind:   drawlist.ParticleFlash,
+					X:      nozzleX, Y: nozzleY, Z: nozzleZ,
+					Radius:  5.4,
+					Age:     0.12,
+					Seed:    seed01,
+					Opacity: min(0.84*max(haloScale, 0.35), 1.0),
+					R:       1.30, G: 0.88, B: 0.42,
+				},
+			)
+		}
+	}
+	return dst
+}

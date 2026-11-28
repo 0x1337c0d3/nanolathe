@@ -8,6 +8,7 @@ import (
 	"github.com/nanolathe-gg/nanolathe/internal/drawlist"
 	"github.com/nanolathe-gg/nanolathe/internal/frame"
 	"github.com/nanolathe-gg/nanolathe/internal/palette"
+	presentationrender "github.com/nanolathe-gg/nanolathe/internal/render"
 	"github.com/nanolathe-gg/nanolathe/internal/sim/numeric"
 	"github.com/nanolathe-gg/nanolathe/internal/sim/rng"
 	"github.com/nanolathe-gg/nanolathe/internal/world"
@@ -335,5 +336,203 @@ func TestParticleField3DNanoColorsVisibilityAndGAFFreeStandalone(t *testing.T) {
 	list2.Replay(&sink2)
 	if len(sink2.scenes3D) != 1 || len(sink2.scenes3D[0].Particles) != 0 {
 		t.Fatalf("rewind kept %d stale particles, want 0", len(sink2.scenes3D[0].Particles))
+	}
+}
+
+func TestParticleField3DWeaponsAndBurningFeatures(t *testing.T) {
+	c := newParticleTestClient(t, true)
+	c.modelFS = featureSequenceFixture(t)
+
+	crtModern := rng.NewCRT(0x55aa1234)
+	c.SetPresentationCRT(&crtModern)
+	c.SetEnhanced(true)
+	c.SetEffects(drawlist.AllEffects())
+
+	vis := frame.VisibilityView{
+		Valid:         true,
+		CoverageBytes: true,
+		W:             32,
+		H:             32,
+		Visible:       make([]uint8, 32*32),
+	}
+	// Mark tiles 0..10 visible (world 0..352); leave >=11 in fog/memory.
+	for row := 0; row <= 10; row++ {
+		for col := 0; col <= 10; col++ {
+			vis.Visible[row*32+col] = 1
+		}
+	}
+	fog := frame.FogView{
+		Valid: true,
+		W:     32,
+		H:     32,
+		Ch0:   make([]uint8, 32*32),
+		Ch1:   make([]uint8, 32*32),
+	}
+	// Explored gray memory at tile (8, 8) (world 264, 264) where LOS is 0:
+	// feature billboard is explored, but SnapshotPointVisible is false so unseen
+	// fire must NOT emit flames/smoke/cinders!
+	vis.Visible[8*32+8] = 0
+
+	cur := frame.Frame{
+		Tick:       30,
+		Visibility: vis,
+		Fog:        fog,
+		Features: []frame.FeatureView{
+			// Visible burning tree at (210, 0, 210): should use rest silhouette (width 8) + CharAmount > 0.7 + 3D fire/smoke/embers!
+			{
+				InstanceID: 11, CX: 13, CZ: 13,
+				X: numeric.FixedFromInt(210), Y: numeric.FixedFromInt(0), Z: numeric.FixedFromInt(210),
+				FootX: 2, FootZ: 2, Height: 22, Blocking: true,
+				IsBurning: true, RuntimeLive: true,
+				Filename: "trees", SeqName: "treedie",
+				EventSeqName: "treeburn", EventSeqVisit: 2,
+			},
+			// Explored-but-unseen burning tree at (264, 0, 264) where Visible==0: zero fire/smoke leak!
+			{
+				InstanceID: 12, CX: 16, CZ: 16,
+				X: numeric.FixedFromInt(264), Y: numeric.FixedFromInt(0), Z: numeric.FixedFromInt(264),
+				FootX: 2, FootZ: 2, Height: 22, Blocking: true,
+				IsBurning: true, RuntimeLive: true,
+				Filename: "trees", SeqName: "treedie",
+				EventSeqName: "treeburn", EventSeqVisit: 2,
+			},
+		},
+		Projectiles: []frame.ProjectileView{
+			// 1. Laser beam (RenderTypeBeam)
+			{
+				Handle: 1, RenderType: presentationrender.RenderTypeBeam,
+				HasPrimaryColor: true, PrimaryColor: 208, HasSecondaryColor: true, SecondaryColor: 212,
+				X: numeric.FixedFromInt(235), Y: numeric.FixedFromInt(14), Z: numeric.FixedFromInt(215),
+				TailX: numeric.FixedFromInt(205), TailY: numeric.FixedFromInt(16), TailZ: numeric.FixedFromInt(205),
+			},
+			// 2. Segmented lightning arc (RenderTypeSegmented)
+			{
+				Handle: 2, RenderType: presentationrender.RenderTypeSegmented,
+				HasPrimaryColor: true, PrimaryColor: 226,
+				X: numeric.FixedFromInt(250), Y: numeric.FixedFromInt(14), Z: numeric.FixedFromInt(220),
+				TailX: numeric.FixedFromInt(215), TailY: numeric.FixedFromInt(16), TailZ: numeric.FixedFromInt(205),
+			},
+			// 3. Plasma shell WITHOUT anims/fx.gaf (RenderTypeSelectorGAF, Selector=3 ultrashell)
+			{
+				Handle: 3, RenderType: presentationrender.RenderTypeSelectorGAF, Selector: 3,
+				CreationTick: 26, FloorHeight: 0, FloorHeightValid: true,
+				X: numeric.FixedFromInt(228), Y: numeric.FixedFromInt(24), Z: numeric.FixedFromInt(212),
+				VX: numeric.FixedFromInt(6), VY: numeric.FixedFromInt(-1), VZ: numeric.FixedFromInt(2),
+			},
+			// 4. Flamethrower stream WITHOUT anims/fx.gaf (RenderTypeLifetimeGAF)
+			{
+				Handle: 4, RenderType: presentationrender.RenderTypeLifetimeGAF,
+				CreationTick: 25, ExpiryTick: 35, Lifetime: 10,
+				X: numeric.FixedFromInt(220), Y: numeric.FixedFromInt(10), Z: numeric.FixedFromInt(218),
+				VX: numeric.FixedFromInt(4), VZ: numeric.FixedFromInt(2),
+			},
+			// 5. Commander D-Gun singularity (RenderTypeGlobalGAF)
+			{
+				Handle: 5, RenderType: presentationrender.RenderTypeGlobalGAF,
+				FloorHeight: 0, FloorHeightValid: true,
+				X: numeric.FixedFromInt(242), Y: numeric.FixedFromInt(12), Z: numeric.FixedFromInt(224),
+			},
+		},
+	}
+	publishParticleTestFrame(t, c, cur)
+
+	drawsBefore := c.crt.Draws()
+	list := c.RecordFrame()
+	modernCRTDraws := c.crt.Draws() - drawsBefore
+
+	var sink particleCaptureSink
+	list.Replay(&sink)
+	if len(sink.scenes3D) != 1 {
+		t.Fatalf("scenes3D = %d, want 1", len(sink.scenes3D))
+	}
+	sc := sink.scenes3D[0]
+
+	var sawLaser, sawLightning, sawPlasma, sawShadow, sawBurnFlame, sawBurnSmoke, sawBurnEmber bool
+	for _, p := range sc.Particles {
+		if p.X > 255 && p.Z > 255 {
+			t.Fatalf("unseen burning feature leaked particle into non-LOS cell: %+v", p)
+		}
+		switch p.Kind {
+		case drawlist.ParticleLaserBeam:
+			sawLaser = true
+		case drawlist.ParticleLightningArc:
+			sawLightning = true
+		case drawlist.ParticlePlasmaBolt:
+			sawPlasma = true
+		case drawlist.ParticleShadowDisc:
+			sawShadow = true
+		case drawlist.ParticleFlame:
+			if p.Family == drawlist.ParticleFamilySmoke {
+				sawBurnFlame = true
+			}
+		case drawlist.ParticleSmoke:
+			if p.Family == drawlist.ParticleFamilySmoke {
+				sawBurnSmoke = true
+			}
+		case drawlist.ParticleEmber:
+			if p.Family == drawlist.ParticleFamilySmoke {
+				sawBurnEmber = true
+			}
+		}
+	}
+	if !sawLaser || !sawLightning || !sawPlasma || !sawShadow || !sawBurnFlame || !sawBurnSmoke || !sawBurnEmber {
+		t.Fatalf("missing 3D weapon/fire particles: laser=%v lightning=%v plasma=%v shadow=%v burnFlame=%v burnSmoke=%v burnEmber=%v",
+			sawLaser, sawLightning, sawPlasma, sawShadow, sawBurnFlame, sawBurnSmoke, sawBurnEmber)
+	}
+
+	// Burning tree billboard in Modern 3D must use the 8-wide static rest silhouette with CharAmount > 0.70,
+	// NOT the 20-wide pixelated `treeburn` sequence.
+	sawCharredRestTree := false
+	for _, bb := range sc.Billboards {
+		if bb.Kind == drawlist.BlitFeatureNormal && bb.X == 210 && bb.Z == 210 {
+			if bb.Width != 8 || bb.CharAmount < 0.70 {
+				t.Fatalf("modern burning tree billboard Width=%v CharAmount=%v, want Width=8 CharAmount>=0.70", bb.Width, bb.CharAmount)
+			}
+			sawCharredRestTree = true
+		}
+	}
+	if !sawCharredRestTree {
+		t.Fatal("missing charred rest-silhouette billboard for visible burning tree")
+	}
+	for _, ln := range sc.Lines {
+		if ln.ParticleFamily != drawlist.ParticleFamilyExplosion {
+			t.Fatalf("fallback 3D projectile line ParticleFamily=%v, want Explosion", ln.ParticleFamily)
+		}
+	}
+
+	// Classic particle mode (`--particles classic`) restores the 20-wide `treeburn`
+	// GAF sequence with CharAmount=0 and consumes the exact same segmented-beam CRT draws!
+	crtClassic := rng.NewCRT(0x55aa1234)
+	c.SetPresentationCRT(&crtClassic)
+	classicEff := drawlist.AllEffects()
+	classicEff.ExplosionParticles = false
+	classicEff.SmokeParticles = false
+	classicEff.NanoParticles = false
+	c.SetEffects(classicEff)
+
+	cDrawsBefore := c.crt.Draws()
+	listCls := c.RecordFrame()
+	classicCRTDraws := c.crt.Draws() - cDrawsBefore
+	if modernCRTDraws != classicCRTDraws {
+		t.Fatalf("modernCRTDraws=%d != classicCRTDraws=%d: 3D procedural weapons perturbed presentation CRT", modernCRTDraws, classicCRTDraws)
+	}
+
+	var sinkCls particleCaptureSink
+	listCls.Replay(&sinkCls)
+	scCls := sinkCls.scenes3D[0]
+	if len(scCls.Particles) != 0 {
+		t.Fatalf("classic 3D mode emitted %d particles, want 0", len(scCls.Particles))
+	}
+	sawClassicBurnSprite := false
+	for _, bb := range scCls.Billboards {
+		if bb.Kind == drawlist.BlitFeatureNormal && bb.X == 210 && bb.Z == 210 {
+			if bb.Width != 20 || bb.CharAmount != 0 {
+				t.Fatalf("classic burning tree Width=%v CharAmount=%v, want Width=20 CharAmount=0", bb.Width, bb.CharAmount)
+			}
+			sawClassicBurnSprite = true
+		}
+	}
+	if !sawClassicBurnSprite {
+		t.Fatal("classic 3D mode did not restore the 20-wide treeburn GAF sprite")
 	}
 }

@@ -46,6 +46,10 @@ const kindFlame = ` + fmt.Sprint(drawlist.ParticleFlame) + `
 const kindNanoBeam = ` + fmt.Sprint(drawlist.ParticleNanoBeam) + `
 const kindNanoMote = ` + fmt.Sprint(drawlist.ParticleNanoMote) + `
 const kindNanoSpark = ` + fmt.Sprint(drawlist.ParticleNanoSpark) + `
+const kindLaserBeam = ` + fmt.Sprint(drawlist.ParticleLaserBeam) + `
+const kindLightningArc = ` + fmt.Sprint(drawlist.ParticleLightningArc) + `
+const kindPlasmaBolt = ` + fmt.Sprint(drawlist.ParticlePlasmaBolt) + `
+const kindShadowDisc = ` + fmt.Sprint(drawlist.ParticleShadowDisc) + `
 
 func hash21(p vec2) float {
 	p3 := fract(vec3(p.x, p.y, p.x) * vec3(0.1031, 0.1030, 0.0973))
@@ -240,6 +244,73 @@ func evalProceduralParticle(uv vec2, kind int, age, seed, opacity, segLen float,
 		endTap := 0.25 + 0.75*smoothstep(0.0, 0.07, tAlong)*(1.0-smoothstep(0.93, 1.0, tAlong))
 		plasmaRGB := mix(rgb, vec3(1.26, 1.32, 1.28), clamp(core*0.82, 0.0, 1.0))
 		return vec4(plasmaRGB*(core*0.92+aura*0.40)*endTap*opacity, 0.0)
+	}
+
+	if kind == kindLaserBeam {
+		clampedU := clamp(uv.x, 0.0, segLen)
+		d := length(vec2(uv.x-clampedU, uv.y))
+		if d > 1.0 {
+			return vec4(0.0)
+		}
+		omd := max(1.0-d, 0.0)
+		pulse := 0.90 + 0.14*sin(uv.x*0.85-age*25.13274+seed*6.283185)
+		core := (1.0 / (1.0 + d*d*9.5)) * omd
+		inner := omd * omd
+		sheath := omd * pulse
+		beamRGB := mix(rgb, vec3(1.38, 1.36, 1.32), clamp(core*0.88, 0.0, 1.0))
+		return vec4(beamRGB*(core*1.65+inner*0.85+sheath*0.45)*opacity, 0.0)
+	}
+
+	if kind == kindLightningArc {
+		clampedU := clamp(uv.x, 0.0, segLen)
+		d := length(vec2(uv.x-clampedU, uv.y))
+		if d > 1.0 {
+			return vec4(0.0)
+		}
+		tAlong := clamp(uv.x/max(segLen, 0.001), 0.0, 1.0)
+		pin := smoothstep(0.0, 0.18, tAlong) * (1.0 - smoothstep(0.82, 1.0, tAlong))
+		n1 := vnoise(vec2(uv.x*2.6+seed*37.0, age*34.0)) - 0.5
+		n2 := vnoise(vec2(uv.x*6.3-seed*19.0, age*52.0)) - 0.5
+		jiggle := uv.y + (n1*0.36+n2*0.15)*pin
+		arcD := length(vec2(uv.x-clampedU, jiggle))
+		omd := max(1.0-d, 0.0)
+		core := (1.0 / (1.0 + arcD*arcD*12.0)) * max(1.0-arcD, 0.0)
+		corona := omd * omd * (0.68 + 0.48*abs(n1))
+		nodeHot := (1.0 - smoothstep(0.0, 0.22, tAlong) + smoothstep(0.78, 1.0, tAlong)) * omd * omd * 0.42
+		arcRGB := mix(rgb, vec3(1.38, 1.40, 1.45), clamp(core*0.95+nodeHot*0.5, 0.0, 1.0))
+		return vec4(arcRGB*(core*1.85+corona*0.75+nodeHot)*opacity, 0.0)
+	}
+
+	if kind == kindPlasmaBolt {
+		clampedU := clamp(uv.x, 0.0, segLen)
+		d := length(vec2(uv.x-clampedU, uv.y))
+		if d > 1.0 {
+			return vec4(0.0)
+		}
+		tAlong := 1.0
+		if segLen > 0.001 {
+			tAlong = clamp(uv.x/segLen, 0.0, 1.0)
+		}
+		taper := mix(0.28, 1.0, sqrt(tAlong))
+		turb := (vnoise(vec2(uv.x*2.9-age*18.0+seed*23.0, uv.y*3.2)) - 0.5) * 0.20 * (1.0 - tAlong)
+		effD := abs(d+turb) / taper
+		if effD > 1.0 {
+			return vec4(0.0)
+		}
+		omd := max(1.0-effD, 0.0)
+		core := omd * omd * omd * mix(0.35, 1.18, tAlong*tAlong)
+		wake := omd * sqrt(omd) * mix(0.42, 0.96, tAlong)
+		boltRGB := mix(rgb, vec3(1.36, 1.32, 1.22), clamp(core*0.95, 0.0, 1.0))
+		return vec4(boltRGB*(core*1.48+wake*0.66)*opacity, 0.0)
+	}
+
+	if kind == kindShadowDisc {
+		r2 := dot(uv, uv)
+		if r2 > 1.0 {
+			return vec4(0.0)
+		}
+		a := clamp(smoothstep(1.0, 0.18, sqrt(r2))*0.44*opacity, 0.0, 0.55)
+		return vec4(0.0, 0.0, 0.0, a)
 	}
 
 	// kindNanoMote: velocity-elongated plasma capsule with hot white-tinted core.

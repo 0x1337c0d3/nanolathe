@@ -26,6 +26,10 @@ const (
 	ParticleNanoBeam
 	ParticleNanoMote
 	ParticleNanoSpark
+	ParticleLaserBeam
+	ParticleLightningArc
+	ParticlePlasmaBolt
+	ParticleShadowDisc
 )
 
 // NanoColorMode selects how nanolathe plasma streams and weld sparks pick their

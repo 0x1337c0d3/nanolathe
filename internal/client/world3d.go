@@ -275,13 +275,28 @@ func (c *Client) collectFeatures3D(cur *frame.Frame, view *camera.View3D) {
 			draw.GroundY = c.groundHeightUnder(f.X, f.Z)
 			draw.CastsShadow = c.featureCastsModelShadow(f.Y)
 			c.appendModelDraw3D(draw, c.featureTeamColor(), featurePresentationID(f), modelCursorFeature, 1.0, nil, 0, nil)
+			if isFeatureFireEvent3D(f) {
+				c.s3d.particles = c.evaluateBurningFeature3D(cur, f, float32(wx), float32(wy), float32(wz), c.s3d.particles)
+			}
 			continue
 		}
 
 		// 2D GAF feature (metal deposit, smudge, rock, tree, crystal, urban building).
-		decal := !f.Blocking && f.Height < 8 && !f.IsBurning
-		if c.featureShadows && (!f.RuntimeLive || f.ShadowEnabled) && (!f.RuntimeLive || f.EventSeqName != "") {
-			if sh := c.featureFrameFor(f, true); sh != nil {
+		// When burning (either standing wildfire or a fire/burn death sequence) under
+		// modern 3D smoke/fire particles, render the feature's scorched rest silhouette
+		// inside volumetric 3D flames & smoke rather than a pixelated 2D burn sprite.
+		fireEvent := isFeatureFireEvent3D(f)
+		modernFire := fireEvent && c.modernParticlesForFamily(drawlist.ParticleFamilySmoke)
+		decal := !f.Blocking && f.Height < 8 && !fireEvent
+		if c.featureShadows && (!f.RuntimeLive || f.ShadowEnabled || modernFire) && (!f.RuntimeLive || f.EventSeqName != "" || modernFire) {
+			var sh *formats.GAFFrame
+			if modernFire {
+				sh = c.featureRestFrameFor(f, true)
+			}
+			if sh == nil {
+				sh = c.featureFrameFor(f, true)
+			}
+			if sh != nil {
 				c.s3d.billboards = append(c.s3d.billboards, drawlist.Billboard3D{
 					Frame:       sh,
 					X:           float32(wx),
@@ -297,8 +312,18 @@ func (c *Client) collectFeatures3D(cur *frame.Frame, view *camera.View3D) {
 				})
 			}
 		}
-		if !f.RuntimeLive || f.EventSeqName != "" {
-			if nf := c.featureFrameFor(f, false); nf != nil {
+		if !f.RuntimeLive || f.EventSeqName != "" || modernFire {
+			var nf *formats.GAFFrame
+			var charAmt float32
+			if modernFire {
+				nf = c.featureRestFrameFor(f, false)
+				charAmt = min(0.72+float32(max(f.EventSeqVisit, 0))*0.015, 0.92)
+			}
+			if nf == nil {
+				nf = c.featureFrameFor(f, false)
+				charAmt = 0
+			}
+			if nf != nil {
 				c.s3d.billboards = append(c.s3d.billboards, drawlist.Billboard3D{
 					Frame:       nf,
 					X:           float32(wx),
@@ -311,10 +336,73 @@ func (c *Client) collectFeatures3D(cur *frame.Frame, view *camera.View3D) {
 					Kind:        drawlist.BlitFeatureNormal,
 					Trans:       f.AnimTrans && !f.RuntimeLive,
 					GroundDecal: decal,
+					CharAmount:  charAmt,
 				})
 			}
 		}
+		if modernFire {
+			c.s3d.particles = c.evaluateBurningFeature3D(cur, f, float32(wx), float32(wy), float32(wz), c.s3d.particles)
+		}
 	}
+}
+
+// proceduralProjectileGAFPlaceholder stands in for `anims/fx.gaf` ONLY inside
+// `--camera-3d` when Modern weapon/explosion shader particles are active and
+// `fx.gaf` is absent (standalone GAF-free RTS content). It is never blitted as
+// a sprite and never exposed to 2D DrawProjectileViews [I6][I9].
+var proceduralProjectileGAFPlaceholder formats.GAFFrame
+
+func (c *Client) projectileDispatchOptions3D() presentationrender.ProjectileDispatchOptions {
+	opts := c.projectileDispatchOptions()
+	if !c.modernParticlesForFamily(drawlist.ParticleFamilyExplosion) {
+		return opts
+	}
+	baseCount := opts.FrameCount
+	baseResolve := opts.ResolveGAF
+	opts.FrameCount = func(v frame.ProjectileView) (int, bool) {
+		if baseCount != nil {
+			if n, ok := baseCount(v); ok && n > 0 {
+				return n, true
+			}
+		}
+		switch v.RenderType {
+		case presentationrender.RenderTypeSelectorGAF:
+			if v.Selector >= 0 && v.Selector < int32(len(projectileSelectorSequences)) {
+				return 8, true
+			}
+		case presentationrender.RenderTypeLifetimeGAF:
+			if v.Lifetime > 0 {
+				return 8, true
+			}
+		}
+		return 0, false
+	}
+	opts.ResolveGAF = func(req presentationrender.ProjectileGAFRequest) (*formats.GAFFrame, bool) {
+		if baseResolve != nil {
+			if fr, ok := baseResolve(req); ok && fr != nil {
+				return fr, true
+			}
+		}
+		switch {
+		case req.Base:
+			if req.Family == presentationrender.RenderTypeBaseSpriteModel ||
+				req.Family == presentationrender.RenderTypeBaseModelDistinct ||
+				req.Family == presentationrender.RenderTypeSelectorGAF ||
+				req.Family == presentationrender.RenderTypeRecordOrientation {
+				return &proceduralProjectileGAFPlaceholder, true
+			}
+		case req.Family == presentationrender.RenderTypeSelectorGAF:
+			if req.Sequence >= 0 && req.Sequence < int32(len(projectileSelectorSequences)) {
+				return &proceduralProjectileGAFPlaceholder, true
+			}
+		case req.Family == presentationrender.RenderTypeLifetimeGAF:
+			if req.Sequence == 0 {
+				return &proceduralProjectileGAFPlaceholder, true
+			}
+		}
+		return nil, false
+	}
+	return opts
 }
 
 func (c *Client) collectProjectiles3D(cur *frame.Frame, view *camera.View3D) {
@@ -322,9 +410,10 @@ func (c *Client) collectProjectiles3D(cur *frame.Frame, view *camera.View3D) {
 		return
 	}
 	vis := projectileVisible(cur.Visibility, cur.ViewingPlayer)
-	draws, _ := presentationrender.BuildProjectileDrawsInto(c.projectileDraws[:0], cur.Projectiles, cur.Tick, vis, func(frame.ProjectileView) bool { return true }, c.projectileDispatchOptions())
+	draws, _ := presentationrender.BuildProjectileDrawsInto(c.projectileDraws[:0], cur.Projectiles, cur.Tick, vis, func(frame.ProjectileView) bool { return true }, c.projectileDispatchOptions3D())
 	c.projectileDraws = draws[:cap(draws)]
 	c.indexProjectileViews(cur.Projectiles)
+	weaponFam := c.weaponParticleFamily3D()
 
 	for _, d := range draws {
 		pv := c.projectileViewAt(cur.Projectiles, d.Handle)
@@ -337,22 +426,26 @@ func (c *Client) collectProjectiles3D(cur *frame.Frame, view *camera.View3D) {
 
 		switch d.RenderType {
 		case presentationrender.RenderTypeBaseSpriteModel, presentationrender.RenderTypeBaseModelDistinct, presentationrender.RenderTypeRecordOrientation:
-			m := c.modelForProjectile(pv)
-			if m == nil || m.compiled == nil || !sphereInFrustum3D(view, wx, wy, wz, 160.0, c.width, c.height) {
+			if !sphereInFrustum3D(view, wx, wy, wz, 160.0, c.width, c.height) {
 				continue
 			}
-			if d.BaseFrame != nil && pv.FloorHeightValid {
+			m := c.modelForProjectile(pv)
+			if m == nil || m.compiled == nil {
+				continue
+			}
+			if d.BaseFrame != nil && d.BaseFrame != &proceduralProjectileGAFPlaceholder && pv.FloorHeightValid {
 				c.s3d.billboards = append(c.s3d.billboards, drawlist.Billboard3D{
-					Frame:       d.BaseFrame,
-					X:           float32(wx),
-					Y:           float32(pv.FloorHeight) + 0.5,
-					Z:           float32(wz),
-					Width:       float32(d.BaseFrame.Width),
-					Height:      float32(d.BaseFrame.Height),
-					OffsetX:     float32(d.BaseFrame.XOffset),
-					OffsetY:     float32(d.BaseFrame.YOffset),
-					Kind:        drawlist.BlitFeatureShadow,
-					GroundDecal: true,
+					Frame:          d.BaseFrame,
+					X:              float32(wx),
+					Y:              float32(pv.FloorHeight) + 0.5,
+					Z:              float32(wz),
+					Width:          float32(d.BaseFrame.Width),
+					Height:         float32(d.BaseFrame.Height),
+					OffsetX:        float32(d.BaseFrame.XOffset),
+					OffsetY:        float32(d.BaseFrame.YOffset),
+					Kind:           drawlist.BlitFeatureShadow,
+					GroundDecal:    true,
+					ParticleFamily: weaponFam,
 				})
 			}
 			pScratch, cScratch := c.borrowProjectileScratch(), c.borrowProjectileScratch()
@@ -365,22 +458,30 @@ func (c *Client) collectProjectiles3D(cur *frame.Frame, view *camera.View3D) {
 				child.KeyPlane, child.Structure, child.CastsShadow = false, false, false
 				c.appendModelDraw3D(child, teamColor{}, projectilePresentationID(pv), modelCursorProjectile, 1.0, nil, 0, nil)
 			}
+			if weaponFam != drawlist.ParticleFamilyNone {
+				c.s3d.particles = c.evaluateProjectile3D(cur, d, pv, c.s3d.particles)
+			}
 		case presentationrender.RenderTypeBeam:
-			tx := float32(pv.TailX.Raw()) / 65536.0
-			ty := float32(pv.TailY.Raw()) / 65536.0
-			tz := float32(pv.TailZ.Raw()) / 65536.0
-			if d.Color2 >= 0 {
+			tx := float64(pv.TailX.Raw()) / 65536.0
+			ty := float64(pv.TailY.Raw()) / 65536.0
+			tz := float64(pv.TailZ.Raw()) / 65536.0
+			if d.Color2 > 0 {
 				c.s3d.lines = append(c.s3d.lines, drawlist.Line3D{
-					X0: tx, Y0: ty, Z0: tz,
+					X0: float32(tx), Y0: float32(ty), Z0: float32(tz),
 					X1: float32(wx), Y1: float32(wy), Z1: float32(wz),
 					Width: 3.2, Color: c.paletteIndex(indexedColor(d.Color2)), Opacity: 0.75,
+					ParticleFamily: weaponFam,
 				})
 			}
 			c.s3d.lines = append(c.s3d.lines, drawlist.Line3D{
-				X0: tx, Y0: ty, Z0: tz,
+				X0: float32(tx), Y0: float32(ty), Z0: float32(tz),
 				X1: float32(wx), Y1: float32(wy), Z1: float32(wz),
 				Width: 1.8, Color: c.paletteIndex(indexedColor(d.Color)), Opacity: 1.0,
+				ParticleFamily: weaponFam,
 			})
+			if weaponFam != drawlist.ParticleFamilyNone && sphereInFrustum3D(view, 0.5*(wx+tx), 0.5*(wy+ty), 0.5*(wz+tz), 320.0, c.width, c.height) {
+				c.s3d.particles = c.evaluateProjectile3D(cur, d, pv, c.s3d.particles)
+			}
 		case presentationrender.RenderTypeSegmented:
 			col := c.paletteIndex(indexedColor(d.Color))
 			appendSegs := func(segs []presentationrender.ProjectilePoint) {
@@ -390,41 +491,55 @@ func (c *Client) collectProjectiles3D(cur *frame.Frame, view *camera.View3D) {
 						X0: float32(a.X.Raw()) / 65536.0, Y0: float32(a.Y.Raw()) / 65536.0, Z0: float32(a.Z.Raw()) / 65536.0,
 						X1: float32(b.X.Raw()) / 65536.0, Y1: float32(b.Y.Raw()) / 65536.0, Z1: float32(b.Z.Raw()) / 65536.0,
 						Width: 1.9, Color: col, Opacity: 1.0,
+						ParticleFamily: weaponFam,
 					})
 				}
 			}
 			appendSegs(d.Segments)
 			appendSegs(d.Segments2)
+			tx := float64(pv.TailX.Raw()) / 65536.0
+			ty := float64(pv.TailY.Raw()) / 65536.0
+			tz := float64(pv.TailZ.Raw()) / 65536.0
+			if weaponFam != drawlist.ParticleFamilyNone && sphereInFrustum3D(view, 0.5*(wx+tx), 0.5*(wy+ty), 0.5*(wz+tz), 360.0, c.width, c.height) {
+				c.s3d.particles = c.evaluateProjectile3D(cur, d, pv, c.s3d.particles)
+			}
 		default:
-			if d.FrameAsset == nil || !sphereInFrustum3D(view, wx, wy, wz, 128.0, c.width, c.height) {
+			if !sphereInFrustum3D(view, wx, wy, wz, 128.0, c.width, c.height) {
 				continue
 			}
-			if d.BaseFrame != nil && pv.FloorHeightValid {
+			if d.FrameAsset != nil && d.FrameAsset != &proceduralProjectileGAFPlaceholder {
+				if d.BaseFrame != nil && d.BaseFrame != &proceduralProjectileGAFPlaceholder && pv.FloorHeightValid {
+					c.s3d.billboards = append(c.s3d.billboards, drawlist.Billboard3D{
+						Frame:          d.BaseFrame,
+						X:              float32(wx),
+						Y:              float32(pv.FloorHeight) + 0.5,
+						Z:              float32(wz),
+						Width:          float32(d.BaseFrame.Width),
+						Height:         float32(d.BaseFrame.Height),
+						OffsetX:        float32(d.BaseFrame.XOffset),
+						OffsetY:        float32(d.BaseFrame.YOffset),
+						Kind:           drawlist.BlitFeatureShadow,
+						GroundDecal:    true,
+						ParticleFamily: weaponFam,
+					})
+				}
 				c.s3d.billboards = append(c.s3d.billboards, drawlist.Billboard3D{
-					Frame:       d.BaseFrame,
-					X:           float32(wx),
-					Y:           float32(pv.FloorHeight) + 0.5,
-					Z:           float32(wz),
-					Width:       float32(d.BaseFrame.Width),
-					Height:      float32(d.BaseFrame.Height),
-					OffsetX:     float32(d.BaseFrame.XOffset),
-					OffsetY:     float32(d.BaseFrame.YOffset),
-					Kind:        drawlist.BlitFeatureShadow,
-					GroundDecal: true,
+					Frame:          d.FrameAsset,
+					X:              float32(wx),
+					Y:              float32(wy),
+					Z:              float32(wz),
+					Width:          float32(d.FrameAsset.Width),
+					Height:         float32(d.FrameAsset.Height),
+					OffsetX:        float32(d.FrameAsset.XOffset),
+					OffsetY:        float32(d.FrameAsset.YOffset),
+					Kind:           drawlist.BlitLit,
+					LightRow:       18,
+					ParticleFamily: weaponFam,
 				})
 			}
-			c.s3d.billboards = append(c.s3d.billboards, drawlist.Billboard3D{
-				Frame:    d.FrameAsset,
-				X:        float32(wx),
-				Y:        float32(wy),
-				Z:        float32(wz),
-				Width:    float32(d.FrameAsset.Width),
-				Height:   float32(d.FrameAsset.Height),
-				OffsetX:  float32(d.FrameAsset.XOffset),
-				OffsetY:  float32(d.FrameAsset.YOffset),
-				Kind:     drawlist.BlitLit,
-				LightRow: 18,
-			})
+			if weaponFam != drawlist.ParticleFamilyNone {
+				c.s3d.particles = c.evaluateProjectile3D(cur, d, pv, c.s3d.particles)
+			}
 		}
 	}
 }

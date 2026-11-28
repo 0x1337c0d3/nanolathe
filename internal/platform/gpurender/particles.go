@@ -184,6 +184,12 @@ func (r *Renderer) glowParticle2D(p drawlist.Particle2D, xs, ys [4]float32) {
 		gain = 0.14 * r.nanoFamilyScale()
 	case drawlist.ParticleNanoSpark:
 		gain = 0.20 * (1.0 - p.Age) * r.nanoFamilyScale()
+	case drawlist.ParticleLaserBeam:
+		gain = 0.32 * r.weaponGlowScale()
+	case drawlist.ParticleLightningArc:
+		gain = 0.36 * r.weaponGlowScale()
+	case drawlist.ParticlePlasmaBolt:
+		gain = 0.28 * r.weaponGlowScale()
 	default:
 		return
 	}
@@ -255,6 +261,9 @@ func (r *Renderer) emitParticles3D(sc *drawlist.Scene3D, view *camera.View3D) {
 			continue
 		}
 		fog := st.sampleScene3DFogVis(p.X, p.Y, p.Z)
+		if p.Segment {
+			fog = max(fog, st.sampleScene3DFogVis(p.EndX, p.EndY, p.EndZ))
+		}
 		if fog <= 0.09 {
 			continue
 		}
@@ -273,6 +282,17 @@ func (r *Renderer) emitParticles3D(sc *drawlist.Scene3D, view *camera.View3D) {
 			}
 			uvs = [4][2]float32{{-1, -1}, {1, -1}, {1, 1}, {-1, 1}}
 		} else if p.Segment {
+			// Enforce a minimum screen-space half-width on thin energy beams & bolts so
+			// distant lasers/lightning never sub-pixel alias when zoomed out.
+			if view.Focal > 1.0 && (p.Kind == drawlist.ParticleLaserBeam || p.Kind == drawlist.ParticleLightningArc || p.Kind == drawlist.ParticlePlasmaBolt) {
+				_, _, zMid := view.CameraSpace(float64(0.5*(p.X+p.EndX)), float64(0.5*(p.Y+p.EndY)), float64(0.5*(p.Z+p.EndZ)))
+				if zMid > view.Near {
+					minWorld := float32(2.4 * zMid / view.Focal)
+					if rad < minWorld {
+						rad = minWorld
+					}
+				}
+			}
 			dx, dy, dz := p.EndX-p.X, p.EndY-p.Y, p.EndZ-p.Z
 			dist := float32(math.Sqrt(float64(dx*dx + dy*dy + dz*dz)))
 			px := dy*fz - dz*fy

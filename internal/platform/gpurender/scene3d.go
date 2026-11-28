@@ -868,6 +868,9 @@ func (r *Renderer) emitBillboards3D(sc *drawlist.Scene3D, view *camera.View3D) {
 			if bb.Trans {
 				opacity = 0.55
 			}
+			if bb.CharAmount > 0.001 {
+				lightMode = -2.0 - min(bb.CharAmount, 1.0)
+			}
 		}
 
 		u0 := float32(slot.x)
@@ -979,6 +982,9 @@ func (r *Renderer) emitLines3D(sc *drawlist.Scene3D, view *camera.View3D) {
 
 	for i := range sc.Lines {
 		ln := &sc.Lines[i]
+		if ln.ParticleFamily != drawlist.ParticleFamilyNone && r.particleFamilyEnabled(ln.ParticleFamily) {
+			continue
+		}
 		dx := ln.X1 - ln.X0
 		dy := ln.Y1 - ln.Y0
 		dz := ln.Z1 - ln.Z0

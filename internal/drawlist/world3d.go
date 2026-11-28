@@ -38,16 +38,18 @@ type Billboard3D struct {
 	Color            uint8
 	Trans            bool
 	GroundDecal      bool
+	CharAmount       float32 // [0..1] scorched charcoal/ember darkening for burning 3D features
 	ParticleFamily   ParticleFamily
 }
 
 // Line3D is a 3D world-space segment (lasers, beams, selection quads, range/order lines).
 type Line3D struct {
-	X0, Y0, Z0 float32
-	X1, Y1, Z1 float32
-	Width      float32
-	Color      uint8
-	Opacity    float32
+	X0, Y0, Z0     float32
+	X1, Y1, Z1     float32
+	Width          float32
+	Color          uint8
+	Opacity        float32
+	ParticleFamily ParticleFamily
 }
 
 // Scene3D is the experimental full-3D world packet recorded when Camera.Is3D()

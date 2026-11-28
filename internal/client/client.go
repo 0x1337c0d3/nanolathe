@@ -1471,6 +1471,17 @@ func (c *Client) featureFrameFor(f frame.FeatureView, shadow bool) *formats.GAFF
 	return c.featureAnimatedFrame(strings.ToLower(filename)+"|"+strings.ToLower(seq), entry)
 }
 
+// featureRestFrameFor resolves the definition's static or rest sequence
+// (`SeqName` / `SeqNameShad`), ignoring any active `EventSeqName` cursor.
+// Used by 3D procedural wildfire presentation so burning foliage renders a
+// scorched rest silhouette inside volumetric 3D flames rather than a pixelated
+// 2D burn sprite [I6].
+func (c *Client) featureRestFrameFor(f frame.FeatureView, shadow bool) *formats.GAFFrame {
+	f.EventSeqName = ""
+	f.EventSeqNameShad = ""
+	return c.featureFrameFor(f, shadow)
+}
+
 // featureAnimCursor is one animating feature definition's rest cursor. It
 // pairs the generic tick-stepped playback cursor with the decoded frames of
 // the definition's own GAF entry [03 §4.4].

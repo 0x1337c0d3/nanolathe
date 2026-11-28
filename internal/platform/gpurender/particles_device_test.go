@@ -3,6 +3,7 @@ package gpurender
 import (
 	"fmt"
 
+	"github.com/nanolathe-gg/nanolathe/formats"
 	"github.com/nanolathe-gg/nanolathe/internal/camera"
 	"github.com/nanolathe-gg/nanolathe/internal/drawlist"
 	"github.com/nanolathe-gg/nanolathe/internal/world"
@@ -174,6 +175,140 @@ func checkProceduralParticlesDevicePixels() error {
 	if int(pix3D[visOff+0]) <= int(pix3D[visOff+2])+25 {
 		return fmt.Errorf("visible 3D fireball missing at (%d,%d): RGB=(%d,%d,%d)",
 			ixVis, iyVis, pix3D[visOff], pix3D[visOff+1], pix3D[visOff+2])
+	}
+
+	// 3. 3D weapon shaders (ParticleLaserBeam, ParticleLightningArc, ParticlePlasmaBolt,
+	// ParticleShadowDisc), Line3D ParticleFamily replay switching, and Billboard3D CharAmount.
+	var listWeapons drawlist.List
+	listWeapons.RecordClear()
+	greenTree := &formats.GAFFrame{
+		Width:   16,
+		Height:  20,
+		XOffset: 8,
+		YOffset: 20,
+		Pixels:  make([]byte, 16*20),
+	}
+	for i := range greenTree.Pixels {
+		greenTree.Pixels[i] = 120
+	}
+	palGreen := pal
+	palGreen.Base[120] = [4]byte{40, 220, 50, 255}
+	palGreen.Base[208] = [4]byte{240, 30, 30, 255}
+	rW, err := NewChecked(&palGreen, w, h)
+	if err != nil {
+		return err
+	}
+	defer rW.ResetSources()
+
+	listWeapons.RecordScene3D(drawlist.Scene3D{
+		Terrain: ter,
+		View:    view,
+		Billboards: []drawlist.Billboard3D{
+			{
+				Frame:      greenTree,
+				X:          96,
+				Y:          0,
+				Z:          136,
+				Width:      16,
+				Height:     20,
+				OffsetX:    8,
+				OffsetY:    20,
+				Kind:       drawlist.BlitFeatureNormal,
+				CharAmount: 0.85,
+			},
+		},
+		Lines: []drawlist.Line3D{
+			{
+				X0: 118, Y0: 26, Z0: 136,
+				X1: 156, Y1: 26, Z1: 136,
+				Width:          8.0,
+				Color:          208,
+				Opacity:        1.0,
+				ParticleFamily: drawlist.ParticleFamilyExplosion,
+			},
+		},
+		Particles: []drawlist.Particle3D{
+			{
+				Family:  drawlist.ParticleFamilyExplosion,
+				Kind:    drawlist.ParticleLaserBeam,
+				Segment: true,
+				X:       118, Y: 26, Z: 136,
+				EndX: 156, EndY: 26, EndZ: 136,
+				Radius:  3.5,
+				Age:     0.2,
+				Seed:    0.4,
+				Opacity: 1.0,
+				R:       0.2, G: 0.9, B: 1.3, // bright cyan laser (distinct from classic red 208!)
+			},
+			{
+				Family:  drawlist.ParticleFamilyExplosion,
+				Kind:    drawlist.ParticleLightningArc,
+				Segment: true,
+				X:       120, Y: 44, Z: 136,
+				EndX: 154, EndY: 44, EndZ: 136,
+				Radius:  3.0,
+				Age:     0.3,
+				Seed:    0.7,
+				Opacity: 1.0,
+				R:       0.4, G: 0.9, B: 1.35,
+			},
+			{
+				Family:  drawlist.ParticleFamilyExplosion,
+				Kind:    drawlist.ParticlePlasmaBolt,
+				Segment: true,
+				X:       148, Y: 14, Z: 146,
+				EndX: 164, EndY: 14, EndZ: 146,
+				Radius:  5.0,
+				Age:     0.25,
+				Seed:    0.5,
+				Opacity: 1.0,
+				R:       1.28, G: 0.72, B: 0.22,
+			},
+			{
+				Family:       drawlist.ParticleFamilyExplosion,
+				Kind:         drawlist.ParticleShadowDisc,
+				PlaneAligned: true,
+				X:            158, Y: 0.6, Z: 146,
+				Radius:  7.0,
+				Opacity: 0.9,
+			},
+		},
+	})
+	listWeapons.RecordExpand()
+
+	rW.SetEffects(drawlist.AllEffects())
+	imgWMod := rW.Execute(&listWeapons, w, h)
+	pixWMod := make([]byte, 4*w*h)
+	imgWMod.ReadPixels(pixWMod)
+
+	sxBeam, syBeam, _, okBeam := view.ProjectFloat(137, 26, 136)
+	sxTree, syTree, _, okTree := view.ProjectFloat(96, 10, 136)
+	if !okBeam || !okTree {
+		return fmt.Errorf("unexpected 3D weapon/tree projection okBeam=%v okTree=%v", okBeam, okTree)
+	}
+	offBeam := (int(syBeam+0.5)*w + int(sxBeam+0.5)) * 4
+	// Modern cyan laser must dominate B over R (classic red Line3D suppressed!).
+	if int(pixWMod[offBeam+2]) <= 80 || int(pixWMod[offBeam+2]) < int(pixWMod[offBeam+0]) {
+		return fmt.Errorf("modern 3D cyan laser missing or classic red line leaked: RGB=(%d,%d,%d)",
+			pixWMod[offBeam], pixWMod[offBeam+1], pixWMod[offBeam+2])
+	}
+	// Charred tree at (96,10,136) must NOT stay bright green (G=220 -> scorched < 90)!
+	offTree := (int(syTree+0.5)*w + int(sxTree+0.5)) * 4
+	if pixWMod[offTree+1] > 95 {
+		return fmt.Errorf("charred 3D feature billboard stayed bright green: RGB=(%d,%d,%d)",
+			pixWMod[offTree], pixWMod[offTree+1], pixWMod[offTree+2])
+	}
+
+	// Disabling ExplosionParticles on the same recorded Scene3D restores the classic red Line3D!
+	effClassicW := drawlist.AllEffects()
+	effClassicW.ExplosionParticles = false
+	rW.SetEffects(effClassicW)
+	imgWCls := rW.Execute(&listWeapons, w, h)
+	pixWCls := make([]byte, 4*w*h)
+	imgWCls.ReadPixels(pixWCls)
+	if int(pixWCls[offBeam+0]) <= int(pixWCls[offBeam+2])+30 {
+		return fmt.Errorf("classic 3D red Line3D did not restore when ExplosionParticles=false: RGB=(%d,%d,%d)",
+			pixWCls[offBeam], pixWCls[offBeam+1], pixWCls[offBeam+2])
 	}
 	return nil
 }
