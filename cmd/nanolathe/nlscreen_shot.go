@@ -32,6 +32,9 @@ func runNLScreenShot(opts Options, cs *contentSet) error {
 	if opts.NLShotOnly == "generator" {
 		return runMapgenShot(opts, cs, w, h)
 	}
+	if opts.NLShotOnly == "native-frontend" {
+		return runFrontendShot(opts, cs, w, h)
+	}
 	shell, err := newGameShell(opts, cs)
 	if err != nil {
 		return err

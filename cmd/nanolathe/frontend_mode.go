@@ -6,7 +6,6 @@ import (
 	"strings"
 
 	"github.com/nanolathe-gg/nanolathe/formats"
-	"github.com/nanolathe-gg/nanolathe/internal/content"
 	contentprofiles "github.com/nanolathe-gg/nanolathe/internal/content/profiles"
 	"github.com/nanolathe-gg/nanolathe/internal/palette"
 	"github.com/nanolathe-gg/nanolathe/internal/settings"
@@ -141,14 +140,6 @@ func (g *gameShell) sideLabel(idx int) string {
 		}
 	}
 	return fmt.Sprintf("Side %d", idx+1)
-}
-
-// sideDefs returns the compiled faction list on g.
-func (g *gameShell) sideDefs() []*content.SideDef {
-	if g == nil {
-		return nil
-	}
-	return g.sides
 }
 
 // syncFrontendMode aligns the active menu view with g.frontendKind() after

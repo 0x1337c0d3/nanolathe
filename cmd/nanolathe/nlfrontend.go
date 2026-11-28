@@ -47,12 +47,12 @@ type nlFrontend struct {
 }
 
 type nlSkirmishState struct {
-	mapBrowser  bool
-	mapFilter   string
-	filterFocus bool
-	mapScroll   nlScrollList
+	mapBrowser   bool
+	mapFilter    string
+	filterFocus  bool
+	mapScroll    nlScrollList
 	playerScroll nlScrollList
-	placeRow    int // >= 0 when placing a player's start on the map preview
+	placeRow     int // >= 0 when placing a player's start on the map preview
 
 	mapPic     *ebiten.Image
 	mapPicName string

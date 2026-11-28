@@ -341,7 +341,7 @@ func (f *nlFrontend) drawSkirmishPlayersAndRules(screen *ebiten.Image, g *gameSh
 		}, nil)
 
 		sideCount := max(1, g.skirmishSideCount())
-		sideText := "—"
+		sideText := "-"
 		if live {
 			sideText = g.sideLabel(p.Side)
 		}
@@ -355,7 +355,7 @@ func (f *nlFrontend) drawSkirmishPlayersAndRules(screen *ebiten.Image, g *gameSh
 			g.playMenuCue("SmallButton")
 		})
 
-		teamText := "—"
+		teamText := "-"
 		if live {
 			if p.AllyGroup >= 0 && p.AllyGroup < 5 {
 				teamText = fmt.Sprintf("Team %d", p.AllyGroup+1)
@@ -377,7 +377,7 @@ func (f *nlFrontend) drawSkirmishPlayersAndRules(screen *ebiten.Image, g *gameSh
 		if metalVal <= 0 {
 			metalVal = 1000
 		}
-		metalText := "—"
+		metalText := "-"
 		if live {
 			metalText = strconv.Itoa(metalVal)
 		}
@@ -395,7 +395,7 @@ func (f *nlFrontend) drawSkirmishPlayersAndRules(screen *ebiten.Image, g *gameSh
 		if energyVal <= 0 {
 			energyVal = 1000
 		}
-		energyText := "—"
+		energyText := "-"
 		if live {
 			energyText = strconv.Itoa(energyVal)
 		}
@@ -410,7 +410,7 @@ func (f *nlFrontend) drawSkirmishPlayersAndRules(screen *ebiten.Image, g *gameSh
 		})
 
 		if chosenStarts {
-			startText := "—"
+			startText := "-"
 			if live {
 				if p.Start.Set {
 					startText = "Placed"

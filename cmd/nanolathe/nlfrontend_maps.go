@@ -165,7 +165,7 @@ func (f *nlFrontend) drawSkirmishMapColumn(screen *ebiten.Image, g *gameShell, p
 			g.playMenuCue("SmallButton")
 			f.openMapBrowser(g)
 		})
-		k.button(screen, "sk-gen-map", screenkit.Rect{X: x + half + 12*u, Y: btnY, W: half, H: btnRowH}, "Generate Map…", false, false, func() {
+		k.button(screen, "sk-gen-map", screenkit.Rect{X: x + half + 12*u, Y: btnY, W: half, H: btnRowH}, "Generate Map...", false, false, func() {
 			g.openMapGenerator()
 		})
 	} else {
@@ -371,7 +371,7 @@ func (f *nlFrontend) drawMapBrowser(screen *ebiten.Image, g *gameShell, panel sc
 			f.skirmish.mapBrowser = false
 			g.playMenuCue("SmallButton")
 		})
-		k.button(screen, "sk-map-gen2", screenkit.Rect{X: x + half + 12*u, Y: btnY, W: half, H: btnRowH}, "Generate Map…", false, false, func() {
+		k.button(screen, "sk-map-gen2", screenkit.Rect{X: x + half + 12*u, Y: btnY, W: half, H: btnRowH}, "Generate Map...", false, false, func() {
 			f.skirmish.mapBrowser = false
 			g.openMapGenerator()
 		})

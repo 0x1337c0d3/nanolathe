@@ -94,10 +94,18 @@ func (f *nlFrontend) drawResults(screen *ebiten.Image, g *gameShell, dt float64)
 	}
 	bf.Draw(screen, sub, w/2, 122*u, screenkit.Style{Verbatim: true, Size: 13.5 * u, Top: nlKicker, Align: 1})
 
-	// Statistics well.
+	// Statistics well sized tightly around the active player rows.
+	rows := view.Scores
+	maxTableH := h - 156*u - 104*u
+	rowH := min(58*u, max(36*u, (maxTableH-84*u)/float64(max(1, len(rows)))))
+	extraH := 0.0
+	if view.Survival != nil {
+		extraH = 28 * u
+	}
+	contentH := 76*u + float64(max(1, len(rows)))*rowH + extraH
+	tableH := min(maxTableH, contentH)
+	tableY := 156*u + max(0, (maxTableH-tableH)*0.28)
 	tableW := w - 112*u
-	tableY := 148 * u
-	tableH := h - tableY - 104*u
 	panel := screenkit.Rect{X: 56 * u, Y: tableY, W: tableW, H: tableH}
 	k.well(screen, panel, 1)
 
@@ -118,8 +126,6 @@ func (f *nlFrontend) drawResults(screen *ebiten.Image, g *gameShell, dt float64)
 	}
 	iy += 28 * u
 
-	rows := view.Scores
-	rowH := min(54*u, max(36*u, (panel.H-80*u)/float64(max(1, len(rows)))))
 	for rIdx, row := range rows {
 		ry := iy + float64(rIdx)*rowH
 		rr := screenkit.Rect{X: ix, Y: ry, W: iw, H: rowH - 6*u}

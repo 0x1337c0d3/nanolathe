@@ -70,13 +70,6 @@ func (k *nlKit) button(screen *ebiten.Image, id string, r screenkit.Rect, label 
 	k.hits.Add(screenkit.Region{ID: id, Rect: r, Disable: disabled, Click: click})
 }
 
-func (k *nlKit) buttonAuto(screen *ebiten.Image, id string, x, y float64, label string, click func()) float64 {
-	u := k.u()
-	w := k.fonts.Display.Measure(label, screenkit.Style{Size: 14 * u, Tracking: 0.12, Upper: true}) + 36*u
-	k.button(screen, id, screenkit.Rect{X: x, Y: y, W: w, H: 36 * u}, label, false, false, click)
-	return w
-}
-
 func (k *nlKit) lamp(screen *ebiten.Image, cx, cy, r float64, c color.RGBA, lit bool) {
 	if lit {
 		screenkit.Glow(screen, screenkit.Rect{X: cx - r*3, Y: cy - r*3, W: r * 6, H: r * 6}, alphaC(c, 0.5))
@@ -88,23 +81,6 @@ func (k *nlKit) lamp(screen *ebiten.Image, cx, cy, r float64, c color.RGBA, lit 
 		screenkit.Disc(screen, cx-r*0.2, cy-r*0.2, r*0.35, color.RGBA{70, 104, 74, 255})
 	}
 	screenkit.Ring(screen, cx, cy, r, max(1, r*0.14), color.RGBA{0, 0, 0, 255})
-}
-
-func (k *nlKit) segment(screen *ebiten.Image, r screenkit.Rect, state int, hover float64) {
-	u := k.u()
-	screenkit.Fill(screen, r.Inset(-2*u), color.RGBA{10, 10, 8, 255})
-	switch state {
-	case 1:
-		screenkit.Glow(screen, screenkit.Rect{X: r.X - r.W, Y: r.Y - r.H*0.4, W: r.W * 3, H: r.H * 1.8}, color.RGBA{61, 255, 92, 70})
-		screenkit.VGradient(screen, screenkit.Rect{X: r.X, Y: r.Y, W: r.W, H: r.H * 0.4}, color.RGBA{212, 255, 219, 255}, color.RGBA{61, 255, 92, 255})
-		screenkit.VGradient(screen, screenkit.Rect{X: r.X, Y: r.Y + r.H*0.4, W: r.W, H: r.H * 0.6}, color.RGBA{61, 255, 92, 255}, color.RGBA{17, 165, 42, 255})
-	case 2:
-		screenkit.Glow(screen, screenkit.Rect{X: r.X - r.W, Y: r.Y - r.H*0.4, W: r.W * 3, H: r.H * 1.8}, color.RGBA{255, 74, 51, 70})
-		screenkit.VGradient(screen, screenkit.Rect{X: r.X, Y: r.Y, W: r.W, H: r.H * 0.4}, color.RGBA{255, 214, 207, 255}, nlRed)
-		screenkit.VGradient(screen, screenkit.Rect{X: r.X, Y: r.Y + r.H*0.4, W: r.W, H: r.H * 0.6}, nlRed, color.RGBA{168, 28, 15, 255})
-	default:
-		screenkit.VGradient(screen, r, lerpRGBA(color.RGBA{18, 36, 26, 255}, color.RGBA{40, 70, 45, 255}, hover), color.RGBA{12, 24, 16, 255})
-	}
 }
 
 func (k *nlKit) arrow(screen *ebiten.Image, id string, r screenkit.Rect, left bool, enabled bool, click func()) {

@@ -5919,6 +5919,63 @@ finished animating, for visual review; `--shot-radial-pose` chooses `open`
 for the bare category ring or `<category>[:<item>]` (the label's first
 word, e.g. `energy:1`) to expand and hover.
 
+### 3.19 The native front-end shell
+
+**Nanolathe host presentation policy.** Alongside the classic 640×480 `.GUI`
+front-end, the engine offers a device-resolution native front-end shell
+(`nlFrontend`, `cmd/nanolathe/nlfrontend*.go`) built on `internal/platform/screenkit`
+and the shared `nlKit` widget and live-backdrop toolkit (`cmd/nanolathe/nlkit*.go`),
+so Nanolathe or an original RTS built on the engine can run its menus,
+skirmish setup, loading and post-battle screens without authored `.GUI`
+windows or front-end `.PCX` bitmaps. It adds no gameplay seam and enters no
+simulation digest, fingerprint or save.
+
+**Selection and precedence.** `gameShell.frontendKind` resolves `frontendClassic`
+or `frontendNative` in order:
+1. Content lock: `content.presentation.frontend == "native"` in `nanolathe-mod.json`
+   (or absent `MAINMENU.GUI`) locks the session to `frontendNative` and loads
+   only the shared display palette and optional battle support banks
+   (`loadSharedMenuAssets`).
+2. Command line: `--frontend classic|native` overrides the saved preference for
+   the run until the player switches interactively.
+3. Saved/mod-layered preference: `presentation.frontend` (`"classic"` default,
+   `"native"` opt-in), editable on the Nanolathe Settings screen's *Game* →
+   *Front-end* card and through Home's *Classic Menu* action when classic `.GUI`
+   assets are present.
+
+**Views and lifecycle.** While `frontendNative` is active and `frontend.Mode`
+is outside `modeBattle` (or at terminal skirmish results), `nlFrontend` owns
+the window through `ebitenapp.FullScreen`:
+- **Home (`nlViewHome`):** Renders the game wordmark (`content.presentation.title`
+  when authored, otherwise `NANOLATHE`), build revision, interactive loadout
+  summary bar, and command deck (*Skirmish*, *Unit Viewer*, *Settings*,
+  optional *Classic Menu*, and *Quit*) over the shared 30 Hz live battle
+  preview. Opening *Settings* (`nlScreen`) lends the running preview and
+  closing *Settings* adopts it back without restaging.
+- **Skirmish & Map Setup (`nlViewSkirmish`):** Edits the same `gameShell`
+  skirmish state and validation (`skirmishConfigForStart`,
+  `retailSkirmishStartError`, `setSetupMap`) as `SKIRMISH.GUI`, with 2–10
+  scrollable player rows, compiled `SIDEDATA.TDF` faction names, team swatches,
+  starting resources, match rules, high-DPI map preview with inline Modern
+  start-position placement, searchable map browser, and direct entry to the
+  native Map Generator (`mapgenScreen`).
+- **Loading (`nlViewLoading`) and Post-Battle Results (`nlViewResults`):**
+  Reads the shared `loadingState` worker without resizing to 640×480 or
+  requiring `loadgame2bg.pcx`, adopts the prepared battle through the single
+  render-thread `enterBattle` seam, and intercepts non-campaign `ENDMSN`
+  population to present an animated 7-column `ResultView` scoreboard at native
+  resolution with *Skirmish Setup* and *Main Menu* actions.
+
+**Verification.** `TestNativeFrontendStartsWithoutRetailGUIOrBackdrops`,
+`TestFrontendModePrecedenceAndLiveSwitching`,
+`TestNativeSkirmishSetupMatchesClassicConfig`,
+`TestNLScreenFrontendCardAvailabilityAndApply` and
+`TestNativePostBattleResultsLifecycle` lock selection precedence, `.GUI`-free
+startup, skirmish setup parity, settings card gating and post-battle routing;
+`--nl-shot <dir> --nl-shot-only native-frontend` renders headless PNG captures of Home,
+Skirmish, Map Browser, Loading, Results and custom-title configurations, and
+`--nl-shot-only frontend` captures the Settings *Front-end* card.
+
 ## 4. Retail behaviour that is not a bug
 
 * **The footer shows the *hovered* unit, never the selected one.** It persists

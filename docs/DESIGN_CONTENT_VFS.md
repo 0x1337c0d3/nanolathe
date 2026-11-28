@@ -985,6 +985,16 @@ configures
 ([ProTA engine package](../research/extensions/prota-engine.md#main-menu-version-label));
 the front-end contract is DESIGN_INTERFACE_HUD_INPUT C16.
 
+*Native front-end shell and title.* The optional `presentation.frontend`
+selects `"classic"` (authored 640×480 `.GUI` menus, the default when omitted)
+or `"native"` (the device-resolution `screenkit` front-end shell of
+DESIGN_INTERFACE_HUD_INPUT §3.19, requiring no front-end `.GUI` windows,
+front-end `.PCX` backdrops or `.GUI` translation table). The optional
+`presentation.title` replaces the `NANOLATHE` wordmark on native front-end
+screens and the settings screen header with an authored game title. Both are
+host presentation inputs only and change no catalog hash, simulation rule or
+random stream.
+
 *Boundaries.* The layout rewrites the **first** segment only, matched
 case-insensitively like every other lookup (C7); a later segment of the same
 name is untouched. It is a read view: mounting, provider precedence,

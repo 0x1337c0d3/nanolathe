@@ -8,7 +8,9 @@ import (
 	"testing"
 
 	contentprofiles "github.com/nanolathe-gg/nanolathe/internal/content/profiles"
+	"github.com/nanolathe-gg/nanolathe/internal/frame"
 	"github.com/nanolathe-gg/nanolathe/internal/settings"
+	"github.com/nanolathe-gg/nanolathe/internal/ui"
 	"github.com/nanolathe-gg/nanolathe/vfs"
 )
 
@@ -157,5 +159,110 @@ func TestFrontendModePrecedenceAndLiveSwitching(t *testing.T) {
 	g.cs.presentation.Frontend = contentprofiles.FrontendNative
 	if g.frontendKind() != frontendNative || g.classicFrontendAvailable() {
 		t.Fatalf("content-locked native did not force frontendNative")
+	}
+}
+
+func TestNativeSkirmishSetupMatchesClassicConfig(t *testing.T) {
+	t.Setenv(settings.EnvPath, filepath.Join(t.TempDir(), "settings.json"))
+	cs := mountSyntheticNativeContent(t, contentprofiles.Presentation{
+		Frontend: contentprofiles.FrontendNative,
+		Title:    "Iron Horizon",
+	})
+	shell, err := newGameShell(Options{}, cs)
+	if err != nil {
+		t.Fatal(err)
+	}
+	fe := newNLFrontend(func() *gameShell { return shell })
+	defer fe.release()
+	previous := nlFrontendInst
+	nlFrontendInst = fe
+	defer func() { nlFrontendInst = previous }()
+
+	shell.openFrontendSkirmish()
+	if fe.view != nlViewSkirmish || !fe.Active() {
+		t.Fatalf("expected active nlViewSkirmish, got view=%v active=%v", fe.view, fe.Active())
+	}
+	fe.stepNativePlayerCount(shell, 1) // 4 -> 5
+	if shell.setup.NumPlayers != 5 {
+		t.Fatalf("player count = %d, want 5", shell.setup.NumPlayers)
+	}
+	shell.cycleRetailController(2) // Open -> Modern AI
+	shell.setup.Players[2].Side = 1
+	shell.setup.Players[2].Metal = 2500
+	cfg := shell.skirmishConfigForStart("testmap")
+	if cfg.NumPlayers != 3 || cfg.Players[2].Side != 1 || cfg.Players[2].Metal != 2500 {
+		t.Fatalf("skirmishConfigForStart = %+v", cfg)
+	}
+}
+
+func TestNLScreenFrontendCardAvailabilityAndApply(t *testing.T) {
+	t.Setenv(settings.EnvPath, filepath.Join(t.TempDir(), "settings.json"))
+	g := demoSaveShell(t, map[string][]byte{
+		"guis/mainmenu.gui": demoSaveFixture(0),
+	})
+	g.assets = &menuAssets{
+		panel: map[shellMode]*retailPanelAssets{
+			modeMenuMain: {window: newgameTestWindow()},
+		},
+	}
+	s := newNLScreen(func() *gameShell { return g })
+	s.draft = s.freshDraft(g)
+	var card nlCard
+	found := false
+	for _, c := range s.gameCards() {
+		if c.key == "frontend" {
+			card, found = c, true
+			break
+		}
+	}
+	if !found {
+		t.Fatal("frontend card missing from Game page")
+	}
+	if reason := s.cardUnavailable(card); reason != "" {
+		t.Fatalf("unexpected unavailable reason with classic menus present: %q", reason)
+	}
+	s.setCard(card, 1)
+	s.applyDraft(g, s.draft, s.touched, nil)
+	if g.frontendKind() != frontendNative || g.presentation.Frontend != settings.FrontendNative {
+		t.Fatalf("applyDraft did not switch shell to native: kind=%v pres=%q", g.frontendKind(), g.presentation.Frontend)
+	}
+
+	// Content-locked native disables editing on the Front-end card.
+	g.cs.presentation.Frontend = contentprofiles.FrontendNative
+	if reason := s.cardUnavailable(card); reason == "" {
+		t.Fatal("expected frontend card to report unavailable when content locks native mode")
+	}
+}
+
+func TestNativePostBattleResultsLifecycle(t *testing.T) {
+	cs := mountSyntheticNativeContent(t, contentprofiles.Presentation{Frontend: contentprofiles.FrontendNative})
+	shell, err := newGameShell(Options{}, cs)
+	if err != nil {
+		t.Fatal(err)
+	}
+	fe := newNLFrontend(func() *gameShell { return shell })
+	defer fe.release()
+	previous := nlFrontendInst
+	nlFrontendInst = fe
+	defer func() { nlFrontendInst = previous }()
+
+	// During an active battle before results open, nlFrontend yields the window.
+	shell.frontend.SetMode(modeBattle)
+	if fe.Active() {
+		t.Fatal("nlFrontend should be inactive while modeBattle is running prior to results")
+	}
+	fe.openResults(shell, frame.ResultView{Ended: true, Kind: "victory", Tick: 900})
+	if !fe.Active() || fe.view != nlViewResults {
+		t.Fatalf("expected active nlViewResults, got active=%v view=%v", fe.Active(), fe.view)
+	}
+	fe.leaveResults(shell, ui.ResultActionSkirmish)
+	if fe.view != nlViewSkirmish || shell.frontend.Mode != modeMenuSkirmish {
+		t.Fatalf("after ResultActionSkirmish: view=%v mode=%v", fe.view, shell.frontend.Mode)
+	}
+	shell.frontend.SetMode(modeBattle)
+	fe.openResults(shell, frame.ResultView{Ended: true, Kind: "defeat", Tick: 600})
+	fe.leaveResults(shell, ui.ResultActionMainMenu)
+	if fe.view != nlViewHome || shell.frontend.Mode != modeMenuMain {
+		t.Fatalf("after ResultActionMainMenu: view=%v mode=%v", fe.view, shell.frontend.Mode)
 	}
 }

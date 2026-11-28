@@ -28,7 +28,6 @@ type nlKit struct {
 	baseOwned *vfs.FS
 
 	hits      screenkit.Hits
-	anim      map[string]float64
 	ui        nlUICache
 	clock, dt float64
 	lastFrame time.Time
@@ -55,7 +54,7 @@ type nlKit struct {
 }
 
 func newNLKit() *nlKit {
-	return &nlKit{anim: map[string]float64{}}
+	return &nlKit{}
 }
 
 func (k *nlKit) w() float64 { return k.width }
@@ -147,19 +146,6 @@ func (k *nlKit) previewSize() (int, int) {
 		w = 1920
 	}
 	return max(320, (w+63)/64*64), max(240, (h+63)/64*64)
-}
-
-func (k *nlKit) ease(id string, target, rate float64) float64 {
-	cur, ok := k.anim[id]
-	if !ok {
-		cur = target
-	}
-	cur += (target - cur) * min(1, k.dt*rate)
-	if math.Abs(target-cur) < 0.002 {
-		cur = target
-	}
-	k.anim[id] = cur
-	return cur
 }
 
 // drawTitle draws the content's authored title when set, else the spliced
