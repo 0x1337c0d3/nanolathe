@@ -130,6 +130,7 @@ func (g *modelFixtureGame) Draw(screen *ebiten.Image) {
 		checkCombinedDistortionDevicePixels,
 		checkWreckHeatDevicePixels,
 		checkNanoDevicePixels,
+		checkProceduralParticlesDevicePixels,
 		checkModelQuadMapperDevicePixels,
 		checkModelOutlineDevicePixels,
 		checkModelDirectDevicePixels,

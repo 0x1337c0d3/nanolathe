@@ -2849,7 +2849,7 @@ func (s *nlScreen) drawCard(screen *ebiten.Image, c *nlCard, r screenkit.Rect, v
 		on := 0
 		for i, p := range c.parts {
 			pv := p.get(&s.draft)
-			lit := pv > 0 || p.meter && p.steps[0] != "Off"
+			lit := pv > 0 || (p.meter && p.steps[0] != "Off") || (p.choices && c.key != "sidebar" && p.steps[0] != "Off" && p.steps[0] != "Classic")
 			if c.key == "sidebar" {
 				lit = i == 0 || pv == 0
 			}

@@ -8475,3 +8475,43 @@ construction/capture retains its existing preference. Rebinding a mod palette
 rebuilds the ramp. The session tests compare identical tagged/untagged particle
 states and RNG positions, and client tests verify palette rebinding and the
 ordinary-spray bypass.
+
+---
+
+## 39. Procedural 3D and 2D shader particles
+
+Enhanced replaces the 1997 8-bit `FX.GAF` / `EXPLODPT.GAF` sprite stamps and
+2×2 square nanolathe fills in both `--camera-3d` perspective (`Scene3D`) and
+Enhanced 2D orthographic views with resolution-independent procedural Kage
+shaders (`internal/platform/gpurender/particles_shader.go`,
+`internal/platform/gpurender/particles.go`) driven by a presentation-owned
+emitter field (`internal/client/particle_field.go`).
+
+- **Zero simulation or RNG coupling (`[I1][I4][I6][I11]`):** `FixedEffectPool`
+  and `Frame.Strips` remain untouched. Sub-particle turbulence, multi-lobe
+  fireball offsets, 1-bounce terrain ember ballistics, and contact weld sparks
+  derive their seeds from stateless SplitMix64 hashes of committed presentation
+  identities and evaluate continuously at the display's refresh rate. Classic
+  software rendering (`--renderer classic`) and any family set to `Classic`
+  replay the authored `FX.GAF` frames and `FillSolid` marks unchanged.
+- **Unified premultiplied blend (`BlendSourceOver`):** Both `particle2DShader`
+  and `particle3DShader` output `vec4(albedo * alpha + emissive, alpha)`,
+  expressing pure additive HDR flashes, sparks, and plasma beams (`alpha = 0`),
+  sun-lit hemisphere-normal smoke and steam (`emissive = 0`), and continuous
+  blackbody fireball-to-soot cooling in one batched GPU blend state.
+- **Soft-particle 3D depth feathering:** In `Scene3D`, `particle3DShader`
+  samples the resolved 24-bit opaque depth plane (`st.depth[0]`) in `Source 3`,
+  discarding occluded fragments behind terrain or 3DO hulls and feathering
+  optical thickness smoothly as particles intersect geometry. In Enhanced 2D,
+  `Particles2D` compiles into `schedStreamALP` at the recording's strip barrier
+  and taps emissive particles into the multi-octave `glow.go` bloom pyramid.
+- **Independent family switches & GAF-free standalone content:** Three player
+  switches (`explosionParticles`, `smokeParticles`, `nanoParticles`),
+  `nanoColorMode` (`Authored`, `Green`, `Team`), and `particleDensity`
+  (`50%..200%`) live on **Settings → Effects → Particles** (and `--particles
+  classic|modern`). Recorded fallback sprites/fills carry `ParticleFamily` so
+  live preview and Split/Compare switch per family at replay time without
+  re-recording, while dynamic lighting and blast-ring metadata remain intact.
+  Procedural particles emit ahead of GAF lookup so standalone RTS content
+  omitting `anims/fx.gaf` and `anims/explodpt.gaf` renders full combat and
+  construction effects.

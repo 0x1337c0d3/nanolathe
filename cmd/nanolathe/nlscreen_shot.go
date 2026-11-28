@@ -198,11 +198,19 @@ func nlShotSteps(s *nlScreen, only string) []nlShotStep {
 			}
 			if card.compare != nil && !card.usesMutators {
 				steps = append(steps, nlShotStep{name: base + "-compare", page: pi, card: ci, compare: true})
-				// Asked for by name, a grouped card compares every part, so
-				// each part's measured change is reported.
+				// Asked for by name, a grouped card compares every part that has an
+				// off/baseline alternative from the default draft, so each part's
+				// measured change is reported.
+				defDraft := s.draftOf(settings.Defaults())
+				prevSel := s.partSel[card.key]
 				for i := 1; i < len(card.parts) && len(want) > 0; i++ {
+					s.partSel[card.key] = i
+					if _, ok := card.compare(&defDraft, card.get(&defDraft)); !ok {
+						continue
+					}
 					steps = append(steps, nlShotStep{name: base + "-compare-" + strings.ToLower(card.parts[i].key), page: pi, card: ci, compare: true, part: i})
 				}
+				s.partSel[card.key] = prevSel
 			}
 			if card.demo != "" {
 				switch card.key {

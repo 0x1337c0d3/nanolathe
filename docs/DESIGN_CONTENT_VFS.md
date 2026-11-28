@@ -991,9 +991,12 @@ or `"native"` (the device-resolution `screenkit` front-end shell of
 DESIGN_INTERFACE_HUD_INPUT §3.19, requiring no front-end `.GUI` windows,
 front-end `.PCX` backdrops or `.GUI` translation table). The optional
 `presentation.title` replaces the `NANOLATHE` wordmark on native front-end
-screens and the settings screen header with an authored game title. Both are
-host presentation inputs only and change no catalog hash, simulation rule or
-random stream.
+screens and the settings screen header with an authored game title. The optional
+`presentation.nano_color` (`#RRGGBB`) and `presentation.side_nano_colors`
+(map of side index or faction name to `#RRGGBB`) configure the default and
+per-faction nanolathe plasma tints used when `nanoColorMode` is `Authored`
+(DESIGN_GPU_RENDERER §39). All four are host presentation inputs only and
+change no catalog hash, simulation rule or random stream.
 
 *Boundaries.* The layout rewrites the **first** segment only, matched
 case-insensitively like every other lookup (C7); a later segment of the same

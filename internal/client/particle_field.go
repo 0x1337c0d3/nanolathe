@@ -286,7 +286,8 @@ func classifyEffectParticleFamily(ev frame.EffectView) drawlist.ParticleFamily {
 	switch ev.Kind {
 	case frame.EventKindNanolathe.String():
 		return drawlist.ParticleFamilyNano
-	case frame.EventKindExplosion.String(), frame.EventKindImpact.String(), frame.EventKindWaterImpact.String(), frame.EventKindMuzzleFlash.String():
+	case frame.EventKindExplosion.String(), frame.EventKindImpact.String(), frame.EventKindWaterImpact.String(),
+		frame.EventKindMuzzleFlash.String(), frame.EventKindCorpse.String():
 		return drawlist.ParticleFamilyExplosion
 	case frame.EventKindSmokeStart.String():
 		return drawlist.ParticleFamilySmoke
@@ -299,20 +300,24 @@ func classifyEffectParticleFamily(ev frame.EffectView) drawlist.ParticleFamily {
 	if seq == "" {
 		seq = strings.ToLower(ev.Graphic)
 	}
-	if seq == "" {
+	asset := strings.ToLower(ev.AssetID)
+	if seq == "" && asset == "" {
 		return drawlist.ParticleFamilyNone
 	}
-	if strings.Contains(seq, "smoke") || strings.Contains(seq, "steam") || strings.Contains(seq, "wake") {
+	if strings.Contains(seq, "smoke") || strings.Contains(seq, "steam") || strings.Contains(seq, "wake") ||
+		strings.Contains(seq, "flame") || strings.Contains(seq, "burn") {
 		return drawlist.ParticleFamilySmoke
 	}
-	if strings.Contains(seq, "explode") || strings.Contains(seq, "boom") || strings.Contains(seq, "blast") ||
+	if asset == "explodpt" || asset == "lavasplash" ||
+		strings.Contains(seq, "explod") || strings.Contains(seq, "boom") || strings.Contains(seq, "blast") ||
 		strings.Contains(seq, "flare") || strings.Contains(seq, "flash") || strings.Contains(seq, "muzzle") ||
 		strings.Contains(seq, "laser") || strings.Contains(seq, "plas") || strings.Contains(seq, "spark") ||
 		strings.Contains(seq, "water") || strings.Contains(seq, "h2o") || strings.Contains(seq, "splash") ||
-		strings.Contains(seq, "bang") || strings.Contains(seq, "burn") || strings.Contains(seq, "flame") {
-		if strings.Contains(seq, "flame") || strings.Contains(seq, "burn") {
-			return drawlist.ParticleFamilySmoke
-		}
+		strings.Contains(seq, "bang") || strings.Contains(seq, "lite") || strings.Contains(seq, "light") ||
+		strings.Contains(seq, "twinkle") || strings.Contains(seq, "dgun") || ev.Kind == frame.EventKindCOBSFX.String() {
+		return drawlist.ParticleFamilyExplosion
+	}
+	if asset == "fx" && seq != "" {
 		return drawlist.ParticleFamilyExplosion
 	}
 	return drawlist.ParticleFamilyNone
