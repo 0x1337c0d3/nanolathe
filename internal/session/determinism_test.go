@@ -206,6 +206,7 @@ func TestRS06_FloatAudit(t *testing.T) {
 		"internal/camera/camera3d.go":                      true, // Enhanced tilted 3D perspective camera projection and orbit/zoom bounds, presentation-only, never on a sim path [I2][I6]
 		"internal/camera/picking3d.go":                     true, // Enhanced 3D perspective ray-heightfield/sphere picking, presentation-only, narrowed to integer/16.16 before commands [I2][I6]
 		"internal/platform/gpurender/scene3d.go":           true, // Enhanced 3D terrain normals, slopes and perspective clip-space geometry, presentation-only on the device path, never on a sim path [I2][I6]
+		"internal/platform/gpurender/particles.go":         true, // Enhanced 2D/3D procedural particle ribbon/capsule geometry, presentation-only on the device path, never on a sim path [I2][I6][DESIGN_GPU_RENDERER §39]
 	}
 	re := regexp.MustCompile(`math\.(Hypot|Sqrt|Acos)`)
 	err := walkGoFiles(root+"/internal", func(path string, content string) {
