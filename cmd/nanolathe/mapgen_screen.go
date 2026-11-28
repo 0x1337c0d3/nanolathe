@@ -288,7 +288,7 @@ func (s *mapgenScreen) use(g *gameShell) {
 	// a failure is then the picker's to show.
 	s.closePanel()
 	if err := g.mountGeneratedMap(made); err != nil {
-		reportRetailMessageError(g.showRetailMessage(noticeReason(err)))
+		g.showFrontendError(noticeReason(err))
 		return
 	}
 	s.take(g, made)
@@ -398,7 +398,7 @@ func (s *mapgenScreen) save(g *gameShell) {
 		if s.open {
 			s.message = noticeReason(err)
 		} else {
-			reportRetailMessageError(g.showRetailMessage(noticeReason(err)))
+			g.showFrontendError(noticeReason(err))
 		}
 		return
 	}

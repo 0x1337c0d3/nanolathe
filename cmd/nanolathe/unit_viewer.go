@@ -27,10 +27,11 @@ type frontendScreens struct {
 	settings  *nlScreen
 	tools     *toolsScreen
 	generator *mapgenScreen
+	native    *nlFrontend
 }
 
 func (s *frontendScreens) Active() bool {
-	return s.tools.Active() || s.generator.Active() || s.settings.Active()
+	return s.tools.Active() || s.generator.Active() || s.settings.Active() || s.native.Active()
 }
 func (s *frontendScreens) Update() {
 	switch {
@@ -40,6 +41,8 @@ func (s *frontendScreens) Update() {
 		s.generator.Update()
 	case s.settings.Active():
 		s.settings.Update()
+	case s.native.Active():
+		s.native.Update()
 	}
 }
 func (s *frontendScreens) Draw(dst *ebiten.Image) {
@@ -50,10 +53,21 @@ func (s *frontendScreens) Draw(dst *ebiten.Image) {
 		s.generator.Draw(dst)
 	case s.settings.Active():
 		s.settings.Draw(dst)
+	case s.native.Active():
+		s.native.Draw(dst)
 	}
 }
 func (s *frontendScreens) OwnsPointer() bool {
-	return !s.tools.Active() && !s.generator.Active() && s.settings.OwnsPointer()
+	switch {
+	case s.tools.Active(), s.generator.Active():
+		return false
+	case s.settings.Active():
+		return s.settings.OwnsPointer()
+	case s.native.Active():
+		return s.native.OwnsPointer()
+	default:
+		return false
+	}
 }
 
 // The unfinished viewer is an unadvertised main-menu preview. Keep its host

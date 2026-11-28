@@ -301,5 +301,5 @@ func (g *gameShell) openSetupAfterBattle() {
 		g.openSurvivalMenu()
 		return
 	}
-	g.openMenu(modeMenuSkirmish)
+	g.openFrontendSkirmish()
 }

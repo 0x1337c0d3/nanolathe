@@ -231,7 +231,7 @@ func (g *gameShell) startBattleLoad(mapName string) {
 	cfg := g.skirmishConfigForStart(mapName)
 	request, err := skirmishBattleRequest(g.opts, g.cs, cfg, headlessScenarioSkirmish, nil, newBattleSeedSource(g.opts))
 	if err != nil {
-		reportRetailMessageError(g.showRetailMessage(err.Error()))
+		g.showFrontendError(err.Error())
 		return
 	}
 	g.beginFreshBattleLoad(mapName, modeMenuSkirmish, request, nil)

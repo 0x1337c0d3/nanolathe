@@ -151,6 +151,7 @@ type gameShell struct {
 	// startPlacer is the skirmish screen's open Place Starts window, nil
 	// when closed (skirmish_starts.go).
 	startPlacer   *startPlacer
+	sides         []*content.SideDef
 	skirmishSides int // authored SIDE count, bound once when the shell is constructed
 	// retailControllers preserves the numeric Controller field that TotalA.exe
 	// puts in each Player%d row: 0=open, 1=human, 2=computer. The session
@@ -428,6 +429,7 @@ func newGameShell(opts Options, cs *contentSet) (*gameShell, error) {
 	if len(sides) == 0 || len(sides) > 255 {
 		return nil, retailFrontendAssetError(cs, "frontend factions", "gamedata/sidedata.tdf", "1 to 255 authored sides for the button stage byte", fmt.Errorf("side count %d", len(sides)))
 	}
+	shell.sides = sides
 	shell.skirmishSides = len(sides)
 	shell.maps = maps
 	shell.mapLabels = make([]string, len(maps))
@@ -451,7 +453,7 @@ func newGameShell(opts Options, cs *contentSet) (*gameShell, error) {
 	shell.interfaceType = settings.DefaultInterfaceType
 	shell.switchAlt = settings.DefaultSwitchAlt != 0
 	shell.clockVisible = settings.DefaultClock != 0
-	shell.assets = loadMenuAssets(cs)
+	shell.assets = loadFrontendAssets(opts, cs)
 	if shell.assets == nil {
 		return nil, fmt.Errorf("nanolathe: retail frontend assets: construction returned no asset set")
 	}
@@ -473,7 +475,7 @@ func newGameShell(opts Options, cs *contentSet) (*gameShell, error) {
 	// a play-test reported it as visible latency (WU-19-224; measured well
 	// under retail's own cost budget — see the commit message for numbers).
 	shell.ensureFrontendAudio()
-	shell.openMenu(modeMenuMain)
+	shell.openFrontendHome()
 	return shell, nil
 }
 
@@ -550,7 +552,10 @@ func runGameShell(launch, opts Options, cs *contentSet) error {
 	defer toolsScreenInst.release()
 	mapgenScreenInst = newMapgenScreen(func() *gameShell { return host.shell })
 	defer mapgenScreenInst.release()
-	options.Screen = &frontendScreens{settings: nlScreenInst, tools: toolsScreenInst, generator: mapgenScreenInst}
+	nlFrontendInst = newNLFrontend(func() *gameShell { return host.shell })
+	defer nlFrontendInst.release()
+	shell.syncFrontendMode()
+	options.Screen = &frontendScreens{settings: nlScreenInst, tools: toolsScreenInst, generator: mapgenScreenInst, native: nlFrontendInst}
 	// The map browser's preview is host content: while it is on screen the
 	// window lays out at the display's resolution and the preview draws above
 	// the scaled retail canvas, so the minimap keeps its full detail.
@@ -616,6 +621,7 @@ func buildWindowedShell(opts Options, cs *contentSet, cl *client.Client) (*gameS
 	// [07 §4].
 	shell.attachSettings()
 	shell.enforceModGameplayMinimum()
+	shell.syncFrontendMode()
 	shell.cam = &camera.Camera{X: 0, Z: 0, ViewW: retailScreenW, ViewH: retailScreenH, MapW: retailScreenW, MapH: retailScreenH}
 	clPtr = cl // entering a battle morphs THIS client
 	if err := bindShellContent(shell, cl); err != nil {
@@ -650,9 +656,12 @@ func bindShellContent(shell *gameShell, cl *client.Client) error {
 	// frontend, and installation happens before entering Ebitengine's loop.
 	cursors, err := client.LoadCursors(shell.cs.fs)
 	if err != nil {
-		return err
+		if shell.frontendKind() != frontendNative {
+			return err
+		}
+	} else {
+		cl.SetCursors(cursors)
 	}
-	cl.SetCursors(cursors)
 	cl.SetUIStage(gameShellUIStage{shell: shell})
 	return nil
 }
@@ -1139,7 +1148,7 @@ func (g *gameShell) step(delta float64, cl *client.Client) {
 	g.pollReplays()
 	// The Nanolathe screen gets ready while the main menu idles, so it opens
 	// onto a staged scene (nlscreen.go).
-	if nlScreenInst != nil && g.frontend != nil {
+	if nlScreenInst != nil && g.frontend != nil && g.frontendKind() == frontendClassic {
 		if g.frontend.Mode == modeMenuMain && !toolsScreenInst.Active() {
 			nlScreenInst.warm(g)
 		} else if !nlScreenInst.open && nlScreenInst.warmed != nil {
@@ -1171,15 +1180,19 @@ func (g *gameShell) step(delta float64, cl *client.Client) {
 		// The transition that blocks on catalog and map loading installs the
 		// hourglass shape [07 §8]; the frontend's own idle shape returns with
 		// the next menu.
-		cursors := cl.Cursors()
-		cursors.SetIndex(render.CursorHourglass)
-		g.cursorAccum += delta * 30
-		if n := int(g.cursorAccum); n > 0 {
-			cursors.Step(n)
-			g.cursorAccum -= float64(n)
+		if cursors := cl.Cursors(); cursors != nil {
+			cursors.SetIndex(render.CursorHourglass)
+			g.cursorAccum += delta * 30
+			if n := int(g.cursorAccum); n > 0 {
+				cursors.Step(n)
+				g.cursorAccum -= float64(n)
+			}
 		}
 		g.stepLoading(delta)
 	default:
+		if g.frontendKind() == frontendNative {
+			return
+		}
 		// The front end uses the idle shape throughout; the loading shape is
 		// installed by the transition that blocks on catalog and map loading
 		// [07 §8]. Menu animation still advances at the renderer's cadence so a
@@ -1193,11 +1206,13 @@ func (g *gameShell) step(delta float64, cl *client.Client) {
 				g.audioOwner.TickStream(uint32(briefingPresentationTick(g.briefingNowMS)))
 			}
 		}
-		cursors.SetIndex(render.CursorNormal)
-		g.cursorAccum += delta * 30
-		if n := int(g.cursorAccum); n > 0 {
-			cursors.Step(n)
-			g.cursorAccum -= float64(n)
+		if cursors != nil {
+			cursors.SetIndex(render.CursorNormal)
+			g.cursorAccum += delta * 30
+			if n := int(g.cursorAccum); n > 0 {
+				cursors.Step(n)
+				g.cursorAccum -= float64(n)
+			}
 		}
 		g.menuInput(cl)
 		g.stepMenuSparks(delta)
@@ -1307,7 +1322,7 @@ func (g *gameShell) returnFromBattle(cl *client.Client) {
 		g.campaignProgress = retired.Progress
 		g.campaignProgressSet = true
 	}
-	g.openMenu(modeMenuMain)
+	g.openFrontendHome()
 	g.bindFrontendClient(cl)
 }
 
@@ -1540,6 +1555,11 @@ func (g *gameShell) draw(c *client.Client, _ client.UIFrame) {
 	if g.frontend.Mode == modeBattle {
 		// Battle UI is installed as the client's typed stage at the hand-off.
 		// Keeping this adapter out of the shell prevents two renderer owners.
+		return
+	}
+	if g.frontendKind() == frontendNative {
+		w, h := c.Size()
+		c.UIFillRect(0, 0, w, h, 0)
 		return
 	}
 	g.drawRetailPanel(c)

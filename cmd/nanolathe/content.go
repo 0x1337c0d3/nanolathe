@@ -348,7 +348,7 @@ func mountContent(opts Options, baseRoots []string, selection modSelection) (*co
 	// default before GUI parsing. TODO(T25): host command-line/registry
 	// non-default language selection has not been integrated yet.
 	translations, err := content.LoadTranslationTable(set.fs, "english")
-	if err != nil {
+	if err != nil && profile.Presentation.Frontend != contentprofiles.FrontendNative {
 		set.Close()
 		return nil, fmt.Errorf("nanolathe: loading default GUI translation table: %w", err)
 	}

@@ -1396,6 +1396,10 @@ func (g *gameShell) leaveMapPicker() {
 		g.refreshOnlineLobby()
 		return
 	}
+	if g.frontendKind() == frontendNative {
+		g.openFrontendSkirmish()
+		return
+	}
 	g.openMenu(g.mapReturn)
 }
 

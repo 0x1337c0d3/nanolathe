@@ -657,9 +657,13 @@ func (h *shellHost) reload(request contentReloadRequest, cl *client.Client) {
 	if nlScreenInst != nil {
 		nlScreenInst.releasePreview(true)
 	}
+	if nlFrontendInst != nil {
+		nlFrontendInst.releasePreview(true)
+	}
 	closeMapGenerator()
 	_ = old.cs.Close()
 	h.shell = shell
+	shell.syncFrontendMode()
 	modDownload.rememberMounted(shell.cs.mod)
 	if request.loadSave != "" {
 		h.loadAfterReload(request.loadSave)
