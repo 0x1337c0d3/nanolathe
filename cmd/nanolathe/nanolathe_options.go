@@ -57,6 +57,10 @@ func startupPresentation(opts Options, saved settings.Presentation) settings.Pre
 			saved.Renderer = "modern"
 		}
 	}
+	if opts.ParticlesSet {
+		v := boolInt(opts.Particles == "modern")
+		saved.ExplosionParticles, saved.SmokeParticles, saved.NanoParticles = v, v, v
+	}
 	if opts.UIScale >= 0 {
 		saved.UIScale = opts.UIScale
 	}
@@ -114,16 +118,21 @@ func presentationEffects(p settings.Presentation) drawlist.Effects {
 		ModelLight:         p.ModelLight != 0,
 		GroundLight:        p.GroundLight != 0,
 		WeaponGlowStrength: p.WeaponGlowStrength, ExplosionGlowStrength: p.ExplosionGlowStrength, NanoGlowStrength: p.NanoGlowStrength,
-		ShadowSoftness: p.ShadowSoftness,
-		Finish:         p.Finish != 0,
-		Glint:          p.Glint != 0,
-		BlastRings:     p.BlastRings != 0,
-		FireShimmer:    p.FireShimmer != 0,
-		WreckGlow:      p.WreckGlow != 0,
-		WreckShimmer:   p.WreckShimmer != 0,
-		Scorch:         p.Scorch != 0,
-		SoftShadows:    p.SoftShadows != 0,
-		Supersample:    p.Supersample != 0,
+		ShadowSoftness:     p.ShadowSoftness,
+		Finish:             p.Finish != 0,
+		Glint:              p.Glint != 0,
+		BlastRings:         p.BlastRings != 0,
+		FireShimmer:        p.FireShimmer != 0,
+		WreckGlow:          p.WreckGlow != 0,
+		WreckShimmer:       p.WreckShimmer != 0,
+		Scorch:             p.Scorch != 0,
+		SoftShadows:        p.SoftShadows != 0,
+		Supersample:        p.Supersample != 0,
+		ExplosionParticles: p.ExplosionParticles != 0,
+		SmokeParticles:     p.SmokeParticles != 0,
+		NanoParticles:      p.NanoParticles != 0,
+		NanoColorMode:      uint8(min(max(p.NanoColorMode, 0), 2)),
+		ParticleDensity:    p.ParticleDensity,
 	}
 }
 
@@ -141,6 +150,11 @@ func storeEffects(p *settings.Presentation, e drawlist.Effects) {
 	p.Scorch = boolInt(e.Scorch)
 	p.SoftShadows = boolInt(e.SoftShadows)
 	p.Supersample = boolInt(e.Supersample)
+	p.ExplosionParticles = boolInt(e.ExplosionParticles)
+	p.SmokeParticles = boolInt(e.SmokeParticles)
+	p.NanoParticles = boolInt(e.NanoParticles)
+	p.NanoColorMode = int(e.NanoColorMode)
+	p.ParticleDensity = e.ParticleDensity
 	p.WeaponGlowStrength, p.ExplosionGlowStrength, p.NanoGlowStrength = e.WeaponGlowStrength, e.ExplosionGlowStrength, e.NanoGlowStrength
 	p.ShadowSoftness = e.ShadowSoftness
 }

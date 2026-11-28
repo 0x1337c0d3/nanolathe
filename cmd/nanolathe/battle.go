@@ -850,6 +850,9 @@ func installBattleClient(cl *client.Client, b *battleSession) {
 	}
 	applyCommunityHUDOptions(cl, b.hostPreferences())
 	applyEffectStrengths(cl, b.hostPreferences())
+	if b.cs != nil {
+		cl.SetAuthoredNanoColors(b.cs.presentation.NanoColor, b.cs.presentation.SideNanoColors)
+	}
 	b.placeEntryCamera(cl.Size())
 	b.syncCameraControls()
 	b.syncCamera3DFocus()

@@ -38,6 +38,7 @@ func nlGraphicsPaths() []string {
 	for _, k := range []string{"renderer", "camera3d", "fps", "expandedSidebar", "sidebarOrders", "buildMenuPageSize", "trailStrength", "strategicIconConfig",
 		"waterSurface", "waterMotion", "waterFoam", "waterReflections", "hovercraftLandWash", "modelLight", "groundLight", "groundLightStrength",
 		"finish", "glint", "supersample", "blastRings", "blastRingStrength", "fireShimmer", "wreckGlow", "wreckShimmer", "scorch", "softShadows",
+		"explosionParticles", "smokeParticles", "nanoParticles", "nanoColorMode", "particleDensity",
 		"arrival", "placementWeaponRanges", "weaponGlowStrength", "explosionGlowStrength", "nanoGlowStrength", "shadowSoftness"} {
 		out = append(out, "presentation."+k)
 	}

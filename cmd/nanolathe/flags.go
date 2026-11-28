@@ -207,10 +207,12 @@ type Options struct {
 	ShotSpace          bool        // hold Space for --shot captures, so the bottom slide strip is fully raised
 	RendererSet        bool        // explicit command-line override
 	FrontendSet        bool        // explicit command-line override
+	ParticlesSet       bool        // explicit command-line override
 	FPSSet             bool        // explicit command-line override
 	UIScale            int         // -1 keeps the saved preference; 0 Auto, 1..4 fixed
 	Renderer           string      // start-up presentation executor: "classic" or "modern" (default)
 	Frontend           string      // start-up front-end shell: "classic" (default) or "native"
+	Particles          string      // procedural shader particles override: "classic" or "modern"
 	Fullscreen         bool        // host desktop fullscreen override
 	Language           string      // --language interface language code for this run; empty uses the saved choice (language.go)
 	FullscreenSet      bool        // distinguishes an omitted flag from --fullscreen=false
@@ -505,6 +507,17 @@ func parseFlags(args []string, out io.Writer) (Options, error) {
 		}
 		return nil
 	})
+	set.Func("particles", "procedural shader particles for Enhanced 2D and 3D: modern (default) or classic; omitted uses saved preference", func(text string) error {
+		switch strings.ToLower(strings.TrimSpace(text)) {
+		case "classic":
+			opts.Particles = "classic"
+		case "modern":
+			opts.Particles = "modern"
+		default:
+			return fmt.Errorf("expected %q or %q", "classic", "modern")
+		}
+		return nil
+	})
 	set.BoolVar(&opts.Fullscreen, "fullscreen", false, "desktop fullscreen (Alt+Enter toggles); omitted uses saved preference")
 	set.Func("language", "interface language for this run: english, chinese or ukrainian; omitted uses saved preference", func(text string) error {
 		code, err := parseLanguage(text)
@@ -552,6 +565,8 @@ func parseFlags(args []string, out io.Writer) (Options, error) {
 			opts.RendererSet = true
 		case "frontend":
 			opts.FrontendSet = true
+		case "particles":
+			opts.ParticlesSet = true
 		case "arrival":
 			opts.ArrivalSet = true
 		case "camera-3d":

@@ -788,6 +788,49 @@ func (s *nlScreen) effectCards() []nlCard {
 			render:  func(_ *nlDraft, v int, r *nlRender) { r.placementRanges = v != 0 },
 			compare: func(_ *nlDraft, v int) (int, bool) { return 1 - v, true }, enhanced: true,
 		},
+		s.groupCard("particles", "Particles", []string{"armbrtha", "armcv", "corpyro"}, "blast",
+			"Procedural GPU shader particles for explosions, billowing smoke, steam, and nanolathe plasma streams in both Enhanced 2D and 3D views.",
+			withScene(nlPart{key: "explosionParticles", label: "Explosions", sub: "Blackbody fireballs, HDR flashes, shockwaves & bouncing embers",
+				steps:  []string{"Classic", "Modern"},
+				get:    func(d *nlDraft) int { return onOff(d.pres.ExplosionParticles != 0) },
+				set:    func(d *nlDraft, v int) { d.pres.ExplosionParticles = v },
+				copy:   func(to, from *nlDraft) { to.pres.ExplosionParticles = from.pres.ExplosionParticles },
+				render: func(r *nlRender, v int) { r.effects.ExplosionParticles = v != 0 }}, "blast"),
+			withScene(nlPart{key: "smokeParticles", label: "Smoke & steam", sub: "Sun-lit billowing smoke, flames & geothermal plumes",
+				steps:  []string{"Classic", "Modern"},
+				get:    func(d *nlDraft) int { return onOff(d.pres.SmokeParticles != 0) },
+				set:    func(d *nlDraft, v int) { d.pres.SmokeParticles = v },
+				copy:   func(to, from *nlDraft) { to.pres.SmokeParticles = from.pres.SmokeParticles },
+				render: func(r *nlRender, v int) { r.effects.SmokeParticles = v != 0 }}, "blast"),
+			withScene(nlPart{key: "nanoParticles", label: "Nanolathe", sub: "Coherent plasma filament, motes & contact weld sparks",
+				steps:  []string{"Classic", "Modern"},
+				get:    func(d *nlDraft) int { return onOff(d.pres.NanoParticles != 0) },
+				set:    func(d *nlDraft, v int) { d.pres.NanoParticles = v },
+				copy:   func(to, from *nlDraft) { to.pres.NanoParticles = from.pres.NanoParticles },
+				render: func(r *nlRender, v int) { r.effects.NanoParticles = v != 0 }}, "construct"),
+			withScene(nlPart{key: "nanoColorMode", label: "Nano colour", sub: "Mod-authored tint, classic emerald, or builder team colour",
+				choices: true, steps: []string{"Authored", "Green", "Team"},
+				get:    func(d *nlDraft) int { return min(max(d.pres.NanoColorMode, 0), 2) },
+				set:    func(d *nlDraft, v int) { d.pres.NanoColorMode = v },
+				copy:   func(to, from *nlDraft) { to.pres.NanoColorMode = from.pres.NanoColorMode },
+				render: func(r *nlRender, v int) { r.effects.NanoColorMode = uint8(v) }}, "construct"),
+			withScene(nlPart{key: "particleDensity", label: "Particle density", sub: "Secondary spark, ember & billow count",
+				meter: true, steps: []string{"50%", "100%", "150%", "200%"},
+				get: func(d *nlDraft) int {
+					dens := [...]int{50, 100, 150, 200}
+					best := 1
+					for i, st := range dens {
+						if abs(st-d.pres.ParticleDensity) < abs(dens[best]-d.pres.ParticleDensity) {
+							best = i
+						}
+					}
+					return best
+				},
+				set:       func(d *nlDraft, v int) { d.pres.ParticleDensity = [...]int{50, 100, 150, 200}[v] },
+				copy:      func(to, from *nlDraft) { to.pres.ParticleDensity = from.pres.ParticleDensity },
+				valueText: func(d *nlDraft) string { return fmt.Sprintf("%d%%", d.pres.ParticleDensity) },
+				render:    func(r *nlRender, v int) { r.effects.ParticleDensity = [...]int{50, 100, 150, 200}[v] }}, "blast"),
+		),
 		s.groupCard("water", "Water", []string{"armsub", "corsub", "armship"}, "naval",
 			"The Enhanced water, part by part. Compare shows the part you pick switched off beside it on.",
 			sw("waterSurface", "Surface", "Depth tint, damp shores and the shallows", pres(func(p *settings.Presentation) *int { return &p.WaterSurface }),

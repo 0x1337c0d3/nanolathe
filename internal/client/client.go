@@ -1229,8 +1229,13 @@ func (c *Client) SetEffects(e drawlist.Effects) {
 	if c == nil || c.effects == e {
 		return
 	}
+	prevBase := c.effects
+	prevBase.NanoColorMode = e.NanoColorMode
+	prevBase.ParticleDensity = e.ParticleDensity
 	c.effects = e
-	c.resetTrails()
+	if prevBase != e {
+		c.resetTrails()
+	}
 	// The paused world composite is cached against its inputs; a changed
 	// selection is a different world raster (§13.10).
 	c.pausedWorldRevision++

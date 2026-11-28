@@ -1051,6 +1051,12 @@ func (p *nlPreview) render(g *nlGPU, inst *nlPreviewInstance, r nlRender, into *
 	// The recorder keeps every effect family on so its history (trails,
 	// wakes) survives a compare; the executor applies the selection, which is
 	// where each family's look is composed (DESIGN_GPU_RENDERER §30).
+	recEffects := drawlist.AllEffects()
+	recEffects.NanoColorMode = r.effects.NanoColorMode
+	if r.effects.ParticleDensity > 0 {
+		recEffects.ParticleDensity = r.effects.ParticleDensity
+	}
+	cl.SetEffects(recEffects)
 	list := recordNLPreviewFrame(cl, r.trailStrength)
 	if list == nil {
 		return
