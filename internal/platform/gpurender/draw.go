@@ -35,6 +35,9 @@ func (r *Renderer) Fill(f drawlist.Fill) {
 	if r == nil || r.surfaces[0] == nil {
 		return
 	}
+	if f.ParticleFamily != drawlist.ParticleFamilyNone && r.particleFamilyEnabled(f.ParticleFamily) {
+		return
+	}
 	switch f.Style {
 	case drawlist.FillSolid:
 		if f.Nano {

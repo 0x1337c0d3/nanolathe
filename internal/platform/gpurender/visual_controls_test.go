@@ -29,6 +29,9 @@ func gates(r *Renderer) map[string]bool {
 		"scorch":             r.scorchEnabled,
 		"softShadows":        !r.aircraftShadow.disabled,
 		"supersample":        !r.modelSingleSample,
+		"explosionParticles": !r.explosionParticlesDisabled,
+		"smokeParticles":     !r.smokeParticlesDisabled,
+		"nanoParticles":      !r.nanoParticlesDisabled,
 	}
 }
 
@@ -86,6 +89,9 @@ func TestEachSwitchOwnsOneGate(t *testing.T) {
 		{"scorch", func(e *drawlist.Effects, on bool) { e.Scorch = on }, "scorch"},
 		{"softShadows", func(e *drawlist.Effects, on bool) { e.SoftShadows = on }, "softShadows"},
 		{"supersample", func(e *drawlist.Effects, on bool) { e.Supersample = on }, "supersample"},
+		{"explosionParticles", func(e *drawlist.Effects, on bool) { e.ExplosionParticles = on }, "explosionParticles"},
+		{"smokeParticles", func(e *drawlist.Effects, on bool) { e.SmokeParticles = on }, "smokeParticles"},
+		{"nanoParticles", func(e *drawlist.Effects, on bool) { e.NanoParticles = on }, "nanoParticles"},
 	} {
 		for _, base := range []bool{true, false} {
 			e := drawlist.Effects{}

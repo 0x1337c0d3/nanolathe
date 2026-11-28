@@ -49,8 +49,9 @@ type opaqueRun3D struct {
 }
 
 type scene3DState struct {
-	shader      *ebiten.Shader
-	depthShader *ebiten.Shader
+	shader         *ebiten.Shader
+	depthShader    *ebiten.Shader
+	particleShader *ebiten.Shader
 
 	depth  [2]*ebiten.Image
 	depthW int
@@ -83,8 +84,9 @@ type scene3DState struct {
 	batchVerts  []ebiten.Vertex
 	batchIdx    []uint32
 
-	depthOpts ebiten.DrawTrianglesShaderOptions
-	shadeOpts ebiten.DrawTrianglesShaderOptions
+	depthOpts    ebiten.DrawTrianglesShaderOptions
+	shadeOpts    ebiten.DrawTrianglesShaderOptions
+	particleOpts ebiten.DrawTrianglesShaderOptions
 
 	heights []float32
 	shades  []float32
@@ -329,6 +331,9 @@ func (r *Renderer) Scene3D(sc drawlist.Scene3D) {
 
 	// 5. Emit 3D world lines (lasers, beams, selection quads, range rings).
 	r.emitLines3D(&sc, &view)
+
+	// 5b. Emit procedural 3D soft particles (explosions, smoke, steam, nanolathing).
+	r.emitParticles3D(&sc, &view)
 
 	// 6. Run 24-bit Metal GPU Z-prepass, early-Z opaque shade, and Z-tested translucents.
 	r.flushScene3D(&view)
@@ -805,6 +810,9 @@ func (r *Renderer) emitBillboards3D(sc *drawlist.Scene3D, view *camera.View3D) {
 
 	for i := range sc.Billboards {
 		bb := &sc.Billboards[i]
+		if bb.ParticleFamily != drawlist.ParticleFamilyNone && r.particleFamilyEnabled(bb.ParticleFamily) {
+			continue
+		}
 		if bb.Frame == nil {
 			w := max(bb.Width, 2.0) * 0.5
 			cx, cy, cz := bb.X, bb.Y, bb.Z
@@ -1264,9 +1272,32 @@ func (r *Renderer) flushScene3D(view *camera.View3D) {
 	st.batchIdx = st.batchIdx[:0]
 	var curSrc2 *ebiten.Image
 	curWater := false
+	curParticle := false
+
+	pOpts := &st.particleOpts
+	if pOpts.Uniforms == nil {
+		pOpts.Uniforms = make(map[string]any, 1)
+	}
+	pOpts.Blend = ebiten.BlendSourceOver
+	pOpts.Uniforms["DepthScale"] = depthScale
+	pOpts.Images[0] = r.tables.atlas
+	pOpts.Images[1] = r.placeholderImage()
+	pOpts.Images[2] = r.placeholderImage()
+	pOpts.Images[3] = st.depth[0]
 
 	flushTrans := func() {
 		if len(st.batchIdx) == 0 {
+			return
+		}
+		if curParticle {
+			if st.particleShader != nil {
+				r.surfaces[0].DrawTrianglesShader32(st.batchVerts, st.batchIdx, st.particleShader, pOpts)
+				r.frameDraws++
+				r.modelStats.SubmittedVertices += len(st.batchVerts)
+				r.modelStats.SubmittedIndices += len(st.batchIdx)
+			}
+			st.batchVerts = st.batchVerts[:0]
+			st.batchIdx = st.batchIdx[:0]
 			return
 		}
 		if curWater {
@@ -1296,9 +1327,11 @@ func (r *Renderer) flushScene3D(view *camera.View3D) {
 				continue
 			}
 			isWater := pr.op == op3DWater
-			if len(st.batchIdx) > 0 && (isWater != curWater || (!isWater && pr.src2 != curSrc2) || len(st.batchVerts)+vc > 65000) {
+			isParticle := pr.op == op3DParticle
+			if len(st.batchIdx) > 0 && (isParticle != curParticle || isWater != curWater || (!isWater && !isParticle && pr.src2 != curSrc2) || len(st.batchVerts)+vc > 65000) {
 				flushTrans()
 			}
+			curParticle = isParticle
 			curWater = isWater
 			curSrc2 = pr.src2
 			base := uint32(len(st.batchVerts))

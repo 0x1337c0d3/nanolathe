@@ -14,6 +14,7 @@ const (
 	op3DFlat     = 4
 	op3DSprite   = 5
 	op3DSky      = 6
+	op3DParticle = 7
 )
 
 func newScene3DShader() (*ebiten.Shader, error) {

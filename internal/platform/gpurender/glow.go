@@ -149,6 +149,8 @@ const (
 	// (the row's high lane) times ColorG, inside the disc the custom lanes
 	// describe, as destOpHalo tests it.
 	glowOpHalo = 3
+	// glowOpRadialRGB emits direct radial RGB glow from procedural 2D particles.
+	glowOpRadialRGB = 4
 )
 
 // glowFamily names one family of light a content pack can scale on its own
@@ -807,6 +809,14 @@ func Fragment(dstPos vec4, srcPos vec2, color vec4, custom vec4) vec4 {
 		t := imageSrc0At(srcPos)
 		n := floor(t.r*255.0+0.5)*65536.0 + floor(t.g*255.0+0.5)*256.0 + floor(t.b*255.0+0.5)
 		return emit(under(dstPos) * (n / 8388608.0) * color.g)
+	}
+	if op == ` + fmt.Sprint(glowOpRadialRGB) + ` {
+		r2 := dot(custom.xy, custom.xy)
+		if r2 > 1.0 {
+			return vec4(0.0)
+		}
+		w := 1.0 - r2
+		return emit(color.rgb * (w * w * custom.z))
 	}
 	// glowOpHalo: the flat disc test of destOpHalo, emitting the row's high lane
 	// (ColorR) over the composite under it.

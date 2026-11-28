@@ -51,12 +51,16 @@ type Renderer struct {
 	// modelSingleSample is the Supersample switch off (§17.5): every model
 	// commit takes the one texel at its pixel's block top left, the native
 	// raster's sample, instead of the coverage resolve of the four.
-	modelSingleSample bool
-	scorchShader      *ebiten.Shader
-	metalGlint        bool
-	modelPrep         modelPrepScratch
-	tables            tables
-	displayPalette    [256][4]byte
+	modelSingleSample          bool
+	explosionParticlesDisabled bool
+	smokeParticlesDisabled     bool
+	nanoParticlesDisabled      bool
+	scorchShader               *ebiten.Shader
+	particle2DShader           *ebiten.Shader
+	metalGlint                 bool
+	modelPrep                  modelPrepScratch
+	tables                     tables
+	displayPalette             [256][4]byte
 	// paletteGen counts display palette changes. The PAL row is rewritten in
 	// place, so the caches that bake colour (model sprites and feature
 	// layers) compare this rather than the table atlas's identity.
@@ -326,6 +330,8 @@ func NewChecked(pal *palette.Tables, w, h int) (*Renderer, error) {
 	compile(&r.ground.clearShader, newGroundClearShader)
 	compile(&r.s3d.shader, newScene3DShader)
 	compile(&r.s3d.depthShader, newScene3DDepthShader)
+	compile(&r.s3d.particleShader, newParticle3DShader)
+	compile(&r.particle2DShader, newParticle2DShader)
 	if err := r.initModelDirect(); err != nil && firstErr == nil {
 		firstErr = err
 	}

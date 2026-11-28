@@ -22,7 +22,7 @@ func (r *Renderer) SetEffects(e drawlist.Effects) {
 	if r == nil {
 		return
 	}
-	for _, percent := range []*int{&e.WeaponGlowStrength, &e.ExplosionGlowStrength, &e.NanoGlowStrength, &e.ShadowSoftness} {
+	for _, percent := range []*int{&e.WeaponGlowStrength, &e.ExplosionGlowStrength, &e.NanoGlowStrength, &e.ShadowSoftness, &e.ParticleDensity} {
 		*percent = min(max(*percent, 0), EffectStrengthMax)
 	}
 	r.effects = e
@@ -60,6 +60,10 @@ func (r *Renderer) SetEffects(e drawlist.Effects) {
 	r.setSoftShadows(e.SoftShadows)
 	// The model subjects' coverage resolve (§17).
 	r.setSupersample(e.Supersample)
+	// Procedural 3D & 2D shader particle families (§39).
+	r.setExplosionParticles(e.ExplosionParticles)
+	r.setSmokeParticles(e.SmokeParticles)
+	r.setNanoParticles(e.NanoParticles)
 }
 
 // setSupersample is the executor half of the Supersample switch (§17.5). Off,

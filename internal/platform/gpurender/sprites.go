@@ -104,6 +104,9 @@ func (r *Renderer) Sprite(sp drawlist.Sprite) {
 	if r == nil || r.surfaces[0] == nil {
 		return
 	}
+	if sp.ParticleFamily != drawlist.ParticleFamilyNone && r.particleFamilyEnabled(sp.ParticleFamily) {
+		return
+	}
 	// A non-nil PCX carries an opaque frontend background; it cannot ride
 	// Sprite.Frame, so it is routed to the PCX pass regardless of Kind, honoring the
 	// recorded clip [fmt pcx][07 "Retail palette contract"].
