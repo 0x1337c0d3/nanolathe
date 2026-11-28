@@ -14,6 +14,7 @@ import (
 	"github.com/nanolathe-gg/nanolathe/internal/save"
 	"github.com/nanolathe-gg/nanolathe/internal/session"
 	"github.com/nanolathe-gg/nanolathe/internal/settings"
+	"github.com/nanolathe-gg/nanolathe/internal/ui"
 )
 
 // The loading screen uses the logical 640x480 surface, draws
@@ -511,17 +512,28 @@ func (g *gameShell) beginFreshBattleLoad(mapName string, back shellMode, request
 	request.value.Progress = state.report
 	g.loading = state
 	g.loadingReturn = back
-	g.openMenu(modeLoading)
-	// The loading transition runs at 640x480, not at the chosen display mode.
-	// Its first half forces the logical size to 640x480 and, when the window
-	// differs, moves the window and re-creates the presentation surface and the
-	// offscreen — before the loading background is installed. The resize to
-	// `DisplaymodeWidth`/`Height` is the transition's *second* half, taken once
-	// the load thread has signalled completion and before the in-game HUD
-	// opens; stepLoading is that half [07 "The loading screen"][07 R-FE-02 §2].
-	// The authored loading picture is a 640x480 image blitted whole at (0,0)
-	// and is never scaled.
-	g.applyDisplaySize(clPtr, retailScreenW, retailScreenH)
+	if g.frontendKind() == frontendNative {
+		if g.frontend == nil {
+			g.frontend = ui.NewFrontend(modeLoading)
+		} else {
+			g.frontend.Open(modeLoading, nil, false)
+		}
+		if nlFrontendInst != nil {
+			nlFrontendInst.openLoading(g)
+		}
+	} else {
+		g.openMenu(modeLoading)
+		// The loading transition runs at 640x480, not at the chosen display mode.
+		// Its first half forces the logical size to 640x480 and, when the window
+		// differs, moves the window and re-creates the presentation surface and the
+		// offscreen — before the loading background is installed. The resize to
+		// `DisplaymodeWidth`/`Height` is the transition's *second* half, taken once
+		// the load thread has signalled completion and before the in-game HUD
+		// opens; stepLoading is that half [07 "The loading screen"][07 R-FE-02 §2].
+		// The authored loading picture is a 640x480 image blitted whole at (0,0)
+		// and is never scaled.
+		g.applyDisplaySize(clPtr, retailScreenW, retailScreenH)
+	}
 	target, cs := g.replayTarget(), g.cs
 	go func() {
 		authoritative, err := composeAuthoritativeBattle(request)
@@ -552,13 +564,25 @@ func (g *gameShell) beginFreshBattleLoad(mapName string, back shellMode, request
 	}()
 }
 
+func (g *gameShell) returnFromLoadFailure(mode shellMode) {
+	if g.frontendKind() == frontendNative {
+		if mode == modeMenuSkirmish {
+			g.openFrontendSkirmish()
+		} else {
+			g.openFrontendHome()
+		}
+		return
+	}
+	g.openMenu(mode)
+}
+
 // stepLoading advances the flash on retail's repaint cadence and adopts the
 // finished session, or reports the failure the way the screen it was reached
 // from reports any other start error.
 func (g *gameShell) stepLoading(delta float64) {
 	l := g.loading
 	if l == nil {
-		g.openMenu(g.loadingReturn)
+		g.returnFromLoadFailure(g.loadingReturn)
 		return
 	}
 	if l.remaster.Load() != nil {
@@ -575,8 +599,8 @@ func (g *gameShell) stepLoading(delta float64) {
 		g.loading = nil
 		if res.err != nil {
 			res.replay.abort()
-			g.openMenu(returnMode)
-			reportRetailMessageError(g.showRetailMessage(res.err.Error()))
+			g.returnFromLoadFailure(returnMode)
+			g.showFrontendError(res.err.Error())
 			return
 		}
 		// The transition's second half: the completed load compares
@@ -594,10 +618,13 @@ func (g *gameShell) stepLoading(delta float64) {
 		if err := g.enterBattle(res.sess, res.sess.Catalog); err != nil {
 			res.replay.abort()
 			g.loadingReturn = returnMode
-			g.openMenu(returnMode)
+			g.returnFromLoadFailure(returnMode)
 			g.bindFrontendClient(clPtr)
-			reportRetailMessageError(g.showRetailMessage(err.Error()))
+			g.showFrontendError(err.Error())
 		} else {
+			if nlFrontendInst != nil {
+				nlFrontendInst.resultsOpen = false
+			}
 			g.battle.adoptReplayRecording(res.replay)
 			g.battle.survivalBest = res.survivalBest
 			clPtr.PrepareBattlePresentation()

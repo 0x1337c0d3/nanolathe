@@ -34,6 +34,16 @@ func (s *nlScreen) cardUnavailable(c nlCard) string {
 			return "Unit limit is set by --unit-limit for this run."
 		}
 	}
+	if c.key == "frontend" {
+		if g := s.shell(); g != nil {
+			if g.frontendLockedNative() {
+				return "This content uses the Native front-end."
+			}
+			if !g.classicFrontendAvailable() {
+				return "Classic menu files are not present in this content."
+			}
+		}
+	}
 	return configurationUnavailable(c.key, s.draft.gameplay, s.draft.pres)
 }
 

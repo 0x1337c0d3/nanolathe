@@ -4,7 +4,6 @@ import (
 	"fmt"
 	"image"
 	"image/color"
-	"math"
 	"math/rand/v2"
 	"slices"
 	"strconv"
@@ -17,7 +16,6 @@ import (
 	"github.com/nanolathe-gg/nanolathe/internal/i18n"
 	"github.com/nanolathe-gg/nanolathe/internal/mapgen"
 	"github.com/nanolathe-gg/nanolathe/internal/platform/screenkit"
-	"github.com/nanolathe-gg/nanolathe/vfs"
 )
 
 // The map generator's panel (docs/DESIGN_MAP_GENERATOR.md §10). Generate,
@@ -44,9 +42,8 @@ const mapgenNameRunes, mapgenTextRunes = 40, 160
 // mapgenScreen is the panel's state on the render thread.
 type mapgenScreen struct {
 	host func() *gameShell
-	// kit is a Nanolathe screen used only for its widgets: plates, wells,
-	// captions and hit regions. It is never the settings screen.
-	kit  *nlScreen
+	// kit supplies the shared Nanolathe plates, wells, captions and hit regions.
+	kit  *nlKit
 	open bool
 	p    mapgen.Params
 	// world is the chosen world's canonical planet key.
@@ -61,19 +58,13 @@ type mapgenScreen struct {
 	field             int
 	message           string
 	// pic is the picture of shown, the result it was made from.
-	pic       *ebiten.Image
-	shown     *mapgen.Map
-	job       mapgenJob
-	lastFrame time.Time
-	// base is the base install the panel's art comes from, when the
-	// settings screen has not loaded it already.
-	base *vfs.FS
+	pic   *ebiten.Image
+	shown *mapgen.Map
+	job   mapgenJob
 }
 
 func newMapgenScreen(host func() *gameShell) *mapgenScreen {
-	kit := newNLScreen(host)
-	kit.open = true
-	return &mapgenScreen{host: host, kit: kit}
+	return &mapgenScreen{host: host, kit: newNLKit()}
 }
 
 // Active implements ebitenapp.FullScreen.
@@ -162,10 +153,7 @@ func (s *mapgenScreen) release() {
 	s.closePanel()
 	s.job.stop()
 	s.job.bind(nil)
-	if s.base != nil {
-		s.base.Close()
-		s.base = nil
-	}
+	s.kit.release()
 }
 
 // chosenWorld is the chosen world among those listed, or the one with most
@@ -506,71 +494,19 @@ func (s *mapgenScreen) picture(g *gameShell, m *mapgen.Map) *ebiten.Image {
 	return s.pic
 }
 
-// readyArt borrows the settings screen's fonts and art, or loads them from
-// the base install the first time the panel opens before that screen has.
-func (s *mapgenScreen) readyArt(g *gameShell) bool {
-	k := s.kit
-	if k.ready {
-		k.fonts = k.fonts.Refresh()
-		return true
-	}
-	if nl := nlScreenInst; nl != nil && nl.ready {
-		k.fonts, k.art, k.ready = nl.fonts.Refresh(), nl.art, true
-		return true
-	}
-	if g == nil || g.cs == nil {
-		return false
-	}
-	if s.base == nil {
-		base := vfs.New()
-		if err := base.MountGameDirectories(g.cs.baseRoots); err != nil {
-			base.Close()
-			return false
-		}
-		s.base = base
-	}
-	k.fonts, k.art, k.ready = screenkit.LoadFonts(), loadNLArt(s.base), true
-	return true
-}
-
 func (s *mapgenScreen) Draw(screen *ebiten.Image) {
 	g := s.host()
 	screen.Fill(color.RGBA{14, 13, 10, 255})
-	if !s.open || !s.readyArt(g) {
+	if !s.open || !s.kit.ensureReady(g) {
 		return
 	}
 	k := s.kit
-	now := time.Now()
-	dt := 1.0 / 60
-	if !s.lastFrame.IsZero() {
-		dt = min(0.1, now.Sub(s.lastFrame).Seconds())
-	}
-	s.lastFrame = now
-	b := screen.Bounds()
-	nlScreenW, nlScreenH = float64(b.Dx()), float64(b.Dy())
-	k.clock += dt
-	k.dt = dt
-	k.hits.Begin()
+	k.beginFrame(screen, time.Now())
 	defer k.hits.End()
-	s.drawBackdrop(screen)
+	k.drawTextureBackdrop(screen)
 	s.drawPanel(screen, g)
 	if s.naming {
 		s.drawSaveForm(screen, g)
-	}
-}
-
-// drawBackdrop is the Nanolathe screen's ground, without its scene.
-func (s *mapgenScreen) drawBackdrop(screen *ebiten.Image) {
-	k := s.kit
-	u := k.u()
-	if t := k.art.texture; t != nil {
-		tb := t.Bounds()
-		sc := math.Max(2, math.Round(u*2))
-		for y := 0.0; y < k.h(); y += float64(tb.Dy()) * sc {
-			for x := 0.0; x < k.w(); x += float64(tb.Dx()) * sc {
-				screenkit.Image(screen, t, screenkit.Rect{X: x, Y: y, W: float64(tb.Dx()) * sc, H: float64(tb.Dy()) * sc}, 0.55, true)
-			}
-		}
 	}
 }
 

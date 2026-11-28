@@ -135,6 +135,11 @@ func postBattleGlamourPath(name string) string {
 	return "bitmaps/glamour/" + name + ".pcx"
 }
 
+func (b *battleSession) nativeResultsActive() bool {
+	return b != nil && b.shell != nil && b.shell.frontendKind() == frontendNative &&
+		(b.sess == nil || b.sess.Mission == nil || b.sess.Mission.Type != mission.TypeCampaign)
+}
+
 // stepPostBattle advances only whole 30-Hz presentation units. Effects are
 // drained by index, so a repaint or repeated input edge cannot replay one
 // semantic side effect [03 §2.4][I6].
@@ -169,7 +174,16 @@ func (b *battleSession) stepPostBattle(delta float64, in *input.State, cl *clien
 		}
 		return
 	}
-	if b.postBattle.State() != session.PostBattleEndMission || b.hud == nil {
+	if b.postBattle.State() != session.PostBattleEndMission {
+		return
+	}
+	if b.nativeResultsActive() {
+		if nlFrontendInst != nil && !nlFrontendInst.resultsOpen {
+			nlFrontendInst.openResults(b.shell, b.resultView())
+		}
+		return
+	}
+	if b.hud == nil {
 		return
 	}
 	b.prepareResultPanel()
@@ -266,7 +280,7 @@ func (b *battleSession) consumePostBattleEffects(now uint32, cl *client.Client) 
 			// outcome art is prepared: the glamour picture and `ENDMSN` are
 			// front-end screens and run at 640x480 whatever display mode the
 			// battle was at [07 R-FE-02 §2][07 R-FE-01 §10].
-			if b.shell != nil {
+			if b.shell != nil && !b.nativeResultsActive() {
 				b.shell.applyDisplaySize(cl, retailScreenW, retailScreenH)
 			}
 		case session.PostBattleEffectGlamourSound:
@@ -297,8 +311,17 @@ func (b *battleSession) consumePostBattleEffects(now uint32, cl *client.Client) 
 				b.initPostBattleGlamourFade(cl)
 			}
 		case session.PostBattleEffectPopulateEndMission:
-			b.prepareResultPanel()
-			b.installEndMissionBackground(cl)
+			if b.nativeResultsActive() {
+				if cl != nil && cl.Cursors() != nil {
+					cl.Cursors().Hidden = false
+				}
+				if nlFrontendInst != nil {
+					nlFrontendInst.openResults(b.shell, b.resultView())
+				}
+			} else {
+				b.prepareResultPanel()
+				b.installEndMissionBackground(cl)
+			}
 		case session.PostBattleEffectGlamourFadeStep:
 			b.advancePostBattleGlamourFade(now, cl)
 		case session.PostBattleEffectFadeOutStep:

@@ -286,6 +286,9 @@ func (s *nlScreen) bindShell(g *gameShell) {
 	s.pendingPresets = nil
 	s.installsSeen = modDownload.view().installs
 	s.bindSource(g)
+	if s.preview == nil && nlFrontendInst != nil {
+		s.preview = nlFrontendInst.lendPreview(g)
+	}
 	if s.preview == nil {
 		s.preview = newNLPreview(g.opts, g.cs)
 	}
@@ -328,10 +331,16 @@ func (s *nlScreen) hide() {
 	s.art.pauseLoader()
 	// The previews go now: a content switch requested with the close may
 	// release the content set they read before the gesture ends. The window
-	// keeps its last frame meanwhile, since the screen is not cleared.
+	// keeps its last frame meanwhile, since the screen is not cleared. When
+	// the native front-end shell sits underneath on the same content, hand the
+	// live preview back so Home/Skirmish continues without restaging.
 	if s.preview != nil {
-		s.preview.Close()
-		s.preview = nil
+		if g := s.shell(); g != nil && g.frontendKind() == frontendNative && nlFrontendInst != nil && nlFrontendInst.adoptPreview(g, s.preview) {
+			s.preview = nil
+		} else {
+			s.preview.Close()
+			s.preview = nil
+		}
 	}
 }
 
@@ -340,8 +349,12 @@ func (s *nlScreen) finishHide() {
 	s.open, s.closing = false, false
 	s.pointerRect = image.Rectangle{}
 	if s.preview != nil {
-		s.preview.Close()
-		s.preview = nil
+		if g := s.shell(); g != nil && g.frontendKind() == frontendNative && nlFrontendInst != nil && nlFrontendInst.adoptPreview(g, s.preview) {
+			s.preview = nil
+		} else {
+			s.preview.Close()
+			s.preview = nil
+		}
 	}
 	g := s.shell()
 	if g != nil && g.cs != nil && clPtr != nil {
@@ -597,9 +610,15 @@ func (s *nlScreen) applyDraft(g *gameShell, draft nlDraft, touched map[string]bo
 		}
 	}
 	next.override = draft.override
+	if touched["frontend"] {
+		g.opts.FrontendSet = false
+	}
 	p := next.pres
 	p.Normalize()
 	g.setPresentation(p)
+	if touched["frontend"] {
+		g.syncFrontendMode()
+	}
 	if g.display.Glow != next.glow || g.display.GlowStrength != next.glowStrength {
 		g.display.Glow, g.display.GlowStrength = next.glow, next.glowStrength
 		g.applyRetailVisualOptions(clPtr)
@@ -1502,14 +1521,7 @@ func (s *nlScreen) drawHeader(screen *ebiten.Image, pages []nlPage) {
 	// that target and a gap before Presets before fitting the revision.
 	tabWidth -= 24 * u
 	x := 56 * u
-	if wm := s.art.wordmark; wm != nil {
-		b := wm.Bounds()
-		k := 44 * u / float64(b.Dy())
-		screenkit.Image(screen, wm, screenkit.Rect{X: x, Y: 22 * u, W: float64(b.Dx()) * k, H: 44 * u}, 1, true)
-		x += float64(b.Dx())*k + 14*u
-	} else {
-		x += s.fonts.Display.Draw(screen, "NANOLATHE", x, 60*u, screenkit.Style{Size: 34 * u, Tracking: 0.08, Top: nlGoldTop, Bottom: nlGoldBottom, Shadow: 0.06}) + 14*u
-	}
+	x += drawNLWordmark(screen, s.fonts, s.art, s.shell(), x, 22*u, u) + 14*u
 	// Modified builds carry a longer label; it shares the available header
 	// width without moving a tab under the action buttons
 	// (DESIGN_INTERFACE_HUD_INPUT §3.17).

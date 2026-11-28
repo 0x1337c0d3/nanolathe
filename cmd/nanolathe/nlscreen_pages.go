@@ -292,6 +292,7 @@ func (s *nlScreen) gameCards() []nlCard {
 			enhanced: true,
 		},
 		s.sidebarCard(),
+		s.frontendCard(),
 		s.languageCard(),
 		{
 			key: "autosave", label: "Autosave interval", pics: []string{"armcom", "corcom"}, kind: nlStepper,
@@ -322,6 +323,37 @@ func (s *nlScreen) gameCards() []nlCard {
 			},
 			scene: func(*nlDraft, int) string { return "armor" },
 		},
+	}
+}
+
+func (s *nlScreen) frontendCard() nlCard {
+	return nlCard{
+		key: "frontend", label: "Front-end", pics: []string{"armcom", "corcom"}, kind: nlHalves,
+		steps: []string{"Classic", "Native"},
+		subs:  []string{"Original 640×480 .GUI menus", "Full-resolution Nanolathe UI"},
+		get: func(d *nlDraft) int {
+			if g := s.shell(); g != nil && (g.frontendLockedNative() || !g.classicFrontendAvailable()) {
+				return 1
+			}
+			if d.pres.Frontend == settings.FrontendNative {
+				return 1
+			}
+			return 0
+		},
+		set: func(d *nlDraft, v int) {
+			if v == 1 {
+				d.pres.Frontend = settings.FrontendNative
+			} else {
+				d.pres.Frontend = settings.FrontendClassic
+			}
+		},
+		desc: func(_ *nlDraft, v int) string {
+			if v == 1 {
+				return "Uses the device-resolution Nanolathe front-end for the main menu, skirmish setup, loading and post-battle screens over a live battle backdrop."
+			}
+			return "Uses the original 640×480 authored .GUI menus, loading screen and post-battle summary."
+		},
+		scene: func(*nlDraft, int) string { return "armor" },
 	}
 }
 
