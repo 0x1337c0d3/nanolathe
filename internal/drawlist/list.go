@@ -223,7 +223,8 @@ type Sprite struct {
 	// differing palettes replays each against the palette its caller installed
 	// [03 §4.3.1]. It is a pointer to immutable-after-load palette tables, so the
 	// struct stays comparable [C-G2].
-	Pal *palette.Tables
+	Pal            *palette.Tables
+	ParticleFamily ParticleFamily
 }
 
 // Glyphs records one run of FNT text (docs/DESIGN_GPU_RENDERER.md §2.1). The
@@ -303,6 +304,9 @@ type Fill struct {
 	// NanoSubmerged suppresses Enhanced emission beneath the wet sea surface;
 	// the original particle core remains unchanged (GPU design §23.5).
 	NanoSubmerged bool
+	// ParticleFamily marks a Classic fill that a Modern procedural particle
+	// switch replaces when enabled (e.g. ParticleFamilyNano, ParticleFamilyExplosion).
+	ParticleFamily ParticleFamily
 	// WorldHeight and LightingScale use record pixels, as on Sprite.
 	WorldHeight, LightingScale float32
 	// Rect is the destination rectangle in screen pixels.
@@ -681,6 +685,7 @@ const (
 	familyLens
 	familyFeatureLayer
 	familyScene3D
+	familyParticles2D
 )
 
 // tag is one ordering entry: which family, and which element of that family's
@@ -719,6 +724,7 @@ type List struct {
 	// write a recorded slice again (FeatureLayer).
 	featureLayers []FeatureLayer
 	scene3D       []Scene3D
+	particles2D   []Particles2D
 
 	classicImages    []*ClassicModelImage
 	classicImageNext int
@@ -925,6 +931,15 @@ func (l *List) RecordScene3D(c Scene3D) {
 	l.scene3D = append(l.scene3D, c)
 }
 
+// RecordParticles2D appends one procedural 2D particle batch in record order.
+func (l *List) RecordParticles2D(c Particles2D) {
+	if len(c.Items) == 0 {
+		return
+	}
+	l.order = append(l.order, tag{familyParticles2D, len(l.particles2D)})
+	l.particles2D = append(l.particles2D, c)
+}
+
 // Reset truncates every backing slice to zero length WITHOUT freeing capacity,
 // so a re-recorded frame that fits reuses the arrays and allocates nothing.
 func (l *List) Reset() {
@@ -957,6 +972,8 @@ func (l *List) Reset() {
 	l.scorchMarks = l.scorchMarks[:0]
 	clear(l.scene3D)
 	l.scene3D = l.scene3D[:0]
+	clear(l.particles2D)
+	l.particles2D = l.particles2D[:0]
 }
 
 // Replay visits the recorded commands in exact record order and calls the
@@ -976,6 +993,7 @@ func (l *List) Replay(s Sink) {
 	markers, _ := s.(MarkerSink)
 	layers, _ := s.(FeatureLayerSink)
 	scene3d, _ := s.(Scene3DSink)
+	particles2d, _ := s.(Particles2DSink)
 	for _, t := range l.order {
 		switch t.fam {
 		case familyClear:
@@ -1035,6 +1053,10 @@ func (l *List) Replay(s Sink) {
 		case familyScene3D:
 			if scene3d != nil {
 				scene3d.Scene3D(l.scene3D[t.idx])
+			}
+		case familyParticles2D:
+			if particles2d != nil {
+				particles2d.Particles2D(l.particles2D[t.idx])
 			}
 		}
 	}
@@ -1130,6 +1152,10 @@ func (l *List) Clone() List {
 	c.scene3D = make([]Scene3D, len(l.scene3D))
 	for i, sc := range l.scene3D {
 		c.scene3D[i] = sc.Clone()
+	}
+	c.particles2D = make([]Particles2D, len(l.particles2D))
+	for i, pb := range l.particles2D {
+		c.particles2D[i] = Particles2D{Items: append([]Particle2D(nil), pb.Items...)}
 	}
 	return c
 }

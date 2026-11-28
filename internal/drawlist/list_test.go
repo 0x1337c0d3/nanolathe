@@ -288,3 +288,54 @@ func TestHaloExpandMatchesTheRadiusTest(t *testing.T) {
 		}
 	}
 }
+
+type particleCaptureSink struct {
+	noopSink
+	batches []Particles2D
+	scenes  []Scene3D
+}
+
+func (s *particleCaptureSink) Particles2D(b Particles2D) { s.batches = append(s.batches, b) }
+func (s *particleCaptureSink) Scene3D(sc Scene3D)        { s.scenes = append(s.scenes, sc) }
+
+type noopSink struct{}
+
+func (noopSink) Clear()          {}
+func (noopSink) Terrain(Terrain) {}
+func (noopSink) Sprite(Sprite)   {}
+func (noopSink) Glyphs(Glyphs)   {}
+func (noopSink) Fill(Fill)       {}
+func (noopSink) Line(Line)       {}
+func (noopSink) Points(Points)   {}
+func (noopSink) Flash(Flash)     {}
+func (noopSink) Halo(Halo)       {}
+func (noopSink) Model(Model)     {}
+func (noopSink) Fog(Fog)         {}
+func (noopSink) Surface(Surface) {}
+func (noopSink) Cursor(Cursor)   {}
+func (noopSink) Expand()         {}
+
+func TestParticlesCloneAndReplayOrder(t *testing.T) {
+	var l List
+	src2D := []Particle2D{{Family: ParticleFamilyExplosion, Kind: ParticleFireball, X: 10, Y: 20, Radius: 16}}
+	l.RecordParticles2D(Particles2D{Items: src2D})
+	src3D := []Particle3D{{Family: ParticleFamilyNano, Kind: ParticleNanoBeam, Segment: true, X: 1, Y: 2, Z: 3, EndX: 4, EndY: 5, EndZ: 6, Radius: 2}}
+	l.RecordScene3D(Scene3D{Particles: src3D})
+
+	cloned := l.Clone()
+	src2D[0].Radius = 999
+	src3D[0].Radius = 999
+	l.Reset()
+
+	// Replaying against a plain Sink (classic software) ignores optional particles cleanly.
+	cloned.Replay(noopSink{})
+
+	var cap particleCaptureSink
+	cloned.Replay(&cap)
+	if len(cap.batches) != 1 || len(cap.batches[0].Items) != 1 || cap.batches[0].Items[0].Radius != 16 {
+		t.Fatalf("cloned 2D particles = %+v", cap.batches)
+	}
+	if len(cap.scenes) != 1 || len(cap.scenes[0].Particles) != 1 || cap.scenes[0].Particles[0].Radius != 2 {
+		t.Fatalf("cloned 3D particles = %+v", cap.scenes)
+	}
+}

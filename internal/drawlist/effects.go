@@ -87,6 +87,14 @@ type Effects struct {
 	// top left, the sample the native raster takes, so edges are whole pixels
 	// with no coverage blend (§17.5).
 	Supersample bool
+
+	// Procedural shader particle switches, nanolathe colour mode (0 Authored,
+	// 1 Green, 2 Team), and secondary sub-particle density (50..200).
+	ExplosionParticles bool
+	SmokeParticles     bool
+	NanoParticles      bool
+	NanoColorMode      uint8
+	ParticleDensity    int
 }
 
 // AllEffects is the default selection: every switch on and every amount at 100.
@@ -99,7 +107,10 @@ func AllEffects() Effects {
 		BlastRings: true, FireShimmer: true, WreckGlow: true, WreckShimmer: true,
 		Scorch:      true,
 		SoftShadows: true, ShadowSoftness: 100,
-		Supersample: true,
+		Supersample:        true,
+		ExplosionParticles: true, SmokeParticles: true, NanoParticles: true,
+		NanoColorMode:   NanoColorAuthored,
+		ParticleDensity: 100,
 	}
 }
 

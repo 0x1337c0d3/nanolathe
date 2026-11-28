@@ -95,6 +95,8 @@ func TestParseRejectsShapesNoLoaderCouldUse(t *testing.T) {
 		{name: "nested marker", body: `{"detect":["a\\b"]}`, want: "not a single directory"},
 		{name: "negative page size", body: `{"presentation":{"build_menu_page_size":-1}}`, want: "build_menu_page_size -1 is negative"},
 		{name: "unknown frontend", body: `{"presentation":{"frontend":"retro"}}`, want: `frontend "retro" is unknown`},
+		{name: "bad nano_color", body: `{"presentation":{"nano_color":"green"}}`, want: `nano_color "green" is invalid`},
+		{name: "bad side_nano_colors", body: `{"presentation":{"side_nano_colors":["#123456","xyz"]}}`, want: `side_nano_colors[1] "xyz" is invalid`},
 		{name: "negative limit", body: `{"limits":{"tnt_bytes":-1}}`, want: "negative"},
 		{name: "trailing data", body: `{} {}`, want: "trailing data"},
 	} {
@@ -105,12 +107,16 @@ func TestParseRejectsShapesNoLoaderCouldUse(t *testing.T) {
 			}
 		})
 	}
-	authored, err := profiles.Parse([]byte(`{"detect":["houseUnits"],"layout":{"units":"houseUnits"},"limits":{"units":900},"presentation":{"frontend":"native","title":"Iron Horizon"}}`), "house", "house.json content")
+	authored, err := profiles.Parse([]byte(`{"detect":["houseUnits"],"layout":{"units":"houseUnits"},"limits":{"units":900},"presentation":{"frontend":"native","title":"Iron Horizon","nano_color":"#38f2ff","side_nano_colors":["#38f2ff","#ff8a2b"]}}`), "house", "house.json content")
 	if err != nil {
 		t.Fatal(err)
 	}
 	if authored.Name != "house" || authored.Directories["units"] != "houseUnits" || authored.Limits.Units != 900 || authored.Detect[0] != "houseUnits" ||
-		authored.Presentation.Frontend != profiles.FrontendNative || authored.Presentation.Title != "Iron Horizon" {
+		authored.Presentation.Frontend != profiles.FrontendNative || authored.Presentation.Title != "Iron Horizon" ||
+		authored.Presentation.NanoColor != "#38f2ff" || authored.Presentation.SideNanoColors[1] != "#ff8a2b" {
 		t.Fatalf("authored profile = %+v", authored)
+	}
+	if rgb, ok := profiles.ParseHexRGB("#38f2ff"); !ok || rgb != [3]uint8{0x38, 0xf2, 0xff} {
+		t.Fatalf("ParseHexRGB = %v, %v", rgb, ok)
 	}
 }

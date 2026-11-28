@@ -53,7 +53,7 @@ func TestPresentationPreferencesLoadAndRoundTrip(t *testing.T) {
 		{"invalid preferences", `{"version":1,"presentation":{"renderer":"unknown","fps":-1}}`, want("modern", 60)},
 		// A file that omits the effect keys entirely still decodes to the
 		// defaults, and a stored 0 is "off" and survives the round trip.
-		{"effects off", `{"version":1,"presentation":{"renderer":"modern","fps":60,"waterSurface":0,"waterMotion":0,"waterFoam":0,"waterReflections":0,"hovercraftLandWash":0,"modelLight":0,"groundLight":0,"finish":0,"glint":0,"blastRings":0,"fireShimmer":0,"wreckGlow":0,"wreckShimmer":0,"scorch":0,"softShadows":0,"supersample":0}}`,
+		{"effects off", `{"version":1,"presentation":{"renderer":"modern","fps":60,"waterSurface":0,"waterMotion":0,"waterFoam":0,"waterReflections":0,"hovercraftLandWash":0,"modelLight":0,"groundLight":0,"finish":0,"glint":0,"blastRings":0,"fireShimmer":0,"wreckGlow":0,"wreckShimmer":0,"scorch":0,"softShadows":0,"supersample":0,"explosionParticles":0,"smokeParticles":0,"nanoParticles":0}}`,
 			want("modern", 60, allOff)},
 		{"land wash off", `{"version":1,"presentation":{"hovercraftLandWash":0}}`, want("modern", 60, func(p *Presentation) { p.HovercraftLandWash = 0 })},
 		{"land wash repaired", `{"version":1,"presentation":{"hovercraftLandWash":-1}}`, want("modern", 60)},
@@ -912,5 +912,35 @@ func TestPresentationFrontendPreferenceAndLayering(t *testing.T) {
 	layered, err := Layer(Defaults(), []byte(`{"presentation":{"frontend":"native"}}`))
 	if err != nil || layered.Presentation.Frontend != FrontendNative {
 		t.Fatalf("layered frontend = %q, err = %v", layered.Presentation.Frontend, err)
+	}
+}
+
+func TestParticleSettingsDefaultsNormalizeAndRoundTrip(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "settings.json")
+	t.Setenv(EnvPath, path)
+	def := DefaultPresentation()
+	if def.ExplosionParticles != 1 || def.SmokeParticles != 1 || def.NanoParticles != 1 || def.NanoColorMode != NanoColorAuthored || def.ParticleDensity != 100 {
+		t.Fatalf("unexpected particle defaults: %+v", def)
+	}
+	block := Defaults()
+	block.Presentation.ExplosionParticles = 0
+	block.Presentation.SmokeParticles = 0
+	block.Presentation.NanoColorMode = NanoColorTeam
+	block.Presentation.ParticleDensity = 150
+	if err := block.Save(); err != nil {
+		t.Fatal(err)
+	}
+	loaded, err := Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if loaded.Presentation.ExplosionParticles != 0 || loaded.Presentation.SmokeParticles != 0 || loaded.Presentation.NanoParticles != 1 ||
+		loaded.Presentation.NanoColorMode != NanoColorTeam || loaded.Presentation.ParticleDensity != 150 {
+		t.Fatalf("loaded particle settings = %+v", loaded.Presentation)
+	}
+	bad := Presentation{ExplosionParticles: -1, NanoColorMode: 9, ParticleDensity: 999}
+	bad.Normalize()
+	if bad.ExplosionParticles != 1 || bad.NanoColorMode != NanoColorAuthored || bad.ParticleDensity != MaxParticleDensity {
+		t.Fatalf("normalized particle settings = %+v", bad)
 	}
 }

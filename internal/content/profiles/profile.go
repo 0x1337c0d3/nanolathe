@@ -70,6 +70,12 @@ type Presentation struct {
 	// Title overrides the NANOLATHE wordmark text on native front-end screens
 	// when authored by a standalone game or total conversion.
 	Title string `json:"title,omitempty"`
+	// NanoColor is an optional default #RRGGBB hex colour for procedural
+	// nanolathe streams and weld sparks when NanoColorMode is Authored.
+	NanoColor string `json:"nano_color,omitempty"`
+	// SideNanoColors optionally overrides NanoColor per faction ordinal
+	// (SIDE0..SIDE9 in SIDEDATA.TDF), each a #RRGGBB hex colour or empty.
+	SideNanoColors [10]string `json:"side_nano_colors,omitempty"`
 	// These logical resource paths are host presentation inputs. Empty fields
 	// retain the retail assets; they never change the catalog or a rule set.
 	MainMenuBackground     string `json:"main_menu_background,omitempty"`
@@ -167,6 +173,19 @@ func Parse(data []byte, name, origin string) (Profile, error) {
 	default:
 		return Profile{}, fail(fmt.Sprintf("content presentation frontend %q is unknown", profile.Presentation.Frontend), `"classic", "native" or omitted`)
 	}
+	if c := profile.Presentation.NanoColor; c != "" {
+		if _, ok := ParseHexRGB(c); !ok {
+			return Profile{}, fail(fmt.Sprintf("content presentation nano_color %q is invalid", c), `"#RRGGBB" hex colour or omitted`)
+		}
+	}
+	for i, c := range profile.Presentation.SideNanoColors {
+		if c == "" {
+			continue
+		}
+		if _, ok := ParseHexRGB(c); !ok {
+			return Profile{}, fail(fmt.Sprintf("content presentation side_nano_colors[%d] %q is invalid", i, c), `"#RRGGBB" hex colour or ""`)
+		}
+	}
 	if profile.Limits.Units < 0 || profile.Limits.Weapons < 0 || profile.Limits.TNTBytes < 0 || profile.Limits.LOSBytes < 0 {
 		return Profile{}, fail("a content limit is negative", "non-negative limits, or omitted for the retail value")
 	}
@@ -184,4 +203,35 @@ func Parse(data []byte, name, origin string) (Profile, error) {
 		}
 	}
 	return profile, nil
+}
+
+// ParseHexRGB parses a strict "#RRGGBB" colour string into 8-bit RGB channels.
+func ParseHexRGB(s string) ([3]uint8, bool) {
+	s = strings.TrimSpace(s)
+	if len(s) != 7 || s[0] != '#' {
+		return [3]uint8{}, false
+	}
+	var out [3]uint8
+	for i := 0; i < 3; i++ {
+		hi, ok1 := hexNibble(s[1+i*2])
+		lo, ok2 := hexNibble(s[2+i*2])
+		if !ok1 || !ok2 {
+			return [3]uint8{}, false
+		}
+		out[i] = hi<<4 | lo
+	}
+	return out, true
+}
+
+func hexNibble(b byte) (uint8, bool) {
+	switch {
+	case b >= '0' && b <= '9':
+		return b - '0', true
+	case b >= 'a' && b <= 'f':
+		return b - 'a' + 10, true
+	case b >= 'A' && b <= 'F':
+		return b - 'A' + 10, true
+	default:
+		return 0, false
+	}
 }

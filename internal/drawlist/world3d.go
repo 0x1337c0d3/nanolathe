@@ -38,6 +38,7 @@ type Billboard3D struct {
 	Color            uint8
 	Trans            bool
 	GroundDecal      bool
+	ParticleFamily   ParticleFamily
 }
 
 // Line3D is a 3D world-space segment (lasers, beams, selection quads, range/order lines).
@@ -69,6 +70,7 @@ type Scene3D struct {
 	Faces      []Face3D
 	Billboards []Billboard3D
 	Lines      []Line3D
+	Particles  []Particle3D
 }
 
 // Clone deep-copies mutable per-frame slices while sharing immutable assets.
@@ -80,6 +82,7 @@ func (s Scene3D) Clone() Scene3D {
 	out.Faces = append([]Face3D(nil), s.Faces...)
 	out.Billboards = append([]Billboard3D(nil), s.Billboards...)
 	out.Lines = append([]Line3D(nil), s.Lines...)
+	out.Particles = append([]Particle3D(nil), s.Particles...)
 	return out
 }
 

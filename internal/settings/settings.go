@@ -105,6 +105,15 @@ const (
 	// (DESIGN_GPU_RENDERER §30); 0 is off.
 	DefaultEffectStrength = 100
 	MaxEffectStrength     = 200
+	// DefaultParticleDensity, MinParticleDensity and MaxParticleDensity bound
+	// the procedural particle system's secondary sub-particle multiplier.
+	DefaultParticleDensity = 100
+	MinParticleDensity     = 50
+	MaxParticleDensity     = 200
+
+	NanoColorAuthored = 0
+	NanoColorGreen    = 1
+	NanoColorTeam     = 2
 
 	DefaultGamma = 12
 	// `VISUALS` `GAMMA` is a kind-4 slider whose maximum is 20; the stored
@@ -879,6 +888,15 @@ type Presentation struct {
 	// TrailStrength is a percentage of the trail layer's tuned peak opacity.
 	// It alone governs the trail layer: zero is off.
 	TrailStrength int `json:"trailStrength"`
+	// Procedural GPU shader particle family switches (1 = Modern shader
+	// particles, 0 = Classic GAF sprites / solid squares), nanolathe colour
+	// selector (0 Authored, 1 Green, 2 Team), and secondary sub-particle
+	// density percentage (50..200, default 100).
+	ExplosionParticles int `json:"explosionParticles"`
+	SmokeParticles     int `json:"smokeParticles"`
+	NanoParticles      int `json:"nanoParticles"`
+	NanoColorMode      int `json:"nanoColorMode"`
+	ParticleDensity    int `json:"particleDensity"`
 
 	// Overview and the Megamap* keys are the optional megamap overview
 	// (DESIGN_INTERFACE_HUD_INPUT §3.15; megamap.go).
@@ -941,9 +959,12 @@ func DefaultPresentation() Presentation {
 		FireShimmer: DefaultEffectSwitch, WreckGlow: DefaultEffectSwitch, WreckShimmer: DefaultEffectSwitch,
 		Scorch:      DefaultEffectSwitch,
 		SoftShadows: DefaultEffectSwitch, ShadowSoftness: DefaultEffectStrength,
-		Supersample:   DefaultEffectSwitch,
-		TrailStrength: DefaultTrailStrength,
-		MegamapWheel:  1, MegamapWheelMove: 1, MegamapFlash: 1,
+		Supersample:        DefaultEffectSwitch,
+		TrailStrength:      DefaultTrailStrength,
+		ExplosionParticles: DefaultEffectSwitch, SmokeParticles: DefaultEffectSwitch, NanoParticles: DefaultEffectSwitch,
+		NanoColorMode:   NanoColorAuthored,
+		ParticleDensity: DefaultParticleDensity,
+		MegamapWheel:    1, MegamapWheelMove: 1, MegamapFlash: 1,
 		PlayerDotColors:     DefaultPlayerDotColors,
 		MegamapWeapon1Color: MegamapColorDefault, MegamapWeapon2Color: MegamapColorDefault, MegamapWeapon3Color: MegamapColorDefault,
 		MegamapRadarColor: MegamapColorDefault, MegamapSonarColor: MegamapColorDefault,
@@ -1051,6 +1072,14 @@ func (p *Presentation) Normalize() {
 			*value = MaxEffectStrength
 		}
 	}
+	if p.NanoColorMode < NanoColorAuthored || p.NanoColorMode > NanoColorTeam {
+		p.NanoColorMode = NanoColorAuthored
+	}
+	if p.ParticleDensity < MinParticleDensity {
+		p.ParticleDensity = DefaultParticleDensity
+	} else if p.ParticleDensity > MaxParticleDensity {
+		p.ParticleDensity = MaxParticleDensity
+	}
 	p.normalizeMegamap()
 	p.normalizeZoom()
 }
@@ -1067,6 +1096,7 @@ func (p *Presentation) effectSwitches() []*int {
 		&p.Scorch,
 		&p.SoftShadows,
 		&p.Supersample,
+		&p.ExplosionParticles, &p.SmokeParticles, &p.NanoParticles,
 	}
 }
 
