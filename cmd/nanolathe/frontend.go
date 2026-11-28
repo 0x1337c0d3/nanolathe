@@ -95,6 +95,9 @@ type menuAssets struct {
 	// briefing is loaded lazily after a campaign mission resolves its planet;
 	// MSNBRIEF is not needed by the shell's skirmish path.
 	briefing *retailPanelAssets
+	// sharedOnly marks a palette/support-only bundle loaded for the native
+	// front-end when classic .GUI/.PCX menu files are absent.
+	sharedOnly bool
 }
 
 // gameShell owns only frontend state and the battle hand-off. Menu state is

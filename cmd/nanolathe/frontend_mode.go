@@ -52,7 +52,7 @@ func loadFrontendAssets(opts Options, cs *contentSet) *menuAssets {
 // battle HUD/modals and map previews without requiring any .GUI or .PCX
 // front-end screens.
 func loadSharedMenuAssets(cs *contentSet) *menuAssets {
-	a := &menuAssets{panel: make(map[shellMode]*retailPanelAssets)}
+	a := &menuAssets{panel: make(map[shellMode]*retailPanelAssets), sharedOnly: true}
 	if cs == nil || cs.fs == nil {
 		a.err = fmt.Errorf("nanolathe: frontend assets: missing VFS: logical path <install>, providers searched [], expected mounted content")
 		return a
@@ -99,7 +99,7 @@ func (g *gameShell) classicFrontendAvailable() bool {
 
 // frontendKind resolves the active front-end shell:
 //  1. Content profile lock (content.presentation.frontend == "native") or
-//     absent classic .GUI main menu -> frontendNative
+//     shared-only asset bundle (classic .GUI menus absent) -> frontendNative
 //  2. Explicit --frontend CLI flag -> opts.Frontend
 //  3. Live/persisted presentation.frontend -> g.presentation.Frontend
 //  4. Default -> frontendClassic
@@ -107,7 +107,7 @@ func (g *gameShell) frontendKind() frontendKind {
 	if g == nil {
 		return frontendClassic
 	}
-	if g.frontendLockedNative() || !g.classicFrontendAvailable() {
+	if g.frontendLockedNative() || (g.assets != nil && g.assets.sharedOnly) {
 		return frontendNative
 	}
 	if g.opts.FrontendSet {
