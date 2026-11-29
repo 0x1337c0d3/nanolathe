@@ -183,6 +183,11 @@ func bindStrict(fs vfs.FSOps, req BindingRequest, authority *checkpoint.BindingA
 	info := vfs.EntryInfo{Path: logical, Name: logical, Source: req.ProgramProvenance}
 	program := req.Program
 	if program == nil {
+		if strings.HasSuffix(logical, ".bos") {
+			return nil, &BindingError{Diagnostics: []BindingDiagnostic{{
+				Code: BindingMalformedCOB, Logical: logical, Provider: providersFor(fs, logical, info), Expected: "compiled COB program", Detail: ".bos source must be compiled before strict binding",
+			}}}
+		}
 		var statErr error
 		info, statErr = fs.Stat(logical)
 		if statErr != nil || info.IsDir {
@@ -367,8 +372,8 @@ func bindingPath(req BindingRequest) (logical, unitName string, err error) {
 	}
 	if logical != "" {
 		logical = strings.ToLower(strings.TrimSpace(logical))
-		if !strings.HasPrefix(logical, "scripts/") || !strings.HasSuffix(logical, ".cob") {
-			err = fmt.Errorf("cob: script path %q must be a logical scripts/*.cob path", req.ScriptPath)
+		if !strings.HasPrefix(logical, "scripts/") || (!strings.HasSuffix(logical, ".cob") && !strings.HasSuffix(logical, ".bos")) {
+			err = fmt.Errorf("cob: script path %q must be a logical scripts/*.cob or scripts/*.bos path", req.ScriptPath)
 		}
 	}
 	if unitName == "" {

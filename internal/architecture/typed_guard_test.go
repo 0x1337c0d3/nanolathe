@@ -533,10 +533,9 @@ var mapFunctionHashes = map[string]string{
 	// All map ranges only collect a key union; its sorted slice still drives
 	// every class-vector calculation and write (I1).
 	"internal/ai/strategic.go *Strategic.recomputeClassVectors": "fc4ad28301055ae7a07a283a792f413f30a347d25fe8b4c1d8ed729227f4841e",
-	// Re-audited: the piece link now uses retail's slot pass and records link
-	// notes [04 R-COB-01 §4]. The two port-install ranges are unchanged and
-	// still only install handlers by key (I1).
-	"internal/cob/binding.go bindStrict":                        "2a947c14c9ce75fbb8f23deb6f8a48e76b8bea4f9a0fa9db524c66b0742b48f4",
+	// Re-audited: bindStrict now rejects uncompiled .bos paths when Program is nil.
+	// The two port-install ranges are unchanged and still only install handlers by key (I1).
+	"internal/cob/binding.go bindStrict":                        "3a9b9d3a3e6964669412131b2a1acbb9736c86326ecc1a35f11dd6464944823d",
 	"internal/construction/placement.go *Service.BuilderLinks":  "ab64326b5234a8e82416673727052e72d47df694047af752dba5b34341f3c0bf",
 	"internal/construction/placement.go *Service.SnapshotLinks": "c001891b664d5693829dc524e5c7bad19b8a14c4341d396557013d6a5c1b40ca",
 	// Re-audited: rebuilds retain the key/value buffers and clear old pointer
@@ -560,9 +559,11 @@ var mapFunctionHashes = map[string]string{
 	"internal/session/mission.go pruneRestrictedBuildMenus": "166474bda03242d6710515c18671e3b6da60c12176c40c6a7ac2006e535151b4",
 	// A Modern AI brain's parameter overrides, applied in sorted name order
 	// when the brain is built; a think never reaches it (I1).
-	"internal/aikit/brains/utility/params.go ParseParams":         "4e69b3d510bbaf5e0ae6ad1d6ef0e39443eae75eda7d248adc2a29c386de3e19",
-	"internal/units/cob_binding.go bindUnitPortHandlers":          "31dfa18e2683e5bec165669f55e4f5dad260588513831504622f3b1596ba5548",
-	"internal/units/cob_binding.go bindCOBWithPortsAndVisibility": "d1d6860864e573f34a1a654d7776da50141e3717b53f603b93b97e5447d26e6f",
+	"internal/aikit/brains/utility/params.go ParseParams": "4e69b3d510bbaf5e0ae6ad1d6ef0e39443eae75eda7d248adc2a29c386de3e19",
+	"internal/units/cob_binding.go bindUnitPortHandlers":  "31dfa18e2683e5bec165669f55e4f5dad260588513831504622f3b1596ba5548",
+	// Re-audited: bindCOBWithPortsAndVisibility uses def.ScriptProvenance.LogicalPath
+	// when non-empty. The portHandlers map range is unchanged and installs by key only (I1).
+	"internal/units/cob_binding.go bindCOBWithPortsAndVisibility": "ca21704103ceea887099afe2ba1d048bbfd0693ff49d2b477981dc33622e9511",
 }
 
 func checkAuthoritativeTypedMapRanges(t *testing.T) {

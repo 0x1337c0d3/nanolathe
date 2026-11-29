@@ -1377,6 +1377,14 @@ func (w *World) hasLoadableCOB(def *content.UnitDef) bool {
 		if strings.TrimSpace(name) == "" {
 			continue
 		}
+		res := content.ResolveUnitScript(w.cobFS, name)
+		if res.Found && res.IsBOS {
+			prog, _, _, found, err := content.LoadUnitScript(w.cobFS, name)
+			if err == nil && found && prog != nil && len(prog.Code) != 0 {
+				return true
+			}
+			continue
+		}
 		prog, found, err := w.cobLoader.Load(w.cobFS, name)
 		if err == nil && found && prog != nil && len(prog.Code) != 0 {
 			return true
@@ -1393,18 +1401,37 @@ func (w *World) missingCOBError(def *content.UnitDef) error {
 			name = def.CanonicalKey
 		}
 	}
-	logical := "scripts/" + strings.ToLower(strings.TrimSpace(name)) + ".cob"
+	key := strings.ToLower(strings.TrimSpace(name))
+	logical := "scripts/" + key + ".cob"
+	if def != nil && strings.TrimSpace(def.ScriptProvenance.LogicalPath) != "" {
+		logical = strings.ToLower(strings.TrimSpace(def.ScriptProvenance.LogicalPath))
+	}
 	providers := "<none>"
 	if w != nil && w.cobFS != nil {
 		if sources, ok := w.cobFS.(interface{ Sources(string) []vfs.EntryInfo }); ok {
 			ids := make([]string, 0)
-			for _, entry := range sources.Sources(logical) {
+			addEntry := func(entry vfs.EntryInfo) {
 				id := entry.Source.ProviderID()
 				if id == "" {
 					id = entry.Source.ProviderType
 				}
-				if id != "" {
-					ids = append(ids, id)
+				if id == "" {
+					return
+				}
+				for _, existing := range ids {
+					if existing == id {
+						return
+					}
+				}
+				ids = append(ids, id)
+			}
+			for _, entry := range sources.Sources(logical) {
+				addEntry(entry)
+			}
+			bosPath := "scripts/" + key + ".bos"
+			if bosPath != logical {
+				for _, entry := range sources.Sources(bosPath) {
+					addEntry(entry)
 				}
 			}
 			if len(ids) != 0 {
@@ -1515,11 +1542,23 @@ func (w *World) attachCOB(u *Unit) error {
 	}
 	prog := u.Def.Script
 	if (prog == nil || len(prog.Code) == 0) && w.cobLoader != nil && w.cobFS != nil {
-		// Resolve via the configured loader (cached, case-insensitive) [04 §4.1].
-		if p, ok, _ := w.cobLoader.Load(w.cobFS, u.Def.UnitName); ok && p != nil {
-			prog = p
-		} else if p, ok, _ := w.cobLoader.Load(w.cobFS, u.Def.CanonicalKey); ok && p != nil {
-			prog = p
+		// Resolve via VFS script precedence (.bos vs .cob) or configured loader [04 §4.1].
+		for _, name := range []string{u.Def.UnitName, u.Def.CanonicalKey} {
+			if strings.TrimSpace(name) == "" {
+				continue
+			}
+			res := content.ResolveUnitScript(w.cobFS, name)
+			if res.Found && res.IsBOS {
+				if p, _, _, ok, err := content.LoadUnitScript(w.cobFS, name); err == nil && ok && p != nil {
+					prog = p
+					break
+				}
+				continue
+			}
+			if p, ok, _ := w.cobLoader.Load(w.cobFS, name); ok && p != nil {
+				prog = p
+				break
+			}
 		}
 	}
 	if prog == nil || len(prog.Code) == 0 {

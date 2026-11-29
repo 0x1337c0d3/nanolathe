@@ -13,7 +13,6 @@ import (
 	"strings"
 
 	"github.com/nanolathe-gg/nanolathe/formats"
-	"github.com/nanolathe-gg/nanolathe/internal/cob"
 	"github.com/nanolathe-gg/nanolathe/internal/model"
 	"github.com/nanolathe-gg/nanolathe/vfs"
 )
@@ -1571,49 +1570,6 @@ func requiredModelPath(name string) string {
 		return ""
 	}
 	return "objects3d/" + name + ".3do"
-}
-
-// fillUnitRecordScripts retains unavailable programs as catalog warnings.
-// Unit creation refuses a required missing program; unrelated definitions
-// remain usable [04 R-COB-04 §8], DESIGN_CONTENT_VFS §3.4 C9.
-func fillUnitRecordScripts(fs vfs.FSOps, records []*UnitDef) []string {
-	if fs == nil || len(records) == 0 {
-		return nil
-	}
-	var warnings []string
-	for _, u := range records {
-		if u == nil {
-			continue
-		}
-		logical := vfs.ResourcePath("scripts", CanonicalKey(u.UnitName), "cob")
-		u.Script = nil
-		u.ScriptProvenance = vfs.Provenance{LogicalPath: logical}
-		info, statErr := fs.Stat(logical)
-		if statErr != nil || info.IsDir {
-			warnings = append(warnings, unitScriptMissingError(fs, logical).Error())
-			continue
-		}
-		u.ScriptProvenance = info.Source
-		u.ScriptProvenance.LogicalPath = logical
-		// Read the same winning logical path that was just inspected, retaining
-		// read failures instead of collapsing them into a missing-file result.
-		// Keep the COB loader's existing host byte bound [fmt cob].
-		data, err := fs.ReadFileLimit(logical, 4<<20)
-		var prog *cob.Program
-		if err == nil {
-			prog, err = cob.Load(data)
-		}
-		if err != nil || prog == nil || len(prog.Code) == 0 {
-			warning := unitScriptMissingError(fs, logical).Error()
-			if err != nil {
-				warning += ": " + err.Error()
-			}
-			warnings = append(warnings, warning)
-			continue
-		}
-		u.Script = prog
-	}
-	return warnings
 }
 
 // fillUnitRecordBuildPages compiles every definition's build-menu page-count byte from

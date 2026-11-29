@@ -362,7 +362,8 @@ type freezer struct {
 	provenance      []SimulationInputProvenance
 	// modelTops is the definition loader's height walk per catalog model path,
 	// present only where the file parsed [02 R-CAT-01 §7].
-	modelTops map[string]int32
+	modelTops  map[string]int32
+	scriptDeps map[string][]string
 }
 
 func (f *freezer) addProvenance(family uint8, key string, ordinal uint32, paths ...string) {
@@ -486,6 +487,7 @@ func (f *freezer) checkCatalogCapture(r SimulationInputRequest) error {
 	}
 	programs := make(map[string]*cob.Program)
 	loaded := make(map[string]bool)
+	f.scriptDeps = make(map[string][]string)
 	for _, u := range f.cat.unitRecordView() {
 		if u == nil {
 			continue
@@ -498,12 +500,20 @@ func (f *freezer) checkCatalogCapture(r SimulationInputRequest) error {
 		if u.ModelTopFixed != top || u.ModelTop != (top>>16)&0xFF {
 			return reject(modelPath, fmt.Sprintf("model height %d for unit %q, the catalog carries %d", top, u.UnitName, u.ModelTopFixed))
 		}
-		scriptPath := vfs.ResourcePath("scripts", CanonicalKey(u.UnitName), "cob")
-		if !loaded[scriptPath] {
-			programs[scriptPath], _ = capturedProgram(f.view, scriptPath)
-			loaded[scriptPath] = true
+		unitKey := CanonicalKey(u.UnitName)
+		scriptPath := vfs.ResourcePath("scripts", unitKey, "cob")
+		if !loaded[unitKey] {
+			prog, deps, resolvedPath, _ := capturedUnitProgram(f.view, u.UnitName)
+			programs[unitKey] = prog
+			f.scriptDeps[unitKey] = deps
+			if resolvedPath != "" {
+				scriptPath = resolvedPath
+			}
+			loaded[unitKey] = true
+		} else if deps := f.scriptDeps[unitKey]; len(deps) > 0 {
+			scriptPath = deps[0]
 		}
-		captured := programs[scriptPath]
+		captured := programs[unitKey]
 		switch {
 		case usableProgram(u.Script) != usableProgram(captured):
 			return reject(scriptPath, fmt.Sprintf("the program unit %q was compiled with", u.UnitName))
@@ -546,14 +556,38 @@ func (f *freezer) freezeScripts() {
 			continue
 		}
 		entry := SimulationInput{Family: SimulationFamilyCOB, Key: "unit/" + u.CanonicalKey, Ordinal: uint32(i + 1)}
-		// The strict binder's own path rule (cob.BindStrict's bindingPath).
-		bindPath := strings.ToLower(strings.TrimSpace("scripts/" + u.UnitName + ".cob"))
-		// The binder's provider report for this path is diagnostic text only;
-		// it is captured so the frozen view reports it exactly.
-		f.view.(sourceLister).Sources(bindPath)
+		unitKey := CanonicalKey(u.UnitName)
+		cobPath := vfs.ResourcePath("scripts", unitKey, "cob")
+		bosPath := vfs.ResourcePath("scripts", unitKey, "bos")
+		// The strict binder's fallback path rule (cob.BindStrict's bindingPath)
+		// appends .cob without ResourcePath dot-stripping.
+		bindCOBPath := strings.ToLower(strings.TrimSpace("scripts/" + u.UnitName + ".cob"))
+		bindBOSPath := strings.ToLower(strings.TrimSpace("scripts/" + u.UnitName + ".bos"))
+		res := ResolveUnitScript(f.view, u.UnitName)
+		bindPath := res.LogicalPath
+		if bindPath == "" {
+			bindPath = bindCOBPath
+		}
+		// The binder's provider report for script paths is diagnostic text;
+		// capture them so the frozen view reports searched providers deterministically.
+		f.view.(sourceLister).Sources(cobPath)
+		f.view.(sourceLister).Sources(bosPath)
+		if bindCOBPath != cobPath {
+			f.view.(sourceLister).Sources(bindCOBPath)
+		}
+		if bindBOSPath != bosPath {
+			f.view.(sourceLister).Sources(bindBOSPath)
+		}
+
+		provPaths := f.scriptDeps[unitKey]
 		if usableProgram(u.Script) {
 			entry.Presence = SimulationInputPresent
 			entry.SemanticDigest = programSemanticDigest(u.Script)
+			if len(provPaths) == 0 {
+				if _, deps, _, ok := capturedUnitProgram(f.view, u.UnitName); ok {
+					provPaths = deps
+				}
+			}
 		} else {
 			// A record without a compiled program: the strict binder reads
 			// its script path, and the allocator's pre-check asks the loader
@@ -563,14 +597,25 @@ func (f *freezer) freezeScripts() {
 					_, _, _ = cob.LoadFromFS(f.view, name)
 				}
 			}
-			if prog, ok := capturedProgram(f.view, bindPath); ok {
+			if prog, deps, resolvedPath, ok := capturedUnitProgram(f.view, u.UnitName); ok {
 				entry.Presence = SimulationInputFallback
-				entry.FallbackKey = snapshotKey(bindPath)
+				entry.FallbackKey = snapshotKey(resolvedPath)
 				entry.SemanticDigest = programSemanticDigest(prog)
+				provPaths = deps
+			} else if !res.Found || !res.IsBOS {
+				if prog, ok := capturedProgram(f.view, bindCOBPath); ok {
+					entry.Presence = SimulationInputFallback
+					entry.FallbackKey = snapshotKey(bindCOBPath)
+					entry.SemanticDigest = programSemanticDigest(prog)
+					provPaths = []string{bindCOBPath}
+				}
 			}
 		}
+		if len(provPaths) == 0 {
+			provPaths = []string{bindPath}
+		}
 		f.entries = append(f.entries, entry)
-		f.addProvenance(SimulationFamilyCOB, entry.Key, entry.Ordinal, bindPath)
+		f.addProvenance(SimulationFamilyCOB, entry.Key, entry.Ordinal, provPaths...)
 	}
 }
 
