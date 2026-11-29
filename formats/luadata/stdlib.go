@@ -1136,7 +1136,11 @@ func (st *evalState) fnStringFormat(args []Value) ([]Value, error) {
 			if hasPlus || hasSpace || hasHash || hasZero {
 				return nil, &Error{Kind: ErrRuntime, Msg: fmt.Sprintf("invalid conversion '%s' to 'format'", spec)}
 			}
-			piece = fmt.Sprintf(spec, val.String())
+			formatted, ferr := formatLuaString(val.String(), spec, hasMinus, width, hasDot, prec)
+			if ferr != nil {
+				return nil, &Error{Kind: ErrRuntime, Msg: fmt.Sprintf("bad argument #%d to 'format' (%s)", argIdx, ferr.Error())}
+			}
+			piece = formatted
 		case 'q':
 			if spec != "%q" {
 				return nil, &Error{Kind: ErrRuntime, Msg: "specifier '%q' cannot have modifiers"}
@@ -1243,6 +1247,23 @@ func formatLuaNonFiniteFloat(f float64, conv byte, hasMinus, hasPlus, hasSpace b
 		return body + pad
 	}
 	return pad + body
+}
+
+func formatLuaString(s string, spec string, hasMinus bool, width int, hasDot bool, prec int) (string, error) {
+	if spec != "%s" && strings.IndexByte(s, 0) >= 0 {
+		return "", errors.New("string contains zeros")
+	}
+	if hasDot && prec < len(s) {
+		s = s[:prec]
+	}
+	if width <= len(s) {
+		return s, nil
+	}
+	pad := strings.Repeat(" ", width-len(s))
+	if hasMinus {
+		return s + pad, nil
+	}
+	return pad + s, nil
 }
 
 func quoteLuaValue(v Value) (string, error) {

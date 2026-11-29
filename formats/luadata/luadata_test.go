@@ -1291,6 +1291,11 @@ return {
 	oct_hash_width = string.format("%#5.0o|%-#5.0o|%#05.0o|%#08o|%#8o|%#08o", 0, 0, 0, 15, 15, 0),
 	oct_hash_prec = string.format("%#8.4o|%#8.4o", 8, 15),
 	hex_prec0_zero = string.format("%#.0x|%#.0X|%.0o", 0, 0, 0),
+	str_right_pad = string.format("%5s", "\xc3\xa9"),
+	str_left_pad = string.format("%-5s", "\xc3\xa9"),
+	str_trunc_bytes = string.format("%.2s", "\xc3\xa9\xc3\xa9"),
+	str_pad_trunc = string.format("%5.2s", "\xc3\xa9\xc3\xa9"),
+	str_bare_nul = string.format("%s", "a\0b"),
 }
 `
 	v := mustEval(t, src)
@@ -1334,11 +1339,28 @@ return {
 		{"oct_hash_width", "    0|0    |    0|00000017|     017|00000000"},
 		{"oct_hash_prec", "    0010|    0017"},
 		{"hex_prec0_zero", "||"},
+		{"str_right_pad", "   \xc3\xa9"},
+		{"str_left_pad", "\xc3\xa9   "},
+		{"str_trunc_bytes", "\xc3\xa9"},
+		{"str_pad_trunc", "   \xc3\xa9"},
+		{"str_bare_nul", "a\x00b"},
 	}
 	for _, tc := range checks {
 		got, err := StringOr(tbl, tc.key, "")
 		if err != nil || got != tc.want {
 			t.Fatalf("%s = %q (err=%v), want %q", tc.key, got, err, tc.want)
+		}
+	}
+
+	for _, expr := range []string{
+		`return string.format("%5s", "a\0b")`,
+		`return string.format("%.2s", "a\0b")`,
+		`return string.format("%-s", "a\0b")`,
+	} {
+		_, err := Eval([]byte(expr), "str_nul_err.lua", nil, DefaultLimits())
+		var luaErr *Error
+		if !errors.As(err, &luaErr) || luaErr.Kind != ErrRuntime || !strings.Contains(luaErr.Msg, "string contains zeros") {
+			t.Fatalf("%s: got err=%v, want ErrRuntime containing %q", expr, err, "string contains zeros")
 		}
 	}
 }
