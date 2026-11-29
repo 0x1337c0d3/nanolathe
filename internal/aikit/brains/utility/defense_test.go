@@ -229,7 +229,7 @@ func TestDefenseQualityShiftsWithIncome(t *testing.T) {
 func TestDefenseLateralSlots(t *testing.T) {
 	want := [][2]int64{{0, 0}, {defLane, 0}, {-defLane, 0}, {2 * defLane, 0}, {-2 * defLane, 0}, {3 * defLane, 0}, {-3 * defLane, 0}, {0, defLane}}
 	for k, w := range want {
-		if side, row := lateral(int32(k)); side != w[0] || row != w[1] {
+		if side, row := lateral(int32(k), defLane); side != w[0] || row != w[1] {
 			t.Errorf("lateral(%d) = (%d, %d), want (%d, %d)", k, side, row, w[0], w[1])
 		}
 	}

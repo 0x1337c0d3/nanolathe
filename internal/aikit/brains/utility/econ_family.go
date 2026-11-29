@@ -4,6 +4,7 @@ import (
 	"strings"
 
 	"github.com/nanolathe-gg/nanolathe/internal/aikit"
+	"github.com/nanolathe-gg/nanolathe/internal/content"
 )
 
 // The first factory's family (fac_first, w_fac_first; README §13.5).
@@ -57,12 +58,14 @@ var (
 	famTiltTwofac = [famShip + 1]int32{famKbot: 63, famVehicle: 26, famAir: 382, famShip: 173}  // O5: air 42, kbot 32, ship 19, vehicle 7
 )
 
-// styleShares is the stock family shares tilted by a style (percent
+// styleSharesFromConfig is the stock family shares tilted by a style (percent
 // products, before normalization; Rand.Pick normalizes).
-func styleShares(st *Style) [famShip + 1]int32 {
-	w := famShares
+func styleSharesFromConfig(cfg *content.ModernAIConfig, st *content.ModernAIStyle) [famShip + 1]int32 {
+	fs := cfg.Utility.FamilyShares
+	w := [famShip + 1]int32{famKbot: fs.Kbot, famVehicle: fs.Vehicle, famAir: fs.Air, famShip: fs.Ship}
+	tilts := [famShip + 1]int32{famKbot: st.FamTilt.Kbot, famVehicle: st.FamTilt.Vehicle, famAir: st.FamTilt.Air, famShip: st.FamTilt.Ship}
 	for f := famKbot; f <= famShip; f++ {
-		if t := st.famTilt[f]; t > 0 {
+		if t := tilts[f]; t > 0 {
 			w[f] = w[f] * t
 		} else {
 			w[f] = w[f] * 100
@@ -103,7 +106,9 @@ func (s *shared) setupFamily(k *aikit.Kit) {
 	s.labelFamilies(k)
 	s.firstFam = s.p.FacFirst
 	if s.firstFam == famDraw {
-		s.firstFam = s.drawFamily(k, famShares)
+		fs := s.config().Utility.FamilyShares
+		shares := [famShip + 1]int32{famKbot: fs.Kbot, famVehicle: fs.Vehicle, famAir: fs.Air, famShip: fs.Ship}
+		s.firstFam = s.drawFamily(k, shares)
 	}
 	s.keepFamily(k)
 }

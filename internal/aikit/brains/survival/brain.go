@@ -30,11 +30,29 @@
 package survival
 
 import (
+	"sync"
+
 	"github.com/nanolathe-gg/nanolathe/internal/aikit"
 	"github.com/nanolathe-gg/nanolathe/internal/aikit/core"
+	"github.com/nanolathe-gg/nanolathe/internal/content"
 	"github.com/nanolathe-gg/nanolathe/internal/pool"
 	"github.com/nanolathe-gg/nanolathe/internal/sim/numeric"
 )
+
+var (
+	stockCfgOnce sync.Once
+	stockCfg     *content.ModernAIConfig
+)
+
+func configOrStock(cfg *content.ModernAIConfig) *content.ModernAIConfig {
+	if cfg != nil {
+		return cfg
+	}
+	stockCfgOnce.Do(func() {
+		stockCfg = content.DefaultModernAIConfig()
+	})
+	return stockCfg
+}
 
 // Scenario is what the battle told this survivor at entry: the start site
 // (the human's commander placement), the team and where each member began.
@@ -90,11 +108,12 @@ type Params struct {
 	ClaimShare int32
 }
 
-// DefaultParams are the tuned survival settings (Specs' defaults).
-func DefaultParams() Params {
+// DefaultParamsWithConfig returns the tuned survival settings from cfg.
+func DefaultParamsWithConfig(cfg *content.ModernAIConfig) Params {
+	cfg = configOrStock(cfg)
 	var p Params
-	for i := range Specs {
-		switch sp := &Specs[i]; sp.Name {
+	for i := range cfg.Survival.Params {
+		switch sp := &cfg.Survival.Params[i]; sp.Name {
 		case "sv_tower":
 			p.TowerShare = sp.Default
 		case "sv_walls":
@@ -111,9 +130,10 @@ type Layers struct {
 	Strategy, Economy, Army, Production core.Policy
 }
 
-// New composes the survivor's brain around the util+tac layers.
-func New(sc Scenario, p Params, in Layers) *core.Brain {
-	st := &state{sc: sc, p: p}
+// NewWithConfig composes the survivor's brain around the util+tac layers
+// using cfg's Modern AI survival configuration.
+func NewWithConfig(cfg *content.ModernAIConfig, sc Scenario, p Params, in Layers) *core.Brain {
+	st := &state{cfg: configOrStock(cfg), sc: sc, p: p}
 	return core.New("survival",
 		&Strategy{st: st, inner: in.Strategy},
 		&Economy{st: st, inner: in.Economy},
@@ -123,8 +143,9 @@ func New(sc Scenario, p Params, in Layers) *core.Brain {
 
 // state is what the four wrappers share.
 type state struct {
-	sc Scenario
-	p  Params
+	cfg *content.ModernAIConfig
+	sc  Scenario
+	p   Params
 
 	ready bool
 	me    int // index of this survivor in the scenario's team, -1 if absent
@@ -274,6 +295,10 @@ type handleGen struct {
 }
 
 // setup runs on the first think (the kit's map is ready by then).
+func (st *state) config() *content.ModernAIConfig {
+	return configOrStock(st.cfg)
+}
+
 func (st *state) setup(b *core.Board) {
 	st.ready = true
 	sc := &st.sc
@@ -302,12 +327,13 @@ func (st *state) setup(b *core.Board) {
 	d := aikit.ISqrt64(vx*vx + vz*vz)
 	st.outX, st.outZ = vx*1000/d, vz*1000/d
 	m := b.K.Map
+	c := &st.config().Survival.Constants
 	// The economy's home stands blastClear from the site, on this start's
 	// bearing (the session places buddies closer than that): a commander's
 	// death explosion reaches the other commanders around it, and a
 	// buddy's commander that died on its start took the human's with it.
 	// Pulled back toward the start until it is on the start's ground.
-	if shift := blastClear - d; shift > 0 {
+	if shift := c.BlastClear - d; shift > 0 {
 		for ; shift > 0; shift -= 32 {
 			x := clampWorld(int64(st.hx)+st.outX*shift/1000, m.WorldW)
 			z := clampWorld(int64(st.hz)+st.outZ*shift/1000, m.WorldH)
@@ -317,11 +343,11 @@ func (st *state) setup(b *core.Board) {
 			}
 		}
 	}
-	st.ex = clampWorld(int64(st.hx)+st.outX*econFacing/1000, m.WorldW)
-	st.ez = clampWorld(int64(st.hz)+st.outZ*econFacing/1000, m.WorldH)
+	st.ex = clampWorld(int64(st.hx)+st.outX*c.EconFacing/1000, m.WorldW)
+	st.ez = clampWorld(int64(st.hz)+st.outZ*c.EconFacing/1000, m.WorldH)
 	// The army holds between the site and this survivor's home.
-	st.dx = st.cx + (st.hx-st.cx)*defendShare/100
-	st.dz = st.cz + (st.hz-st.cz)*defendShare/100
+	st.dx = st.cx + int32(int64(st.hx-st.cx)*c.DefendShare/100)
+	st.dz = st.cz + int32(int64(st.hz-st.cz)*c.DefendShare/100)
 	// Sector ownership: each sector goes to the computer buddy whose start
 	// bearing is nearest; a survivor that is the only buddy owns them all.
 	for s := range st.mine {
@@ -346,8 +372,9 @@ func (st *state) setup(b *core.Board) {
 		st.mine[s] = best < 0 || best == st.me
 	}
 	st.tab.build(b.K)
+	tRoom := st.config().Survival.Constants.TowerRoom
 	for s := range st.siteable {
-		for r := int64(maxPerimeter); r >= towerRoom; r -= 64 {
+		for r := int64(maxPerimeter); r >= tRoom; r -= 64 {
 			if _, _, ok := st.siteOnBearing(b, s, r, 0); ok {
 				st.siteable[s] = true
 				break
@@ -355,26 +382,3 @@ func (st *state) setup(b *core.Board) {
 		}
 	}
 }
-
-// Geometry constants, world units.
-const (
-	// econFacing is how far from its start the point the economy faces
-	// stands: the utility zones cap each class's distance at a share of it
-	// (factories 35–40 %, energy 45–50 %), so it also keeps the base
-	// compact — about a human's economy radius at ten minutes.
-	econFacing = 1500
-	// defendShare is the percent of the way from the site to this
-	// survivor's home where the army's defence centre stands: none, the
-	// human's start itself. The team's weakest point is the human's
-	// commander — the battle ends with it — and a wave that walks past the
-	// buddy's side reaches it first.
-	defendShare = 0
-	// blastClear is how far from the start site the survivor's home — where
-	// its commander works and shelters — stands at least: beyond a
-	// commander's death explosion (stock: 950 wu across, 9,999 damage),
-	// with a margin.
-	blastClear = 560
-	// humanRoom is the radius around the site kept for the human's own
-	// buildings: none of the survivor's economy, towers only beyond it.
-	humanRoom = 420
-)

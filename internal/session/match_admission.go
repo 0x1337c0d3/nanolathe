@@ -183,6 +183,13 @@ func admitMatch(c EffectiveMatchConfig, inputs *content.SimulationInputs) (match
 	if int64(p.Units) != int64(limits.Units) || int64(p.Weapons) != int64(limits.Weapons) || p.TNTBytes != uint64(limits.TNTBytes) || p.LOSBytes != uint64(limits.LOSBytes) {
 		refuse(ErrMatchContentMismatch, "contentProfile", fmt.Sprintf("the limits the frozen catalog was compiled under: units %d, weapons %d, TNT bytes %d, LOS bytes %d", limits.Units, limits.Weapons, limits.TNTBytes, limits.LOSBytes))
 	}
+	if r.ModernAI != nil {
+		if cat.ModernAI == nil || !cat.ModernAI.Equal(r.ModernAI) {
+			refuse(ErrMatchContentMismatch, "modernAI", "the Modern AI configuration the frozen content was prepared with")
+		}
+	} else if cat.ModernAI != nil && !cat.ModernAI.IsStockDefault() {
+		refuse(ErrMatchContentMismatch, "modernAI", "the stock Modern AI configuration the frozen content was prepared with")
+	}
 	// TODO(question): the frozen inputs carry no record of the content
 	// profile's name or directory table, nor of the mod's id, version and
 	// archive digest (§8.6 fields 8 and 9): the mount applied them before the
@@ -322,7 +329,9 @@ func matchSkirmishSetup(r *MatchConfigRequest) (SkirmishConfig, SkirmishEntryOpt
 	// own word (setOnlineVisionTeams).
 	cfg.AlliedSight = r.AlliedSight.Shared(false)
 	options := SkirmishEntryOptions{
-		Mutators: r.Mutators,
+		Mutators:           r.Mutators,
+		ModernAI:           r.ModernAI,
+		ModernAIOverridden: true,
 		ContentLimits: content.Limits{
 			Units:    int(r.ContentProfile.Units),
 			Weapons:  int(r.ContentProfile.Weapons),

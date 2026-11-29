@@ -214,7 +214,7 @@ func run(opts Options, out, errOut *os.File) error {
 	}
 	// The Modern AI parameters, under the same precedence; a bad key or value
 	// in the saved block stops the start rather than being ignored.
-	if opts.AIOverrides, err = resolveStartupAIOverrides(opts); err != nil {
+	if opts.AIOverrides, err = resolveStartupAIOverrides(opts, content.modernAIConfig()); err != nil {
 		return err
 	}
 	// Only a command line that names both is refused: a saved mod never stops

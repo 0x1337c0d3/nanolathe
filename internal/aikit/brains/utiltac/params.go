@@ -24,10 +24,27 @@ import (
 	"maps"
 	"slices"
 	"strconv"
+	"sync"
 
 	"github.com/nanolathe-gg/nanolathe/internal/aikit/brains/survival"
 	"github.com/nanolathe-gg/nanolathe/internal/aikit/brains/utility"
+	"github.com/nanolathe-gg/nanolathe/internal/content"
 )
+
+var (
+	stockCfgOnce sync.Once
+	stockCfg     *content.ModernAIConfig
+)
+
+func configOrStock(cfg *content.ModernAIConfig) *content.ModernAIConfig {
+	if cfg != nil {
+		return cfg
+	}
+	stockCfgOnce.Do(func() {
+		stockCfg = content.DefaultModernAIConfig()
+	})
+	return stockCfg
+}
 
 // varietyKeys are the keys utility.VarietyFrom reads, which validates their
 // values itself: the switches, then the personality's trait keys
@@ -39,63 +56,32 @@ var varietyKeys = append([]string{"style", "jitter", "att_curve", "att_share", "
 // pv's "main".
 var wordKeys = [...]string{"style", "personality", "pv"}
 
-// tacticsKey is one key tactics.ParamsFrom reads and the values that it
-// acts on. ParamsFrom ignores a value it cannot use, so the strict check
-// names what it accepts: a switch is 0 or 1; a knob is a 32-bit integer of
-// at least min; pv takes "main".
-type tacticsKey struct {
-	name string
-	knob bool
-	min  int64
-}
-
-// tacticsKeys lists them in tactics.Params field order. air and naval are
-// also utility switches (utility.Specs), which check them first.
-var tacticsKeys = [...]tacticsKey{
-	{name: "route"}, {name: "micro"}, {name: "raid"}, {name: "defend"}, {name: "escort"}, {name: "budget"},
-	{name: "air"}, {name: "naval"},
-	{name: "em", knob: true, min: minKnob}, {name: "rm", knob: true, min: minKnob}, {name: "nm", knob: true, min: minKnob},
-	{name: "posture"}, {name: "pv"}, {name: "pagg", knob: true, min: minKnob},
-	{name: "passage"}, {name: "unseen"}, {name: "harass"},
-	{name: "hn", knob: true, min: 1}, {name: "hv", knob: true, min: 0},
-	{name: "probe"}, {name: "tour"},
-	{name: "sm", knob: true, min: 1}, {name: "raidv", knob: true, min: 1},
-	{name: "warn"}, {name: "walls"},
-}
-
-// minKnob is the least signed 32-bit value: the margin and aggression knobs
-// take either sign.
-const minKnob = -1 << 31
-
-// ValidateParams checks a parameter set strictly, for a configuration: every
-// key must be one a util+tac layer reads, and every value one that layer
-// uses as written — a utility parameter an integer inside its documented
-// range (the utility reader would clamp it), a switch 0 or 1. The arena's
-// lenient reading is the brain builder's. Keys are checked in sorted order,
-// so the first error is always the same one.
-func ValidateParams(params map[string]string) error {
+// ValidateParamsWithConfig checks a parameter set strictly against cfg's
+// Modern AI vocabulary, in sorted key order.
+func ValidateParamsWithConfig(cfg *content.ModernAIConfig, params map[string]string) error {
+	cfg = configOrStock(cfg)
 	for _, k := range slices.Sorted(maps.Keys(params)) {
-		if err := ValidateParam(k, params[k]); err != nil {
+		if err := ValidateParamWithConfig(cfg, k, params[k]); err != nil {
 			return err
 		}
 	}
 	return nil
 }
 
-// ValidateParam checks one key and its value the way ValidateParams checks
-// each pair of a set. A key's validity never depends on another key, so a set
-// is valid exactly when each of its pairs is.
-func ValidateParam(key, value string) error {
+// ValidateParamWithConfig checks one key and its value against cfg's
+// Modern AI vocabulary.
+func ValidateParamWithConfig(cfg *content.ModernAIConfig, key, value string) error {
+	cfg = configOrStock(cfg)
 	// Every value but a style, a personality or pv's word is an integer,
 	// spelled plainly: "+1" or "01" would read as 1 in one layer and not in
 	// another (a tactics switch is off only for exactly "0").
 	n, err := strconv.ParseInt(value, 10, 32)
 	plain := err == nil && strconv.FormatInt(n, 10) == value
-	if !plain && !slices.Contains(wordKeys[:], key) && knownParam(key) {
+	if !plain && !slices.Contains(wordKeys[:], key) && knownParamWithConfig(cfg, key) {
 		return fmt.Errorf("aikit: %s=%q: want an integer", key, value)
 	}
-	for i := range utility.Specs {
-		sp := &utility.Specs[i]
+	for i := range cfg.Utility.Params {
+		sp := &cfg.Utility.Params[i]
 		if sp.Name != key {
 			continue
 		}
@@ -105,18 +91,18 @@ func ValidateParam(key, value string) error {
 		return nil
 	}
 	if slices.Contains(varietyKeys, key) {
-		_, err := utility.VarietyFrom(map[string]string{key: value})
+		_, err := utility.VarietyFromWithConfig(cfg, map[string]string{key: value})
 		return err
 	}
-	for i := range survival.Specs {
-		if survival.Specs[i].Name == key {
-			_, err := survival.ParamsFrom(map[string]string{key: value})
+	for i := range cfg.Survival.Params {
+		if cfg.Survival.Params[i].Name == key {
+			_, err := survival.ParamsFromWithConfig(cfg, map[string]string{key: value})
 			return err
 		}
 	}
-	for i := range tacticsKeys {
-		tk := &tacticsKeys[i]
-		if tk.name != key {
+	for i := range cfg.Tactics.Keys {
+		tk := &cfg.Tactics.Keys[i]
+		if tk.Name != key {
 			continue
 		}
 		switch {
@@ -124,9 +110,9 @@ func ValidateParam(key, value string) error {
 			if value != "main" {
 				return fmt.Errorf("aikit: pv=%q: want main (measure the main squad alone)", value)
 			}
-		case tk.knob:
-			if n < tk.min {
-				return fmt.Errorf("aikit: %s=%q: want an integer of at least %d", key, value, tk.min)
+		case tk.Knob:
+			if n < tk.Min {
+				return fmt.Errorf("aikit: %s=%q: want an integer of at least %d", key, value, tk.Min)
 			}
 		default:
 			if n != 0 && n != 1 {
@@ -138,20 +124,20 @@ func ValidateParam(key, value string) error {
 	return fmt.Errorf("aikit: unknown parameter %q (the keys are utility.Specs, the variety switches, the tactics switches and survival.Specs; docs/DESIGN_SESSIONS_AI_SAVE.md \"Modern AI computer player\")", key)
 }
 
-// knownParam reports a key some util+tac layer reads.
-func knownParam(key string) bool {
-	for i := range utility.Specs {
-		if utility.Specs[i].Name == key {
+// knownParamWithConfig reports a key some util+tac layer reads under cfg.
+func knownParamWithConfig(cfg *content.ModernAIConfig, key string) bool {
+	for i := range cfg.Utility.Params {
+		if cfg.Utility.Params[i].Name == key {
 			return true
 		}
 	}
-	for i := range tacticsKeys {
-		if tacticsKeys[i].name == key {
+	for i := range cfg.Tactics.Keys {
+		if cfg.Tactics.Keys[i].Name == key {
 			return true
 		}
 	}
-	for i := range survival.Specs {
-		if survival.Specs[i].Name == key {
+	for i := range cfg.Survival.Params {
+		if cfg.Survival.Params[i].Name == key {
 			return true
 		}
 	}

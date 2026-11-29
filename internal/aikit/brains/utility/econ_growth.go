@@ -80,18 +80,6 @@ const (
 	gConsFloor                // at least a constructor or two, on any map
 )
 
-// surplusCov: metal coverage (permille) from which metal is a surplus the
-// constructors part may spend.
-const surplusCov = 1100
-
-// growthFallbackMinute is when the lower personas start the growth shape
-// too. Easy and Medium are capped at 35% and 80% of the top tier and used
-// to stay there for a whole long game: a 2.4-hour 6-player replay's ally
-// held five extractors and no tier-2 factory while its store overflowed.
-// After this minute the same expansion/tech/factory parts act; the
-// ambition tier caps still scale their target counts.
-const growthFallbackMinute = 20
-
 // growth reports whether the growth switch acts: at full ambition, and for
 // every ambition after the long-game fallback. The fallback is a Nanolathe
 // Modern AI policy, not retail behaviour: a short game keeps the lower
@@ -110,8 +98,9 @@ func (s *shared) growth() bool {
 // weakest seat was overrun. It is separate from growth so part() can tell
 // a configured growth bit from one added by the fallback.
 func (s *shared) longGrowth() bool {
-	return s.p.LongGrowth != 0 && ambition(&s.k.Persona) < 100 && s.tick >= growthFallbackMinute*1800 &&
-		s.mCap > 0 && s.mStock*100 >= s.mCap*capLiftPercent
+	gc := &s.config().Utility.Growth
+	return s.p.LongGrowth != 0 && ambition(&s.k.Persona) < 100 && s.tick >= uint32(gc.GrowthFallbackMinute)*1800 &&
+		s.mCap > 0 && s.mStock*100 >= s.mCap*gc.CapLiftPercent
 }
 
 // setupGrowth lists the factory definitions (setup).
@@ -139,9 +128,10 @@ func (s *shared) countDefs(defs []int32) int64 {
 // long-game policy; DESIGN_SESSIONS_AI_SAVE "Long games, low action
 // budgets and teams").
 func (s *shared) consTarget() int64 {
-	ratio := consPerMexLo + lin(int64(s.tick), 12*1800, 20*1800)*(consPerMexHi-consPerMexLo)/one
-	ratio = ratio * lin(int64(s.tick), growFrom*1800, 12*1800) / one
-	room := min64(int64(s.freeSafe)*1000/int64(max32(s.p.SpotsPerCon, 1)), expandCons*1000)
+	gc := &s.config().Utility.Growth
+	ratio := gc.ConsPerMexLo + lin(int64(s.tick), 12*1800, 20*1800)*(gc.ConsPerMexHi-gc.ConsPerMexLo)/one
+	ratio = ratio * lin(int64(s.tick), int64(gc.GrowFrom)*1800, 12*1800) / one
+	room := min64(int64(s.freeSafe)*1000/int64(max32(s.p.SpotsPerCon, 1)), gc.ExpandCons*1000)
 	return ratio*int64(s.mexBuilt) + room
 }
 
@@ -183,29 +173,22 @@ func (s *shared) mexTravelHalf() int64 {
 // add to the blockage instead of output. This is the spawn-success cap,
 // separate from the income cap above.
 func (s *shared) factoryFull() bool {
-	if !s.part(gFactories) || !s.growSafe() || (s.mCap > 0 && s.mStock*100 >= s.mCap*capLiftPercent && s.mInc >= s.mExp) {
+	gc := &s.config().Utility.Growth
+	if !s.part(gFactories) || !s.growSafe() || (s.mCap > 0 && s.mStock*100 >= s.mCap*gc.CapLiftPercent && s.mInc >= s.mExp) {
 		return false
 	}
 	n := s.countDefs(s.facDefs) - int64(s.deadFacs)
 	if n > 0 && s.blockedFacs >= 2 && int64(s.blockedFacs)*2 >= n {
 		return true
 	}
-	allowed := max64(1000+lin(int64(s.tick), secondFacAt*30-900, secondFacAt*30)*1000/one, s.mInc*1000/facIncome)
+	allowed := max64(1000+lin(int64(s.tick), gc.SecondFacAt*30-900, gc.SecondFacAt*30)*1000/one, s.mInc*1000/gc.FacIncome)
 	return n*1000 >= allowed
 }
 
-// mexNeed is the metal need an extractor site is scored with: with growth
-// at least mexNeedFloor while energy is not short (an extractor keeps
-// paying, and people keep adding them at about 1.7 a minute whatever
-// their store holds; but every extractor draws energy, and extraction
-// stops in an energy stall).
-//
-// Expand's pace part sets its own floor (paceFloor, econ_expand.go) on the
-// same energy condition, the larger of the two applying.
 func (s *shared) mexNeed() int64 {
 	floor := s.paceFloor()
 	if s.part(gExpand) && s.growSafe() {
-		floor = max64(floor, mexNeedFloor)
+		floor = max64(floor, s.config().Utility.Growth.MexNeedFloor)
 	}
 	if floor == 0 {
 		return s.needM
@@ -214,12 +197,9 @@ func (s *shared) mexNeed() int64 {
 	return max64(s.needM, floor*lin(short, 1500, 1000)/one)
 }
 
-// growSafe reports that investing is safe: our army at least the
-// estimated enemy army and no pressure on the base. Growth invests (more
-// constructors, contested spots, fewer factories) only then; behind, the
-// brain builds as before.
 func (s *shared) growSafe() bool {
-	return s.tick >= growFrom*1800 && s.armyRatio <= growSafeRatio && s.pressure < 200
+	gc := &s.config().Utility.Growth
+	return s.tick >= uint32(gc.GrowFrom)*1800 && s.armyRatio <= gc.GrowSafeRatio && s.pressure < 200
 }
 
 // consFloor is the constructor floor (milli): one from minute 5, two from
@@ -245,7 +225,8 @@ func (s *shared) consFloor() int64 {
 // surplus reports metal the army is not using: supply above demand by a
 // tenth, or a store at least bankPercent full while income covers expense.
 func (s *shared) surplus() bool {
-	return s.covM >= surplusCov || (s.mCap > 0 && s.mStock*100 >= s.mCap*bankPercent && s.mInc >= s.mExp)
+	cfg := s.config()
+	return s.covM >= cfg.Utility.Growth.SurplusCov || (s.mCap > 0 && s.mStock*100 >= s.mCap*int64(cfg.Utility.Wave.BankPercent) && s.mInc >= s.mExp)
 }
 
 // part reports whether one part of growth acts. The constructor floor is

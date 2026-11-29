@@ -73,10 +73,14 @@ func newSurvivalBestRun(request headless.FreshBattleRequest, cs *contentSet, s *
 	// including removed definitions; no catalog or map is compiled again here.
 	cfg := s.Skirmish
 	cfg.Gameplay = request.Gameplay
+	var modernAI *content.ModernAIConfig
+	if s.Catalog != nil && s.Catalog.ModernAI != nil && !s.Catalog.ModernAI.IsStockDefault() {
+		modernAI = s.Catalog.ModernAI.Clone()
+	}
 	config, err := session.NewMatchConfigRequest(cfg, session.SkirmishEntryOptions{
 		BuilderOptions: request.BuilderOptions, CommunitySources: request.CommunitySources,
 		ContentLimits: s.Catalog.Limits, Mutators: request.Mutators, AIOverrides: request.AIOverrides,
-	}, session.MatchRoomInputs{Mod: matchModOf(cs.mod), ContentProfile: cs.profile})
+	}, session.MatchRoomInputs{Mod: matchModOf(cs.mod), ContentProfile: cs.profile, ModernAI: modernAI})
 	if err == nil {
 		run.key, err = survivalBestKey(config, digest)
 	}

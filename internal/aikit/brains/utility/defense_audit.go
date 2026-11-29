@@ -144,14 +144,14 @@ func (pl *defPlan) auditThink(s *shared, b *core.Board) {
 	if a.owed && a.since == 0 {
 		a.since = s.tick
 	}
-	if s.mCap > 0 && s.mStock*100 >= s.mCap*bankPercent && s.mInc >= s.mExp {
+	if s.mCap > 0 && s.mStock*100 >= s.mCap*int64(s.config().Utility.Wave.BankPercent) && s.mInc >= s.mExp {
 		a.bank[ph]++
 		n := int64(0)
 		for c := dcGround; c < dcCount; c++ {
 			n += int64(pl.cnt[c])
 		}
 		n -= int64(pl.nDual) // a missile tower counts in two classes
-		if n*1000 < topDefenses.at(100, s.tick) {
+		if n*1000 < curveAt(s.config().Utility.TierCurves.Defenses, 100, s.tick) {
 			a.bankT[ph]++
 		}
 	}
@@ -182,7 +182,7 @@ func (pl *defPlan) auditResolve(s *shared, b *core.Board, ph int) uint8 {
 		case !tp.scored && tp.metal:
 			r = priceMetal
 		case tp.scored && tp.energyShort:
-			w := int64(minScore)
+			w := s.config().Utility.Economy.MinScore
 			if c != nil && c.score > w {
 				w = c.score
 			}

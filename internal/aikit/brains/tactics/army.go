@@ -15,11 +15,28 @@ import (
 	"cmp"
 	"slices"
 	"strconv"
+	"sync"
 
 	"github.com/nanolathe-gg/nanolathe/internal/aikit"
 	"github.com/nanolathe-gg/nanolathe/internal/aikit/core"
+	"github.com/nanolathe-gg/nanolathe/internal/content"
 	"github.com/nanolathe-gg/nanolathe/internal/pool"
 )
+
+var (
+	stockCfgOnce sync.Once
+	stockCfg     *content.ModernAIConfig
+)
+
+func configOrStock(cfg *content.ModernAIConfig) *content.ModernAIConfig {
+	if cfg != nil {
+		return cfg
+	}
+	stockCfgOnce.Do(func() {
+		stockCfg = content.DefaultModernAIConfig()
+	})
+	return stockCfg
+}
 
 // Squad ids double as unit tags (Kit.SetTag). Slot ids are fixed by role.
 const (
@@ -294,16 +311,25 @@ type Params struct {
 	Temper TemperSource
 }
 
-// DefaultParams enables every component.
-func DefaultParams() Params {
-	return Params{Route: true, Micro: true, Raid: true, Defend: true, Escort: true, Budget: true, Air: true, Naval: true,
-		Posture: true, AggrSlope: defaultAggrSlope, Passage: true, Unseen: true,
-		Harass: true, HarassUnits: harassUnits, HarassValue: harassValue, Probe: true, Tour: true, Warn: true, Walls: true}
+// DefaultParamsWithConfig returns the default tactics parameters from cfg.
+func DefaultParamsWithConfig(cfg *content.ModernAIConfig) Params {
+	d := &configOrStock(cfg).Tactics.Defaults
+	return Params{
+		Route: d.Route, Micro: d.Micro, Raid: d.Raid, Defend: d.Defend, Escort: d.Escort, Budget: d.Budget,
+		Air: d.Air, Naval: d.Naval, Posture: d.Posture, AggrSlope: d.AggrSlope, Passage: d.Passage, Unseen: d.Unseen,
+		Harass: d.Harass, HarassUnits: d.HarassUnits, HarassValue: d.HarassValue,
+		Probe: d.Probe, Tour: d.Tour, Warn: d.Warn, Walls: d.Walls,
+	}
 }
 
 // ParamsFrom reads ablation switches from player-spec parameters.
 func ParamsFrom(kv map[string]string) Params {
-	p := DefaultParams()
+	return ParamsFromWithConfig(nil, kv)
+}
+
+// ParamsFromWithConfig reads ablation switches over cfg's tactics defaults.
+func ParamsFromWithConfig(cfg *content.ModernAIConfig, kv map[string]string) Params {
+	p := DefaultParamsWithConfig(cfg)
 	off := func(k string) bool { v, ok := kv[k]; return ok && (v == "0" || v == "false") }
 	p.Route = !off("route")
 	p.Micro = !off("micro")
@@ -351,7 +377,8 @@ func ParamsFrom(kv map[string]string) Params {
 
 // Army is the tactical army policy.
 type Army struct {
-	P Params
+	P   Params
+	cfg *content.ModernAIConfig
 
 	ready bool
 	// Influence grids (sector resolution).
@@ -410,7 +437,7 @@ type Army struct {
 	threatK      int64 // threatMemory in thousandths (the fade's precision)
 	threatTick   uint32
 
-	repulses [maxRepulses]repulse
+	repulses [16]repulse
 
 	// Merge/split bookkeeping.
 	raidBlockUntil uint32
@@ -551,7 +578,24 @@ type goalRec struct {
 const maxGoals = 16
 
 // New returns an army policy.
-func New(p Params) *Army { return &Army{P: p} }
+func New(p Params) *Army { return NewWithConfig(nil, p) }
+
+// NewWithConfig returns an army policy configured by cfg.
+func NewWithConfig(cfg *content.ModernAIConfig, p Params) *Army {
+	return &Army{P: p, cfg: configOrStock(cfg)}
+}
+
+// Config returns the ModernAIConfig bound to this army.
+func (a *Army) Config() *content.ModernAIConfig {
+	return a.config()
+}
+
+func (a *Army) config() *content.ModernAIConfig {
+	if a != nil && a.cfg != nil {
+		return a.cfg
+	}
+	return configOrStock(nil)
+}
 
 // Init implements core.Policy.
 func (a *Army) Init(b *core.Board) {
@@ -643,22 +687,22 @@ func (a *Army) unit(u *aikit.OwnUnit) *unitMem {
 // a smaller disadvantage before pulling out (hard, skill 85: engage at
 // 1.26, retreat below 0.79; easy, skill 20: 1.52 and 0.53).
 func (a *Army) engageMargin(b *core.Board) int64 {
-	return 1600 - 4*int64(b.K.Persona.Skill) + a.P.EngageAdj - a.aggrShift(b)
+	ta := &a.config().Tactics.Army
+	return ta.EngageMarginBase - ta.EngageSkillCoeff*int64(b.K.Persona.Skill) + a.P.EngageAdj - a.aggrShift(b)
 }
 
 // squadMargin is the engage margin for one squad (the fleet demands more).
 func (a *Army) squadMargin(b *core.Board, s *squad) int64 {
 	if s.id == sqNaval {
-		return a.engageMargin(b) + navalMargin + a.P.NavalAdj
+		return a.engageMargin(b) + a.config().Tactics.Naval.NavalMargin + a.P.NavalAdj
 	}
 	return a.engageMargin(b)
 }
 
 func (a *Army) retreatMargin(b *core.Board) int64 {
-	return 450 + 4*int64(b.K.Persona.Skill) + a.P.RetreatAdj - a.aggrShift(b)/2
+	ta := &a.config().Tactics.Army
+	return ta.RetreatMarginBase + ta.RetreatSkillCoeff*int64(b.K.Persona.Skill) + a.P.RetreatAdj - a.aggrShift(b)/2
 }
-
-const raidMargin = 3000
 
 // Plan implements core.Policy.
 func (a *Army) Plan(b *core.Board) {
@@ -742,22 +786,16 @@ func (a *Army) activate(b *core.Board) {
 			s.since = b.Tick
 		}
 	}
+	ta := &a.config().Tactics.Army
 	a.sq[sqMain].active = true
-	rOn, rOff := int64(raidOnValue), int64(raidOffValue)
+	rOn, rOff := ta.RaidOnValue, ta.RaidOffValue
 	if a.P.RaidOn > 0 {
-		rOn, rOff = a.P.RaidOn, a.P.RaidOn*raidOffValue/raidOnValue
+		rOn, rOff = a.P.RaidOn, a.P.RaidOn*ta.RaidOffValue/max(ta.RaidOnValue, 1)
 	}
 	on(sqRaid, a.P.Raid && att >= 2, rOn, rOff)
-	// A standing home guard exists before the first incident. The old
-	// squad activated only after the threat memory became nonzero, so a
-	// long-game ally could send every unit on an offensive and leave its
-	// base to static towers until an enemy raid had already landed.
-	standingGuard := b.Tick >= standingGuardFrom
-	on(sqDefend, a.defendSquadAllowed(att, a.threatMemory, standingGuard), defendOnValue, defendOffValue)
-	// With the air forces on, anti-air keeps escorting for a while after
-	// enemy aircraft were last seen (the host forgets mobiles after a
-	// minute; bombers come back).
-	airAbout := b.EnemyAir > 0 || (a.P.Air && a.airSeen != 0 && b.Tick-a.airSeen < airSeenTicks)
+	standingGuard := b.Tick >= uint32(ta.StandingGuardFrom)
+	on(sqDefend, a.defendSquadAllowed(att, a.threatMemory, standingGuard), ta.DefendOnValue, ta.DefendOffValue)
+	airAbout := b.EnemyAir > 0 || (a.P.Air && a.airSeen != 0 && b.Tick-a.airSeen < uint32(a.config().Tactics.Air.AirSeenTicks))
 	on(sqEscort, a.P.Escort && att >= 4 && airAbout, 0, 0)
 	// Air and naval forces operate in their own domains at any attention:
 	// they have nothing else to do.
@@ -777,16 +815,13 @@ func (a *Army) defendSquadAllowed(attention int32, threat int64, standing bool) 
 	return standing || (attention >= 3 && threat > 0)
 }
 
-// threatTicks is the time constant of the threat memory's fade.
-const threatTicks = 1800
-
 // fadeThreat ages the threat memory (the largest recent incident) to tick:
 // in thousandths, so it fades to nothing rather than stopping where the
 // per-think decrement truncates to zero (below 1800/dt: 119 at a 15-tick
 // think), which kept the home guard on duty for the rest of the game.
 func (a *Army) fadeThreat(tick uint32) {
 	if a.threatTick != 0 && tick > a.threatTick {
-		a.threatK -= a.threatK * int64(tick-a.threatTick) / threatTicks
+		a.threatK -= a.threatK * int64(tick-a.threatTick) / a.config().Tactics.Army.ThreatTicks
 		if a.threatK < 0 {
 			a.threatK = 0
 		}
@@ -801,12 +836,6 @@ const (
 	raidOffValue   = 900
 	defendOnValue  = 800
 	defendOffValue = 500
-	// standingGuardFrom is when the home guard stops waiting for an
-	// incident, and standingGuardShare the army value it keeps at home.
-	// Both are Nanolathe Modern policy: a long team skirmish needs a
-	// reaction force even before the first raid.
-	standingGuardFrom  = 20 * 1800
-	standingGuardShare = 10
 )
 
 func isAAUnit(info *aikit.UnitInfo) bool {
@@ -853,7 +882,7 @@ func (a *Army) membership(b *core.Board) {
 		tag := u.Tag
 		// A cheap fast unit scouts, up to scoutsMax over the game; one
 		// beyond them falls through to an ordinary assignment (support.go).
-		if info.Role.Has(aikit.RoleScout) && (tag == tagScout || tag == 0 && a.scoutsEver < scoutsMax) {
+		if info.Role.Has(aikit.RoleScout) && (tag == tagScout || tag == 0 && a.scoutsEver < a.config().Tactics.Support.ScoutsMax) {
 			if tag == 0 {
 				k.SetTag(u.H, tagScout)
 				a.scoutsEver++
@@ -1021,9 +1050,10 @@ func (a *Army) withdrawPoint(b *core.Board, info *aikit.UnitInfo) (int32, int32,
 // defendNeed sizes the home guard: the recent threat, or the standing
 // share once the battle is long, bounded by the defendShare maximum.
 func (a *Army) defendNeed(b *core.Board) int64 {
+	ta := &a.config().Tactics.Army
 	need := a.threatMemory
-	if b.Tick >= standingGuardFrom {
-		if floor := int64(b.ArmyValue) * standingGuardShare / 100; floor > need {
+	if b.Tick >= uint32(ta.StandingGuardFrom) {
+		if floor := int64(b.ArmyValue) * ta.StandingGuardShare / 100; floor > need {
 			need = floor
 		}
 	}
@@ -1219,7 +1249,7 @@ func (a *Army) updateGather(b *core.Board) {
 	for f := int64(200); f <= 450; f += 25 {
 		x := hx + int32(int64(ex-hx)*f/1000)
 		z := hz + int32(int64(ez-hz)*f/1000)
-		if a.danger.At(x, z) > gatherDanger {
+		if a.danger.At(x, z) > a.config().Tactics.Army.GatherDanger {
 			break
 		}
 		if d*f/1000 < 400 {
@@ -1251,16 +1281,11 @@ func (a *Army) updateGather(b *core.Board) {
 	}
 }
 
-// mainResponseValue is the smallest incident the main army turns around
-// for; the commander and base defenses handle a lone raider.
-const mainResponseValue = 200
-
-// gatherDanger is the enemy damage (per second) a gather point tolerates.
-const gatherDanger = 60
-
 // assignDefense sends squads to incidents, most valuable first, until the
 // predicted ratio at each is comfortable.
 func (a *Army) assignDefense(b *core.Board) {
+	ta := &a.config().Tactics.Army
+	nr := a.config().Tactics.Naval.NavalReach
 	for i := range a.incidents {
 		in := &a.incidents[i]
 		nearHome := aikit.Dist2(in.x, in.z, b.HomeX, b.HomeZ) < core.BaseRadius*core.BaseRadius
@@ -1285,7 +1310,7 @@ func (a *Army) assignDefense(b *core.Board) {
 			}
 			switch id {
 			case sqNaval:
-				wet := int32(a.wdist[b.K.Map.Sector(in.x, in.z)])*aikit.SectorWorld <= navalReach
+				wet := int32(a.wdist[b.K.Map.Sector(in.x, in.z)])*aikit.SectorWorld <= nr
 				ok = wet && (nearHome || in.com || in.assets >= 300 || d < 2500)
 			case sqAmph:
 				ok = nearHome || in.com || d < 2500
@@ -1295,7 +1320,7 @@ func (a *Army) assignDefense(b *core.Board) {
 			case sqRaid:
 				ok = d < 2500 && r >= 1500
 			case sqMain:
-				important := (in.com || nearHome || in.assets >= 600) && in.enemy.value >= mainResponseValue
+				important := (in.com || nearHome || in.assets >= 600) && in.enemy.value >= ta.MainResponseValue
 				winningAway := s.state == stEngage && s.ratio >= 1500 && !in.com && d > 2500
 				ok = important && !winningAway
 			case sqEscort:
@@ -1327,16 +1352,11 @@ func (a *Army) assignDefense(b *core.Board) {
 	}
 }
 
-// approachHold is the ratio, permille, at which what stands at home is
-// trusted to hold an approaching force without the main army: the share
-// at which an incident needs no further responders.
-const approachHold = 1500
-
 // answerApproach calls the home guard and the main army to a point between
 // home and an approaching enemy force (findApproach) that the towers, the
 // commander and the home guard cannot hold by themselves. A squad already
 // answering an incident this think keeps it, and the main army keeps a
-// fight it is having with that force; a main army no more than approachAway
+// fight it is having with that force; a main army no more than ApproachAway
 // farther from home than the force is not away, and is left to meet it.
 // The point is a third of the way out, inside the base's towers, so the
 // army meets the attack with their support rather than marching out to it
@@ -1345,6 +1365,7 @@ func (a *Army) answerApproach(b *core.Board) {
 	if !a.approachOn {
 		return
 	}
+	ta := &a.config().Tactics.Army
 	in := &a.approach
 	px := b.HomeX + (in.x-b.HomeX)/3
 	pz := b.HomeZ + (in.z-b.HomeZ)/3
@@ -1352,9 +1373,10 @@ func (a *Army) answerApproach(b *core.Board) {
 	if g := &a.sq[sqDefend]; g.active {
 		have.merge(&g.total)
 	}
-	if have.dps > 0 && ratio(&have, &in.enemy) >= approachHold {
+	if have.dps > 0 && ratio(&have, &in.enemy) >= ta.ApproachHold {
 		return
 	}
+	af := int64(ta.ApproachFight)
 	for _, id := range [...]int32{sqDefend, sqMain} {
 		s := &a.sq[id]
 		if !s.active || len(s.members) == 0 {
@@ -1363,10 +1385,10 @@ func (a *Army) answerApproach(b *core.Board) {
 		if s.state == stDefend && s.lastIncident == b.Tick {
 			continue // answering an incident at an asset
 		}
-		if s.state == stEngage && aikit.Dist2(s.tx, s.tz, in.x, in.z) <= approachFight*approachFight {
+		if s.state == stEngage && aikit.Dist2(s.tx, s.tz, in.x, in.z) <= af*af {
 			continue // already fighting the approaching force
 		}
-		if id == sqMain && aikit.Dist(s.cx, s.cz, b.HomeX, b.HomeZ) <= aikit.Dist(in.x, in.z, b.HomeX, b.HomeZ)+approachAway {
+		if id == sqMain && aikit.Dist(s.cx, s.cz, b.HomeX, b.HomeZ) <= aikit.Dist(in.x, in.z, b.HomeX, b.HomeZ)+ta.ApproachAway {
 			continue // already as near home as the force: not away
 		}
 		if a.P.Naval && !a.reachable(b, s, px, pz) {
@@ -1384,16 +1406,6 @@ func (a *Army) answerApproach(b *core.Board) {
 		}
 	}
 }
-
-// approachAway is how much farther from home than the approaching force
-// the main army must be to be called back: an army already between home
-// and the force is where it should be, and recalling it would pin it at
-// home while an enemy army waits nearby.
-const approachAway = 600
-
-// approachFight is how near a squad's engagement must be to the
-// approaching force's centre to count as fighting it.
-const approachFight = 1200
 
 // ---------------------------------------------------------------------------
 // Action budget.

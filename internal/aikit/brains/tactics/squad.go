@@ -6,18 +6,6 @@ import (
 	"github.com/nanolathe-gg/nanolathe/internal/pool"
 )
 
-// Launch conditions and timings (ticks).
-const (
-	minLaunchValue = 300  // a main squad worth less than this waits
-	minLaunchUnits = 3    // ... or with fewer members than this
-	gatheredShare  = 60   // percent of the squad that must be present to launch
-	stageRadius    = 350  // "at the stage point"
-	stageWait      = 600  // longest wait at the stage for stragglers
-	retreatWait    = 750  // longest retreat before regrouping
-	coolTicks      = 1350 // a zone that repelled an attack is avoided this long
-	stragglerDist  = 1000 // members farther than this from the centre are sent to the stage
-)
-
 // runSquad advances one squad's state machine and issues its orders.
 func (a *Army) runSquad(b *core.Board, s *squad) {
 	a.curSq = s
@@ -137,16 +125,17 @@ func (a *Army) runGather(b *core.Board, s *squad) {
 
 // canLaunch requires the squad gathered and big enough to matter.
 func (a *Army) canLaunch(b *core.Board, s *squad) bool {
+	sq := &a.config().Tactics.Squad
 	if s.id == sqRaid {
-		return s.total.n >= 2 && s.present.n*100 >= s.total.n*gatheredShare
+		return s.total.n >= 2 && int64(s.present.n)*100 >= int64(s.total.n)*sq.GatheredShare
 	}
-	if s.id == sqNaval && s.total.n >= 2 && s.total.value >= minLaunchValue*2 {
-		return s.present.value*100 >= s.total.value*gatheredShare || b.Tick-s.since > 1200
+	if s.id == sqNaval && s.total.n >= 2 && s.total.value >= sq.MinLaunchValue*2 {
+		return s.present.value*100 >= s.total.value*sq.GatheredShare || b.Tick-s.since > 1200
 	}
 	if n, v := a.launchMin(b, s); s.total.value < v || s.total.n < n {
 		return false
 	}
-	return s.present.value*100 >= s.total.value*gatheredShare || b.Tick-s.since > 1200
+	return s.present.value*100 >= s.total.value*sq.GatheredShare || b.Tick-s.since > 1200
 }
 
 // launchMin is the least squad (members, value) a ground squad launches
@@ -155,7 +144,8 @@ func (a *Army) launchMin(b *core.Board, s *squad) (int32, int64) {
 	if a.P.Harass && s.id == sqMain && s.held {
 		return a.P.HarassUnits, a.P.HarassValue
 	}
-	return minLaunchUnits, minLaunchValue
+	sq := &a.config().Tactics.Squad
+	return sq.MinLaunchUnits, sq.MinLaunchValue
 }
 
 // contact reacts to an enemy force within reach of the squad: fight it if
@@ -214,7 +204,7 @@ func (a *Army) supportAt(b *core.Board, x, z int32) force {
 		c := &o.Own[b.Commander]
 		if aikit.Dist2(c.X, c.Z, x, z) <= 600*600 {
 			f.add(c.Info, int64(c.HP), 1000)
-			f.dps += commanderDPSBonus
+			f.dps += a.config().Tactics.Army.CommanderDPSBonus
 		}
 	}
 	return f
@@ -251,7 +241,7 @@ func (a *Army) localMobile(b *core.Board, s *squad, x, z *int32) bool {
 func (a *Army) chooseTarget(b *core.Board, s *squad) bool {
 	margin := a.squadMargin(b, s)
 	if s.id == sqRaid {
-		margin = raidMargin
+		margin = a.config().Tactics.Army.RaidMargin
 	}
 	// Held by the posture, the main squad takes only a clearly undefended
 	// target (posture.go).
@@ -356,13 +346,6 @@ func (a *Army) chooseTarget(b *core.Board, s *squad) bool {
 	return false
 }
 
-// exploreValue is the main army value at which it goes looking for an
-// enemy it has not found.
-const exploreValue = 600
-
-// startStale is how long a looked-at start position stays explored.
-const startStale = 5400
-
 // exploreTarget is the unexplored start position (not home) nearest to
 // (x, z).
 // With reach tables, only start positions the squad (or the unit) can get
@@ -371,12 +354,13 @@ func (a *Army) exploreTarget(b *core.Board, x, z int32, s *squad, u *aikit.OwnUn
 	m := b.K.Map
 	best := -1
 	var bestD int64
+	stale := uint32(a.config().Tactics.Squad.StartStale)
 	for i := range m.Starts {
 		st := &m.Starts[i]
 		if aikit.Dist2(st[0], st[1], b.HomeX, b.HomeZ) < 800*800 || !m.MaybeEnemyStart(i) {
 			continue
 		}
-		if a.startSeen[i] != 0 && b.Tick-a.startSeen[i] < startStale {
+		if a.startSeen[i] != 0 && b.Tick-a.startSeen[i] < stale {
 			continue
 		}
 		if a.reachReady && a.P.Naval {
@@ -398,10 +382,6 @@ func (a *Army) exploreTarget(b *core.Board, x, z int32, s *squad, u *aikit.OwnUn
 	return m.Starts[best][0], m.Starts[best][1], true
 }
 
-// corridorWidth is how far from the line to a target an enemy mobile
-// force still stands in the way.
-const corridorWidth = 700
-
 // corridor adds the enemy mobiles standing between (ax, az) and the
 // target (bx, bz) to en: an army on the way has to be fought first. Those
 // near the target were counted by the zone (fully within nearMobile, half
@@ -414,14 +394,13 @@ func (a *Army) corridor(b *core.Board, ax, az, bx, bz int32, en *force) {
 	// Only zones that can hold a mobile within corridorWidth of the segment
 	// are visited: inside its bounding box grown by the width, and with the
 	// zone's centre near enough to the segment for any point of the zone.
-	zx0, zz0 := a.zoneXZ(min(ax, bx)-corridorWidth, min(az, bz)-corridorWidth)
-	zx1, zz1 := a.zoneXZ(max(ax, bx)+corridorWidth, max(az, bz)+corridorWidth)
-	// A zone's points lie within half its diagonal (0.71 of its edge) of
-	// its centre; the rest of a whole edge covers the projection's
-	// rounding (a thousandth of the segment's length), so no mobile the
-	// full scan would count is skipped.
+	sq := &a.config().Tactics.Squad
+	ta := &a.config().Tactics.Army
+	cw := sq.CorridorWidth
+	zx0, zz0 := a.zoneXZ(min(ax, bx)-cw, min(az, bz)-cw)
+	zx1, zz1 := a.zoneXZ(max(ax, bx)+cw, max(az, bz)+cw)
 	const zoneWorld = zoneSectors * aikit.SectorWorld
-	const zoneReach = corridorWidth + zoneWorld
+	zoneReach := int64(cw + zoneWorld)
 	for zz := zz0; zz <= zz1; zz++ {
 		for zx := zx0; zx <= zx1; zx++ {
 			zi := zz*a.zoneW + zx
@@ -435,7 +414,7 @@ func (a *Army) corridor(b *core.Board, ax, az, bx, bz int32, en *force) {
 			}
 			for _, i := range a.mobIdx[k0:k1] {
 				r := &o.Memory[i]
-				if segDist2(ax, az, dx, dz, l2, r.X, r.Z) > corridorWidth*corridorWidth {
+				if segDist2(ax, az, dx, dz, l2, r.X, r.Z) > int64(cw)*int64(cw) {
 					continue
 				}
 				w := freshness(r, b.Tick)
@@ -446,16 +425,18 @@ func (a *Army) corridor(b *core.Board, ax, az, bx, bz int32, en *force) {
 				case dt <= reinforceDist*reinforceDist:
 					w /= 2
 				}
-				en.addEnemy(r.Info, int64(r.Info.HP), w)
+				en.addEnemyWith(ta, r.Info, int64(r.Info.HP), w)
 			}
 		}
 	}
 	// Forces that threw a squad back recently stay in the way even when
 	// they are no longer in sight or memory.
-	for i := range a.repulses {
+	maxRep := min(int(sq.MaxRepulses), len(a.repulses))
+	repT := uint32(sq.RepulseTicks)
+	for i := 0; i < maxRep; i++ {
 		rp := &a.repulses[i]
 		age := b.Tick - rp.tick
-		if rp.tick == 0 || age >= repulseTicks {
+		if rp.tick == 0 || age >= repT {
 			continue
 		}
 		px, pz := int64(rp.x-ax), int64(rp.z-az)
@@ -469,10 +450,10 @@ func (a *Army) corridor(b *core.Board, ax, az, bx, bz int32, en *force) {
 			}
 		}
 		cx, cz := ax+int32(dx*t/1000), az+int32(dz*t/1000)
-		if aikit.Dist2(rp.x, rp.z, cx, cz) > corridorWidth*corridorWidth && aikit.Dist2(rp.x, rp.z, bx, bz) > reinforceDist*reinforceDist {
+		if aikit.Dist2(rp.x, rp.z, cx, cz) > int64(cw)*int64(cw) && aikit.Dist2(rp.x, rp.z, bx, bz) > reinforceDist*reinforceDist {
 			continue
 		}
-		w := int64(1000) - int64(age)*1000/repulseTicks
+		w := int64(1000) - int64(age)*1000/int64(repT)
 		g := rp.enemy.scaledDPS(w, 1000)
 		g.hp = g.hp * w / 1000
 		g.value = g.value * w / 1000
@@ -497,13 +478,6 @@ func segDist2(ax, az int32, dx, dz, l2 int64, x, z int32) int64 {
 	return aikit.Dist2(x, z, cx, cz)
 }
 
-// repulseTicks is how long a force that threw a squad back is remembered
-// where it stood (fading linearly).
-const repulseTicks = 2700
-
-// maxRepulses bounds the remembered repulses.
-const maxRepulses = 4
-
 type repulse struct {
 	x, z  int32
 	tick  uint32
@@ -520,8 +494,9 @@ func (a *Army) noteRepulse(b *core.Board, s *squad) {
 	if s.target != tgtSkirmish {
 		x, z = s.cx+(s.tx-s.cx)/3, s.cz+(s.tz-s.cz)/3
 	}
+	maxRep := min(int(a.config().Tactics.Squad.MaxRepulses), len(a.repulses))
 	k := 0
-	for i := range a.repulses {
+	for i := 0; i < maxRep; i++ {
 		if a.repulses[i].tick < a.repulses[k].tick {
 			k = i
 		}
@@ -555,8 +530,9 @@ func (a *Army) stagePoint(b *core.Board, s *squad) {
 		return
 	}
 	lim := s.present.dps / 4
-	if lim < gatherDanger {
-		lim = gatherDanger
+	gd := int64(a.config().Tactics.Army.GatherDanger)
+	if lim < gd {
+		lim = gd
 	}
 	// The stage must be ground a unit has stood on: a point on the line
 	// can be a cliff or water on a winding map. The fleet stages on known
@@ -594,7 +570,7 @@ func (a *Army) stagePoint(b *core.Board, s *squad) {
 		if !first {
 			first, fx, fz, foff = true, x, z, off
 		}
-		if off-foff >= stageSlack {
+		if off-foff >= int64(a.config().Tactics.Squad.StageSlack) {
 			break
 		}
 	}
@@ -604,10 +580,6 @@ func (a *Army) stagePoint(b *core.Board, s *squad) {
 	}
 	s.sx, s.sz = s.cx, s.cz
 }
-
-// stageSlack is how much farther back from the target a stage point may
-// move to leave a passage (world units).
-const stageSlack = 640
 
 // planRoute fills the squad's waypoints when routing around danger is
 // worth it: the threat-weighted cheapest path costs clearly less than the
@@ -689,7 +661,9 @@ func (a *Army) runApproach(b *core.Board, s *squad) {
 			return
 		}
 	}
-	atStage := aikit.Dist2(s.cx, s.cz, s.sx, s.sz) <= stageRadius*stageRadius
+	sq := &a.config().Tactics.Squad
+	sr := int64(sq.StageRadius)
+	atStage := aikit.Dist2(s.cx, s.cz, s.sx, s.sz) <= sr*sr
 	if atStage && s.arrived == 0 {
 		s.arrived = b.Tick
 	}
@@ -698,7 +672,7 @@ func (a *Army) runApproach(b *core.Board, s *squad) {
 		s.why = whyBlind
 		if s.target >= 0 {
 			z := &a.zones[s.target]
-			z.coolUntil = b.Tick + coolTicks
+			z.coolUntil = b.Tick + uint32(sq.CoolTicks)
 			z.coolStrength = s.total.strength()
 		}
 		a.retreat(b, s)
@@ -710,7 +684,7 @@ func (a *Army) runApproach(b *core.Board, s *squad) {
 	}
 	timedOut := b.Tick-s.since > 2400+travel*2
 	grouped := s.present.value*100 >= s.total.value*75
-	if (atStage && (grouped || b.Tick-s.arrived > stageWait)) || timedOut {
+	if (atStage && (grouped || b.Tick-s.arrived > uint32(sq.StageWait))) || timedOut {
 		s.launch = s.total.strength()
 		a.setState(b, s, stEngage)
 		a.issue(b, s.members, okPatrol, s.tx, s.tz, 0, true)
@@ -759,7 +733,7 @@ func (a *Army) runEngage(b *core.Board, s *squad) {
 		}
 		if s.target >= 0 {
 			z := &a.zones[s.target]
-			z.coolUntil = b.Tick + coolTicks
+			z.coolUntil = b.Tick + uint32(a.config().Tactics.Squad.CoolTicks)
 			z.coolStrength = s.total.strength()
 		}
 		a.retreat(b, s)
@@ -803,6 +777,7 @@ func (a *Army) runEngage(b *core.Board, s *squad) {
 func (a *Army) engageOrders(b *core.Board, s *squad) {
 	o := b.O
 	a.tmp = a.tmp[:0]
+	sd := int64(a.config().Tactics.Squad.StragglerDist)
 	for _, i := range s.members {
 		u := &o.Own[i]
 		um := &a.units[u.H]
@@ -812,7 +787,7 @@ func (a *Army) engageOrders(b *core.Board, s *squad) {
 		if s.wallPiece && (um.ordKind == okBreach && um.ordX == s.wallX && um.ordZ == s.wallZ || um.ordKind == okHold) {
 			continue // breaking the wall, or waiting behind the breach (walls.go)
 		}
-		if aikit.Dist2(u.X, u.Z, s.cx, s.cz) > stragglerDist*stragglerDist {
+		if aikit.Dist2(u.X, u.Z, s.cx, s.cz) > sd*sd {
 			continue
 		}
 		a.tmp = append(a.tmp, i)
@@ -825,6 +800,9 @@ func (a *Army) engageOrders(b *core.Board, s *squad) {
 // of them wait at the gather point, and gathers them otherwise. Members
 // already on their way keep going.
 func (a *Army) reinforce(b *core.Board, s *squad) {
+	sq := &a.config().Tactics.Squad
+	sd := int64(sq.StragglerDist)
+	sr := int64(sq.StageRadius)
 	o := b.O
 	gx, gz := a.gatherPoint(b, s)
 	a.tmp = a.tmp[:0]
@@ -832,12 +810,12 @@ func (a *Army) reinforce(b *core.Board, s *squad) {
 	var waiting int64
 	for _, i := range s.members {
 		u := &o.Own[i]
-		if aikit.Dist2(u.X, u.Z, s.cx, s.cz) <= stragglerDist*stragglerDist {
+		if aikit.Dist2(u.X, u.Z, s.cx, s.cz) <= sd*sd {
 			continue
 		}
 		um := a.unit(u)
 		if um.ordKind == okMove && um.ordX == s.sx && um.ordZ == s.sz {
-			if u.Order == aikit.OrderIdle && aikit.Dist2(u.X, u.Z, s.sx, s.sz) <= stageRadius*stageRadius {
+			if u.Order == aikit.OrderIdle && aikit.Dist2(u.X, u.Z, s.sx, s.sz) <= sr*sr {
 				a.tmp2 = append(a.tmp2, i)
 			}
 			continue // already sent to join
@@ -856,15 +834,12 @@ func (a *Army) reinforce(b *core.Board, s *squad) {
 	if len(a.tmp) == 0 {
 		return
 	}
-	if waiting >= reinforceValue || waiting*4 >= s.present.value {
+	if waiting >= sq.ReinforceValue || waiting*4 >= s.present.value {
 		a.issue(b, a.tmp, okMove, s.sx, s.sz, 0, false)
 		return
 	}
 	a.issue(b, a.tmp, okMove, gx, gz, 0, false)
 }
-
-// reinforceValue is the value of a reinforcement group sent on its own.
-const reinforceValue = 400
 
 // targetCleared reports whether nothing worth fighting remains at the
 // target: the zone holds no remembered value and no enemy is in sight
@@ -907,7 +882,7 @@ func (a *Army) retreat(b *core.Board, s *squad) {
 }
 
 func (a *Army) runRetreat(b *core.Board, s *squad) {
-	if aikit.Dist2(s.cx, s.cz, s.sx, s.sz) <= 450*450 || b.Tick-s.since > retreatWait {
+	if aikit.Dist2(s.cx, s.cz, s.sx, s.sz) <= 450*450 || b.Tick-s.since > uint32(a.config().Tactics.Squad.RetreatWait) {
 		s.target = tgtNone
 		a.setState(b, s, stGather)
 		a.runGather(b, s)
@@ -963,24 +938,17 @@ func (a *Army) runEscort(b *core.Board, s *squad) {
 // ---------------------------------------------------------------------------
 // Micro.
 
-// Micro gates by persona skill.
-const (
-	skillWithdraw = 40
-	skillFocus    = 60
-	withdrawPct   = 30 // hit points percent below which a unit is pulled out
-	withdrawValue = 90 // cheaper units are not worth the action
-)
-
 // withdrawDamaged sends badly damaged members home (one group order).
 func (a *Army) withdrawDamaged(b *core.Board, s *squad) {
-	if !a.P.Micro || b.K.Persona.Skill < skillWithdraw {
+	sq := &a.config().Tactics.Squad
+	if !a.P.Micro || b.K.Persona.Skill < sq.SkillWithdraw {
 		return
 	}
 	o := b.O
 	a.tmp = a.tmp[:0]
 	for _, i := range s.members {
 		u := &o.Own[i]
-		if u.Info.Value < withdrawValue || u.MaxHP <= 0 || u.HP*100 >= u.MaxHP*withdrawPct {
+		if u.Info.Value < sq.WithdrawValue || u.MaxHP <= 0 || u.HP*100 >= u.MaxHP*sq.WithdrawPct {
 			continue
 		}
 		um := a.unit(u)
@@ -1029,7 +997,7 @@ func (a *Army) notWithdrawn(b *core.Board, list []int32) []int32 {
 // followed by a queued patrol back to the target so no unit idles when
 // the victim dies. It reports whether it issued orders.
 func (a *Army) focusFire(b *core.Board, s *squad) bool {
-	if !a.P.Micro || b.K.Persona.Skill < skillFocus {
+	if !a.P.Micro || b.K.Persona.Skill < a.config().Tactics.Squad.SkillFocus {
 		return false
 	}
 	o := b.O

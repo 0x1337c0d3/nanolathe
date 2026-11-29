@@ -33,8 +33,8 @@ func TestArenaMatchesShareNoProcessState(t *testing.T) {
 	req := func() ArenaRequest {
 		players := make([]ArenaPlayer, 2)
 		for i := range players {
-			st, ec, pr := utility.Policies(utility.DefaultParams())
-			brain := core.New("util+tac", st, ec, tactics.New(tactics.DefaultParams()), pr)
+			st, ec, pr := utility.Policies(utility.DefaultParamsWithConfig(nil))
+			brain := core.New("util+tac", st, ec, tactics.New(tactics.DefaultParamsWithConfig(nil)), pr)
 			players[i] = ArenaPlayer{Label: "util+tac", Brain: brain, Persona: persona, Side: i}
 		}
 		return ArenaRequest{Root: root, Map: "the pass", Seed: 3, MapSeed: true, TickLimit: 900,
@@ -88,8 +88,8 @@ func TestArenaSkipsPublicationAndAdjudicates(t *testing.T) {
 		t.Fatal("no hard persona")
 	}
 	req := func() ArenaRequest {
-		st, ec, pr := utility.Policies(utility.DefaultParams())
-		brain := core.New("util+tac", st, ec, tactics.New(tactics.DefaultParams()), pr)
+		st, ec, pr := utility.Policies(utility.DefaultParamsWithConfig(nil))
+		brain := core.New("util+tac", st, ec, tactics.New(tactics.DefaultParamsWithConfig(nil)), pr)
 		return ArenaRequest{Root: root, Map: "the pass", Seed: 5, MapSeed: true, TickLimit: 1800,
 			Gameplay: gameplay.Mode(aikitmod.ArenaSet), Players: []ArenaPlayer{
 				{Label: "util+tac", Brain: brain, Persona: persona, Side: 0},

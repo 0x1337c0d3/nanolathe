@@ -52,7 +52,7 @@ func TestBreachPieceAvoidsTowerFire(t *testing.T) {
 				o.Own = append(o.Own, aikit.OwnUnit{Info: building, Built: true, X: 2100, Z: 2200})
 			}
 			b := &core.Board{K: &aikit.Kit{}, O: o}
-			a.listEnemyWalls(o)
+			a.listEnemyWalls(o, a.config().Tactics.Walls.BreachOwn)
 			s := &squad{tx: 2000, tz: 3000}
 			s.present.dps = 200
 			x, _, ok := a.breachPiece(b, s, 2000, 2000)

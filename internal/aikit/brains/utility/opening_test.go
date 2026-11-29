@@ -115,7 +115,7 @@ func TestOpenReclaimGates(t *testing.T) {
 	if offer(s, b, e, builder) == 0 {
 		t.Error("a constructor was held to the commander's leash")
 	}
-	s.open.rec.sent(2200, 1000, s.tick, 200)
+	s.open.rec.sent(s.config().Utility.Opening.OpenRecentN, 2200, 1000, s.tick, 200)
 	if offer(s, b, e, builder) != 0 {
 		t.Error("a pile just sent to was offered again")
 	}

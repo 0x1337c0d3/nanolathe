@@ -174,6 +174,11 @@ type Catalog struct {
 	Manifest string // vfs.ManifestHash() [PLAN 02]
 	Hash     string // sha256 over canonical definition bytes including defaults, stable across runs (I1) [02 §5] C12
 
+	// ModernAI holds the load-time Modern AI tuning tables, personas, parameters,
+	// and unit overrides compiled from gamedata/modern_ai.lua (or the embedded fallback).
+	ModernAI     *ModernAIConfig
+	modernAIDeps []string
+
 	// Model catalog for [03 §2.4] C13: distinct ObjectName values sorted case-insensitively
 	// before caching per-unit-type pointer. Load geometry in phase 6.
 	sortedModels []string       // distinct model names sorted case-insensitively [03 §2.4] C13
@@ -406,6 +411,10 @@ func CompileWithOptions(fs vfs.FSOps, opts Options) (*Catalog, error) {
 	if err != nil {
 		return nil, err
 	}
+	modernAI, modernAIDeps, err := compileModernAIWithDeps(fs)
+	if err != nil {
+		return nil, err
+	}
 
 	// Manifest: vfs.ManifestHash() for identity [PLAN 02].
 	manifest, _ := manifestHashFor(fs)
@@ -436,6 +445,8 @@ func CompileWithOptions(fs vfs.FSOps, opts Options) (*Catalog, error) {
 		SurvivalRoster:     survivalRoster,
 		Warnings:           warnings,
 		Manifest:           manifest,
+		ModernAI:           modernAI,
+		modernAIDeps:       modernAIDeps,
 		sortedModels:       sortedModels,
 		modelIndex:         modelIndex,
 	}
@@ -832,10 +843,12 @@ func (c *Catalog) Clone() *Catalog {
 		return nil
 	}
 	out := &Catalog{
-		Manifest: c.Manifest,
-		Hash:     c.Hash,
-		Limits:   c.Limits,
-		compiled: c.compiled,
+		Manifest:     c.Manifest,
+		Hash:         c.Hash,
+		Limits:       c.Limits,
+		compiled:     c.compiled,
+		ModernAI:     c.ModernAI.Clone(),
+		modernAIDeps: slices.Clone(c.modernAIDeps),
 	}
 	if c.SurvivalRoster != nil {
 		cp := *c.SurvivalRoster

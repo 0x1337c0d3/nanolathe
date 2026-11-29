@@ -72,8 +72,8 @@ func (c *capCheck) Think(k *aikit.Kit, o *aikit.Obs) {
 }
 
 func utilTac() *core.Brain {
-	st, ec, pr := utility.Policies(utility.DefaultParams())
-	return core.New("util+tac", st, ec, tactics.New(tactics.DefaultParams()), pr)
+	st, ec, pr := utility.Policies(utility.DefaultParamsWithConfig(nil))
+	return core.New("util+tac", st, ec, tactics.New(tactics.DefaultParamsWithConfig(nil)), pr)
 }
 
 // capRestrictions caps both sides' extractors and their early vehicles and
@@ -257,7 +257,7 @@ func TestSurvivalBuddyMeetsItsOwnCapRetail(t *testing.T) {
 				sc.Team = append(sc.Team, m.Survival.Team...)
 				sc.Computer = append(sc.Computer, m.Survival.Computer...)
 				sc.Starts = append(sc.Starts, m.Survival.Starts...)
-				check = newCapCheck(survival.New(sc, survival.DefaultParams(), survival.Layers{Strategy: ut.Strategy, Economy: ut.Economy, Army: ut.Army, Production: ut.Prod}))
+				check = newCapCheck(survival.NewWithConfig(nil, sc, survival.DefaultParamsWithConfig(nil), survival.Layers{Strategy: ut.Strategy, Economy: ut.Economy, Army: ut.Army, Production: ut.Prod}))
 				return aikit.NewHost(m, check, aikit.PersonaMed)
 			}
 			defer func() { capTestHost = nil }()

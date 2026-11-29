@@ -1,5 +1,7 @@
 package utility
 
+import "github.com/nanolathe-gg/nanolathe/internal/content"
+
 // Tower timing (tower_time; the second round of front rules, README §12.4).
 // With the defense plan and the layout switch on, the front rules held 4 /
 // 10 / 22 towers at 10 / 15 / 20 minutes (layout-bench mirrors) where
@@ -43,31 +45,16 @@ package utility
 // paced side's commander was killed twice as often (12 against 6 in those
 // 96 games); it still leaves ground towers to its constructors.
 
-// timeEarly is the base share's multiplier (permille) until timeFull,
-// falling linearly to 1× at timeFade.
-const (
-	timeEarly = 1500
-	timeFull  = 10 * 1800
-	timeFade  = 16 * 1800
-)
-
-// timeBoost is the multiplier (permille) on the front rules' base share at
-// tick t under tower timing.
-func timeBoost(t int64) int64 {
-	return one + (timeEarly-one)*lin(t, timeFade, timeFull)/one
+func timeBoostWith(cfg *content.ModernAIConfig, t int64) int64 {
+	dt := &cfg.Utility.DefenseTime
+	return one + (dt.TimeEarly-one)*lin(t, dt.TimeFade, dt.TimeFull)/one
 }
-
-// timeZones is how many zones pickZone tries under tower timing (3 before).
-const timeZones = 6
-
-// timeCap is the ceiling on towers under tower timing, permille of the
-// tier's defense curve (topDefenses at the persona's ambition).
-const timeCap = 1200
 
 // timeCeiling reports whether the towers standing, framed or ordered have
 // reached the ceiling (tower timing): timeCap of the tier's curve, and at
 // least one tower. A missile tower counts once.
 func (pl *defPlan) timeCeiling(s *shared) bool {
+	cfg := s.config()
 	n := int64(-pl.nDual)
 	var framed int64
 	for c := dcGround; c < dcCount; c++ {
@@ -76,5 +63,5 @@ func (pl *defPlan) timeCeiling(s *shared) bool {
 	}
 	// Standing orders overlap the frames their builders are working on.
 	n += max64(int64(len(pl.commits))-framed, 0)
-	return n*one*one >= max64(topDefenses.at(ambition(&s.k.Persona), s.tick)*timeCap, one*one)
+	return n*one*one >= max64(curveAt(cfg.Utility.TierCurves.Defenses, ambition(&s.k.Persona), s.tick)*cfg.Utility.DefenseTime.TimeCap, one*one)
 }

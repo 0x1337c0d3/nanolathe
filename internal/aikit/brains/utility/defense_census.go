@@ -78,7 +78,7 @@ func (pl *defPlan) census(s *shared, b *core.Board) {
 			}
 		}
 	}
-	c.bankWas = s.mCap > 0 && s.mStock*100 >= s.mCap*bankPercent && s.mInc >= s.mExp
+	c.bankWas = s.mCap > 0 && s.mStock*100 >= s.mCap*int64(s.config().Utility.Wave.BankPercent) && s.mInc >= s.mExp
 	for c.next < len(censusMin) && s.tick >= uint32(censusMin[c.next])*1800 {
 		var n int32
 		var v int64

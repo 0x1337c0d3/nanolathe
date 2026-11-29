@@ -68,7 +68,8 @@ func (a *Army) landPicture(b *core.Board) {
 	// partial: the anti-air trucks are seen one minute and the tanks the
 	// next.
 	const ppm = 1000000
-	keep := int64(ppm) - int64(a.dt)*ppm/landMemTicks
+	lmt := int64(a.config().Tactics.Unseen.LandMemTicks)
+	keep := int64(ppm) - int64(a.dt)*ppm/lmt
 	if keep < 0 {
 		keep = 0
 	}
@@ -92,8 +93,9 @@ func (a *Army) landUnseen(b *core.Board, x, z int32) (force, bool) {
 	if !a.P.Unseen {
 		return force{}, false
 	}
-	near := aikit.Dist2(x, z, a.landX, a.landZ) <= landReserveR*landReserveR ||
-		(b.EnemyKnown && aikit.Dist2(x, z, b.EnemyX, b.EnemyZ) <= landReserveR*landReserveR)
+	rr := int64(a.config().Tactics.Unseen.LandReserveR)
+	near := aikit.Dist2(x, z, a.landX, a.landZ) <= rr*rr ||
+		(b.EnemyKnown && aikit.Dist2(x, z, b.EnemyX, b.EnemyZ) <= rr*rr)
 	if !near {
 		return force{}, false
 	}
@@ -144,8 +146,9 @@ func (a *Army) strikeCal() (loss, gain int64) {
 	if !a.P.Unseen {
 		return 1000, 1000
 	}
-	loss = (a.calLoss + calPrior) * 1000 / (a.calExpLoss + calPrior)
-	gain = (a.calGain + calPrior) * 1000 / (a.calExpGain + calPrior)
+	cp := a.config().Tactics.Unseen.CalPrior
+	loss = (a.calLoss + cp) * 1000 / (a.calExpLoss + cp)
+	gain = (a.calGain + cp) * 1000 / (a.calExpGain + cp)
 	if loss < 1000 {
 		loss = 1000
 	}

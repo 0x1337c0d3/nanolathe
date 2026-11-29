@@ -45,11 +45,6 @@ type allyView struct {
 
 // Allied geometry, world units.
 const (
-	// allyCoverMin is how far from the site an allied tower must stand to
-	// cover its bearing's lane: out on the ring's ground (towerRoom, less a
-	// margin). A tower nearer guards the human's core, which the ring
-	// stands in front of, not the lane the ring would hold.
-	allyCoverMin = towerRoom - 160
 	// allyMargin is the clearance a tower or wall site keeps around an
 	// allied building's footprint.
 	allyMargin = 48
@@ -78,6 +73,7 @@ func (st *state) observeAllies(b *core.Board) {
 	a.ext = a.ext[:0]
 	a.hit = false
 	var hitV int64
+	coverMin := st.config().Survival.Constants.TowerRoom - 160
 	o := b.O
 	for i := range o.Allies {
 		u := &o.Allies[i]
@@ -97,7 +93,7 @@ func (st *state) observeAllies(b *core.Board) {
 			a.boxes = append(a.boxes, keepOut{x0: u.X - hx, z0: u.Z, x1: u.X + hx, z1: u.Z + u.Info.FootZ*8 + allyLane, lane: true})
 		}
 		vx, vz := int64(u.X-st.cx), int64(u.Z-st.cz)
-		if d2 := vx*vx + vz*vz; d2 >= allyCoverMin*allyCoverMin {
+		if d2 := vx*vx + vz*vz; d2 >= coverMin*coverMin {
 			s := sectorOf(vx, vz)
 			d := st.tab.of(u.Info)
 			switch {

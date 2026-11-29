@@ -35,11 +35,6 @@ const (
 	airSeenTicks   = 5400 // enemy aircraft stay "seen" this long for the escort
 	fighterTol     = 18   // fighters engage over anti-air below HP/this (dps)
 	scoutStale     = 2700 // a zone looked at this recently is not re-scouted
-	// A commander is struck when seen in the last 30 s (it works around its
-	// base; the attack order follows the unit) and killable in six passes:
-	// it ends the game.
-	comFresh  = 900
-	comPasses = 6
 )
 
 // airRally is where aircraft regroup: behind the base, away from the enemy,
@@ -127,7 +122,7 @@ func (a *Army) airPicture(b *core.Board) {
 	}
 	if dt := int64(tick - a.aaTick); dt >= memFadeTicks {
 		a.aaTick = tick
-		fadeGrid(a.aaMem, a.aaMemK, dt, aaMemTicks, a.aa)
+		fadeGrid(a.aaMem, a.aaMemK, dt, int64(a.config().Tactics.Air.AAMemTicks), a.aa)
 	}
 	dt := int64(a.dt)
 	for i := range o.Own {
@@ -279,7 +274,7 @@ func (a *Army) intercept(b *core.Board, s *squad) bool {
 	if own.dps <= 0 {
 		return false
 	}
-	tol := own.hp / fighterTol
+	tol := own.hp / int64(a.config().Tactics.Air.FighterTol)
 	var best pool.Handle
 	var bestG uint32
 	var bestP int64
@@ -337,7 +332,7 @@ func (a *Army) intercept(b *core.Board, s *squad) bool {
 	}
 	if g := int64(a.aaAt(bx, bz)); g > 0 {
 		en.dps += g
-		en.hp += blipHP
+		en.hp += a.config().Tactics.Army.BlipHP
 		en.rngW += g * 600
 	}
 	r := ratio(&own, &en)
@@ -409,7 +404,7 @@ func (a *Army) airWeight(info *aikit.UnitInfo) int64 {
 	case r.Has(aikit.RoleAir):
 		return 0
 	case r.Has(aikit.RoleCommander):
-		return commanderValue
+		return a.config().Tactics.Army.CommanderValue
 	case info.AirDPS > 0:
 		return 0
 	case r.Has(aikit.RoleExtractor), r.Has(aikit.RoleBuilder):
@@ -503,7 +498,7 @@ func (a *Army) strikeTarget(b *core.Board, s *squad, w *wing, fx, fz int32, maxD
 			continue // bombs and guns miss submarines
 		}
 		com := info.Role.Has(aikit.RoleCommander)
-		if com && b.Tick-r.LastSeen > comFresh {
+		if com && b.Tick-r.LastSeen > uint32(a.config().Tactics.Air.ComFresh) {
 			continue
 		}
 		d := int64(aikit.Dist(fx, fz, r.X, r.Z))
@@ -545,10 +540,12 @@ func (a *Army) strikeTarget(b *core.Board, s *squad, w *wing, fx, fz int32, maxD
 	best := -1
 	var bestLoss, bestRawLoss, bestRawGain int64
 	lossCal, gainCal := a.strikeCal()
+	ac := &a.config().Tactics.Air
+	comVal := a.config().Tactics.Army.CommanderValue
 	for ci := range cands {
 		c := &cands[ci]
 		passes := (c.hp + w.pass - 1) / w.pass
-		if passes > 3 && !(c.value >= commanderValue && passes <= comPasses) {
+		if passes > 3 && !(c.value >= comVal && passes <= ac.ComPasses) {
 			a.noteGoal(b.Tick, s.id, -1, c.x, c.z, c.value, 0, -1)
 			continue
 		}
@@ -568,7 +565,7 @@ func (a *Army) strikeTarget(b *core.Board, s *squad, w *wing, fx, fz int32, maxD
 		aaR := a.aaLineMax(fx, fz, c.x, c.z)
 		// Seconds inside anti-air cover: in and out of the cover over the
 		// target once per pass, plus a crossing on the way.
-		exp := aaT*(aaExposure*passes/w.speed+passes*3) + aaR*2
+		exp := aaT*(ac.AAExposure*passes/w.speed+passes*3) + aaR*2
 		if a.enemyAirSup.dps > 0 && aikit.Dist2(a.enemyAirX, a.enemyAirZ, c.x, c.z) <= 2500*2500 {
 			esc := &a.sq[sqFighter]
 			if !esc.active || esc.present.aa*esc.present.hp < a.enemyAirSup.dps*a.enemyAirSup.hp {
@@ -590,11 +587,11 @@ func (a *Army) strikeTarget(b *core.Board, s *squad, w *wing, fx, fz int32, maxD
 		gain = gain * gainCal / 1000
 		// No sortie is flown expecting to lose more than half the wing,
 		// except against an exposed commander (a decisive kill).
-		suicide := exp*2 > w.hp && !(c.value >= commanderValue && exp < w.hp)
+		suicide := exp*2 > w.hp && !(c.value >= comVal && exp < w.hp)
 		d := int64(aikit.Dist(fx, fz, c.x, c.z))
 		travel := w.value * d / (w.speed * 900)
 		score := int64(-1)
-		if gain*1000 >= loss*strikeMargin && !suicide {
+		if gain*1000 >= loss*ac.StrikeMargin && !suicide {
 			score = gain * 1000 / (loss + travel + 50)
 			if c.h == s.tgtH && c.g == s.tgtG {
 				score = score * 13 / 10
@@ -637,13 +634,16 @@ func (a *Army) memoryOf(b *core.Board, h pool.Handle, g uint32) *aikit.Remembere
 }
 
 func (a *Army) runStrike(b *core.Board, s *squad) {
+	ac := &a.config().Tactics.Air
+	rr := int64(ac.RallyRadius)
+	rw := uint32(a.config().Tactics.Squad.RetreatWait)
 	rx, rz := a.airRally(b)
 	switch s.state {
 	case stApproach, stEngage:
 		a.runSortie(b, s, rx, rz)
 		return
 	case stRetreat:
-		if aikit.Dist2(s.cx, s.cz, rx, rz) <= rallyRadius*rallyRadius || b.Tick-s.since > retreatWait {
+		if aikit.Dist2(s.cx, s.cz, rx, rz) <= rr*rr || b.Tick-s.since > rw {
 			a.noteStrike(b, s) // the sortie is home: what it cost, losses on the way back included
 			a.setState(b, s, stGather)
 			break
@@ -655,9 +655,9 @@ func (a *Army) runStrike(b *core.Board, s *squad) {
 	if s.state != stGather {
 		a.setState(b, s, stGather)
 	}
-	w := a.wingAt(b, s, rx, rz, rallyRadius, 0)
+	w := a.wingAt(b, s, rx, rz, ac.RallyRadius, 0)
 	total := int64(len(s.members))
-	ready := w.n >= minStrikeWing || (w.n >= 2 && w.n == total && b.Tick-s.since > strikeWaitMax)
+	ready := w.n >= int64(ac.MinStrikeWing) || (w.n >= 2 && w.n == total && b.Tick-s.since > uint32(ac.StrikeWaitMax))
 	if ready && (b.Tick-s.lastRouteCheck >= 60 || s.tgtH != 0) {
 		s.lastRouteCheck = b.Tick
 		if a.strikeTarget(b, s, &w, rx, rz, 0) {
@@ -672,12 +672,13 @@ func (a *Army) runStrike(b *core.Board, s *squad) {
 // launchStrike sends the members present at the rally, routed around
 // remembered anti-air, to attack the chosen target.
 func (a *Army) launchStrike(b *core.Board, s *squad, rx, rz int32) {
+	rr := int64(a.config().Tactics.Air.RallyRadius)
 	o := b.O
 	a.tmp = a.tmp[:0]
 	for _, i := range s.members {
 		u := &o.Own[i]
 		um := a.unit(u)
-		if um.withdraw != 0 || aikit.Dist2(u.X, u.Z, rx, rz) > rallyRadius*rallyRadius {
+		if um.withdraw != 0 || aikit.Dist2(u.X, u.Z, rx, rz) > rr*rr {
 			continue
 		}
 		a.tmp = append(a.tmp, i)
@@ -782,12 +783,13 @@ func (a *Army) runSortie(b *core.Board, s *squad, rx, rz int32) {
 	if near && s.state == stApproach {
 		a.setState(b, s, stEngage)
 	}
-	if w.hp*1000 < s.launch*strikeRetreat {
+	ac := &a.config().Tactics.Air
+	if w.hp*1000 < s.launch*ac.StrikeRetreat {
 		a.stats.strikeAborts++
 		a.endStrike(b, s)
 		return
 	}
-	if s.state == stEngage && b.Tick-s.since > strikeLinger {
+	if s.state == stEngage && b.Tick-s.since > uint32(ac.StrikeLinger) {
 		a.endStrike(b, s)
 		return
 	}
@@ -800,11 +802,11 @@ func (a *Army) runSortie(b *core.Board, s *squad, rx, rz int32) {
 		// Re-judge with what is known now: abort when the anti-air around
 		// the target turned out far worse than the launch expected.
 		if aaT := int64(a.aaAt(r.X, r.Z)); aaT > 0 && w.hp > 0 {
-			loss := aaT * (aaExposure/w.speed + 3) * w.value / w.hp
+			loss := aaT * (ac.AAExposure/w.speed + 3) * w.value / w.hp
 			if loss > w.value {
 				loss = w.value
 			}
-			if loss > s.expLoss*2+50 && loss*strikeMargin > a.airWeight(r.Info)*1000 {
+			if loss > s.expLoss*2+50 && loss*ac.StrikeMargin > a.airWeight(r.Info)*1000 {
 				a.stats.strikeAborts++
 				a.endStrike(b, s)
 				return
@@ -823,7 +825,7 @@ func (a *Army) runSortie(b *core.Board, s *squad, rx, rz int32) {
 	a.stats.strikeKills++
 	s.sortieGain += s.tgtGain
 	s.tgtH = 0
-	if a.strikeTarget(b, s, &w, s.cx, s.cz, strikeChain) {
+	if a.strikeTarget(b, s, &w, s.cx, s.cz, int64(ac.StrikeChain)) {
 		a.buf = a.buf[:0]
 		a.bufIdx = a.bufIdx[:0]
 		for _, i := range a.tmp2 {
@@ -872,10 +874,11 @@ func (a *Army) airScouts(b *core.Board) {
 		tol := int64(u.HP) / 20
 		var bx, bz int32
 		var bestS int64 = -1
+		ss := int64(a.config().Tactics.Air.ScoutStale)
 		consider := func(x, z int32, weight int64) {
 			zi := a.zoneOf(x, z)
 			age := int64(b.Tick - a.zoneSeen[zi])
-			if a.zoneSeen[zi] != 0 && age < scoutStale {
+			if a.zoneSeen[zi] != 0 && age < ss {
 				return
 			}
 			if age > 18000 || a.zoneSeen[zi] == 0 {

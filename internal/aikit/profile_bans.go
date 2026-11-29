@@ -32,6 +32,10 @@ func (t *Table) banForbidden(cat *content.Catalog) {
 	if !banned {
 		return
 	}
+	t.filterBannedBuilds()
+}
+
+func (t *Table) filterBannedBuilds() {
 	for _, u := range t.Units {
 		kept := u.Builds[:0]
 		for _, b := range u.Builds {
@@ -40,6 +44,39 @@ func (t *Table) banForbidden(cat *content.Catalog) {
 			}
 		}
 		u.Builds = kept
+	}
+}
+
+func (t *Table) applyModernAIOverrides(cat *content.Catalog) {
+	if cat == nil || cat.ModernAI == nil || len(cat.ModernAI.UnitOverrides) == 0 {
+		return
+	}
+	banned := false
+	for i := range cat.ModernAI.UnitOverrides {
+		ov := &cat.ModernAI.UnitOverrides[i]
+		u := t.byKey[ov.Key]
+		if u == nil {
+			continue
+		}
+		if ov.Ban {
+			u.banned, banned = true, true
+		}
+		if ov.HasRoleMask {
+			u.Role = Role(ov.RoleMask)
+		}
+		u.Role |= Role(ov.AddRoleMask)
+		u.Role &^= Role(ov.RemoveRoleMask)
+		if ov.WeightPermille != 1000 {
+			u.WeightPermille = ov.WeightPermille
+			u.customWeight = true
+		}
+		if ov.DPSPermille != 1000 {
+			scale := func(v int32) int32 { return int32(int64(v) * int64(ov.DPSPermille) / 1000) }
+			u.DPS, u.AirDPS, u.WaterDPS, u.StunDPS = scale(u.DPS), scale(u.AirDPS), scale(u.WaterDPS), scale(u.StunDPS)
+		}
+	}
+	if banned {
+		t.filterBannedBuilds()
 	}
 }
 

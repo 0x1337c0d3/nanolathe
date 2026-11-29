@@ -500,7 +500,6 @@ var mapRangeExceptions = map[string]string{
 	"internal/construction/placement.go *Service.SnapshotLinks 25a0e243eae77988d06fc0ea4c7529adb42fc0c4bc4a0a0b640eee53edbee946":   "gathers records and sorts product then builder before returning",
 	"internal/session/ai_entry.go initializeBattleAI ccc09334e9842e8b751ea2fb6be83c568675169ad3be0e46d82e3aa365396b71":             "gathers catalog keys and sorts them before strategic initialization",
 	"internal/session/mission.go pruneRestrictedBuildMenus 7e59e489ce3fe77412e3b63fa6daf9a84cea740f31e48ffa7cc12a8ce2812e4f":       "gathers builder keys and sorts them before rewriting the catalog",
-	"internal/aikit/brains/utility/params.go ParseParams 05169ff4b658fc9b5db5f74110b55fdb14e68b2d1a5750d874b6fccd484c4cd0":         "gathers the override names and sorts them before any is applied; it runs when a brain is built from a player spec, never in a think",
 }
 
 // mapFunctionHashes bind the enclosing operation as well as its individual
@@ -560,10 +559,7 @@ var mapFunctionHashes = map[string]string{
 	// slice walk in its own order, and no map-order-dependent decisions were
 	// added.
 	"internal/session/mission.go pruneRestrictedBuildMenus": "166474bda03242d6710515c18671e3b6da60c12176c40c6a7ac2006e535151b4",
-	// A Modern AI brain's parameter overrides, applied in sorted name order
-	// when the brain is built; a think never reaches it (I1).
-	"internal/aikit/brains/utility/params.go ParseParams": "4e69b3d510bbaf5e0ae6ad1d6ef0e39443eae75eda7d248adc2a29c386de3e19",
-	"internal/units/cob_binding.go bindUnitPortHandlers":  "31dfa18e2683e5bec165669f55e4f5dad260588513831504622f3b1596ba5548",
+	"internal/units/cob_binding.go bindUnitPortHandlers":    "31dfa18e2683e5bec165669f55e4f5dad260588513831504622f3b1596ba5548",
 	// Re-audited: bindCOBWithPortsAndVisibility uses def.ScriptProvenance.LogicalPath
 	// when non-empty. The portHandlers map range is unchanged and installs by key only (I1).
 	"internal/units/cob_binding.go bindCOBWithPortsAndVisibility": "ca21704103ceea887099afe2ba1d048bbfd0693ff49d2b477981dc33622e9511",

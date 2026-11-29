@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"github.com/nanolathe-gg/nanolathe/internal/aikit"
+	"github.com/nanolathe-gg/nanolathe/internal/content"
 )
 
 // Personality: a per-game character drawn around the tuned balanced play
@@ -68,28 +69,12 @@ var TraitKeys = [numTraits]string{"trait_aggression", "trait_raids", "trait_towe
 // traitName is a trait's short name, for the explain notes.
 func traitName(i int) string { return strings.TrimPrefix(TraitKeys[i], "trait_") }
 
-// traitMax bounds a trait's value either side of neutral.
-const traitMax = 100
-
-// traitHalf is the range of each of the two uniform draws whose sum is a
-// default trait: triangular on -100..100, |t| above 60 in 16% of draws and
-// above 80 in 4%.
-const traitHalf = 50
-
-// traitNoise is the ± range each trait varies about a named archetype's
-// centre when jitter is on.
-const traitNoise = 25
-
 // traitWords name a trait's lean, below and above neutral; a drawn
 // personality is named by its strongest lean (name).
 var traitWords = [numTraits][2]string{
 	{"patient", "aggressive"}, {"quiet", "raider"}, {"open", "turtle"}, {"compact", "expander"},
 	{"late-tech", "early-tech"}, {"light", "heavy"}, {"grounded", "flyer"}, {"unscouted", "scout"},
 }
-
-// steadyLean is the strongest lean below which a drawn personality is
-// named "steady".
-const steadyLean = 30
 
 // Archetype is a named personality, played only when configured
 // (personality=<name>): its trait centres.
@@ -116,50 +101,33 @@ var Personalities = [...]Archetype{
 		centre: [numTraits]int32{0, 20, -20, 0, 20, 0, 90, 30}},
 }
 
-// traitParam is one parameter a trait moves: percent of its value at trait
-// -100 (lo) and +100 (hi).
-type traitParam struct {
-	trait  Trait
-	name   string
-	lo, hi int32
-}
-
-// traitParams are the parameters the traits move, applied in this order
-// after the style and the opening jitter; each result is clamped into the
-// parameter's range.
-var traitParams = [...]traitParam{
-	{TraitTowers, "w_defense", 60, 150},
-	{TraitExpansion, "w_cons", 80, 125},
-	{TraitExpansion, "w_metal", 85, 120},
-	{TraitTech, "tech_time", 130, 70},
-	{TraitTech, "w_tech", 60, 150},
-	{TraitHeavy, "v_ref", 60, 180},
-	{TraitHeavy, "w_range", 50, 200},
-	{TraitAir, "w_air", 50, 140},
-	{TraitScouting, "w_scout", 30, 200},
-}
-
-// Aggression and raids act outside Params: aggression scales the launch
-// share of the attack value (attackValue; percent at -100 and +100) and
-// lowers the army's engage margin (and its retreat margin by half as much)
-// by up to aggrEngage permille; raids scale the value at which the tactics
-// army splits off its raid squad and the harass raid's least value
-// (percent). A lower launch share attacks earlier with a smaller army; the
-// production target (armyTarget) does not follow it.
-const (
-	aggrLaunchLo, aggrLaunchHi = 133, 67
-	aggrEngage                 = 80
-	raidSplitLo, raidSplitHi   = 140, 80
-	raidHarassLo, raidHarassHi = 150, 90
-)
-
-// traitPct is a trait's percent along its row: 100 at 0, lo at -100, hi at
-// +100.
-func traitPct(t, lo, hi int32) int64 {
+func traitPctWithMax(t, lo, hi, tMax int32) int64 {
 	if t >= 0 {
-		return 100 + int64(hi-100)*int64(t)/traitMax
+		return 100 + int64(hi-100)*int64(t)/int64(tMax)
 	}
-	return 100 + int64(lo-100)*int64(-t)/traitMax
+	return 100 + int64(lo-100)*int64(-t)/int64(tMax)
+}
+
+func traitByName(s string) (Trait, bool) {
+	switch s {
+	case "aggression":
+		return TraitAggression, true
+	case "raids":
+		return TraitRaids, true
+	case "towers":
+		return TraitTowers, true
+	case "expansion":
+		return TraitExpansion, true
+	case "tech":
+		return TraitTech, true
+	case "heavy":
+		return TraitHeavy, true
+	case "air":
+		return TraitAir, true
+	case "scouting":
+		return TraitScouting, true
+	}
+	return 0, false
 }
 
 // personality is the strategy's drawn personality. The zero value is
@@ -177,20 +145,17 @@ const (
 	persNamed = 2 // a named archetype
 )
 
-// personalityIndex resolves an archetype name, or -1.
-func personalityIndex(name string) int {
-	for i := range Personalities {
-		if Personalities[i].Name == name {
+func personalityIndexIn(cfg *content.ModernAIConfig, name string) int {
+	for i := range cfg.Utility.Personalities.Archetypes {
+		if cfg.Utility.Personalities.Archetypes[i].Name == name {
 			return i
 		}
 	}
 	return -1
 }
 
-// validPersonality reports whether a Variety.Personality value is one the
-// strategy plays.
-func validPersonality(s string) bool {
-	return s == "" || s == persOff || s == persRandom || personalityIndex(s) >= 0
+func validPersonalityIn(cfg *content.ModernAIConfig, s string) bool {
+	return s == "" || s == persOff || s == persRandom || personalityIndexIn(cfg, s) >= 0
 }
 
 // The Variety.Personality words besides the archetype names.
@@ -199,26 +164,25 @@ const (
 	persRandom = "random"
 )
 
-// draw chooses the personality from v (Init only; see the header for the
-// draws it makes) and applies its parameter moves to p.
-func (ps *personality) draw(k *aikit.Kit, v *Variety, p *Params) {
+func (ps *personality) drawWithConfig(cfg *content.ModernAIConfig, k *aikit.Kit, v *Variety, p *Params) {
 	*ps = personality{}
+	pc := &cfg.Utility.Personalities
 	switch v.Personality {
 	case "", persOff:
 	case persRandom:
 		ps.mode = persDrawn
 		if v.Jitter {
 			for i := range ps.trait {
-				ps.trait[i] = k.Rand.Range(-traitHalf, traitHalf) + k.Rand.Range(-traitHalf, traitHalf)
+				ps.trait[i] = k.Rand.Range(-pc.TraitHalf, pc.TraitHalf) + k.Rand.Range(-pc.TraitHalf, pc.TraitHalf)
 			}
 		}
 	default:
-		ps.mode, ps.arch = persNamed, personalityIndex(v.Personality)
-		ps.trait = Personalities[ps.arch].centre
+		ps.mode, ps.arch = persNamed, personalityIndexIn(cfg, v.Personality)
+		ps.trait = pc.Archetypes[ps.arch].Centre
 		if v.Jitter {
 			for i := range ps.trait {
-				t := ps.trait[i] + k.Rand.Range(-traitNoise, traitNoise)
-				ps.trait[i] = int32(clamp(int64(t), -traitMax, traitMax))
+				t := ps.trait[i] + k.Rand.Range(-pc.TraitNoise, pc.TraitNoise)
+				ps.trait[i] = int32(clamp(int64(t), int64(-pc.TraitMax), int64(pc.TraitMax)))
 			}
 		}
 	}
@@ -227,16 +191,25 @@ func (ps *personality) draw(k *aikit.Kit, v *Variety, p *Params) {
 			ps.trait[i] = v.Traits[i]
 		}
 	}
-	for _, m := range traitParams {
-		if t := ps.trait[m.trait]; t != 0 {
-			scaleParam(p, paramIndex(m.name), traitPct(t, m.lo, m.hi))
+	for _, m := range pc.TraitParams {
+		tr, ok := traitByName(m.Trait)
+		if !ok {
+			continue
+		}
+		if t := ps.trait[tr]; t != 0 {
+			scaleParamWithSpecs(p, cfg.Utility.Params, paramIndex(m.Name), traitPctWithMax(t, m.Lo, m.Hi, pc.TraitMax))
 		}
 	}
 }
 
-// launchPct is the percent of the attack value's launch share.
-func (ps *personality) launchPct() int64 {
-	return traitPct(ps.trait[TraitAggression], aggrLaunchLo, aggrLaunchHi)
+func (ps *personality) launchPct(cfgs ...*content.ModernAIConfig) int64 {
+	var cfg *content.ModernAIConfig
+	if len(cfgs) > 0 {
+		cfg = cfgs[0]
+	}
+	cfg = configOrStock(cfg)
+	pc := &cfg.Utility.Personalities
+	return traitPctWithMax(ps.trait[TraitAggression], pc.AggrLaunchLo, pc.AggrLaunchHi, pc.TraitMax)
 }
 
 // ArmyTemper is what the personality asks of a tactical army: Engage lowers
@@ -252,23 +225,28 @@ type ArmyTemper struct {
 // strategy's Init has run (the army's Init runs after it).
 func (st *Strategy) ArmyTemper() ArmyTemper {
 	ps := &st.vr.pers
+	pc := &st.s.config().Utility.Personalities
 	a, r := int64(ps.trait[TraitAggression]), ps.trait[TraitRaids]
 	return ArmyTemper{
-		Engage:    aggrEngage * a / traitMax,
-		RaidPct:   traitPct(r, raidSplitLo, raidSplitHi),
-		HarassPct: traitPct(r, raidHarassLo, raidHarassHi),
+		Engage:    int64(pc.AggrEngage) * a / int64(pc.TraitMax),
+		RaidPct:   traitPctWithMax(r, pc.RaidSplitLo, pc.RaidSplitHi, pc.TraitMax),
+		HarassPct: traitPctWithMax(r, pc.RaidHarassLo, pc.RaidHarassHi, pc.TraitMax),
 	}
 }
 
-// name is the personality's short name: a named archetype's name; for a
-// drawn one its strongest lean (the first trait in order on a tie), or
+// nameWithConfig is the personality's short name: a named archetype's name; for
+// a drawn one its strongest lean (the first trait in order on a tie), or
 // "steady" when no trait leans steadyLean or more; "none" without one.
-func (ps *personality) name() string {
+func (ps *personality) nameWithConfig(cfg *content.ModernAIConfig) string {
+	pc := &cfg.Utility.Personalities
 	switch ps.mode {
 	case persNamed:
-		return Personalities[ps.arch].Name
+		if ps.arch >= 0 && ps.arch < len(pc.Archetypes) {
+			return pc.Archetypes[ps.arch].Name
+		}
+		return "none"
 	case persDrawn:
-		best, lean := -1, int32(steadyLean-1)
+		best, lean := -1, int32(pc.SteadyLean-1)
 		for i, t := range ps.trait {
 			if t > lean || -t > lean {
 				best, lean = i, max(t, -t)
@@ -287,9 +265,13 @@ func (ps *personality) name() string {
 
 // String is the short name and every trait, for the explain notes.
 func (ps *personality) String() string {
+	return ps.stringWithConfig(configOrStock(nil))
+}
+
+func (ps *personality) stringWithConfig(cfg *content.ModernAIConfig) string {
 	var sb strings.Builder
 	sb.WriteString("personality ")
-	sb.WriteString(ps.name())
+	sb.WriteString(ps.nameWithConfig(cfg))
 	switch ps.mode {
 	case persDrawn:
 		sb.WriteString(" (drawn)")
@@ -308,21 +290,19 @@ func (ps *personality) String() string {
 	return sb.String()
 }
 
-// report publishes the personality to the arena: its mode (0 none, 1
-// drawn, 2 a named archetype), its short name and every trait.
-func (ps *personality) report(add func(name string, value int64)) {
+func (ps *personality) reportWithConfig(cfg *content.ModernAIConfig, add func(name string, value int64)) {
 	add("personality_mode", int64(ps.mode))
-	add("personality_"+ps.name(), 1)
+	add("personality_"+ps.nameWithConfig(cfg), 1)
 	for i, t := range ps.trait {
 		add(TraitKeys[i], int64(t))
 	}
 }
 
-// traitFrom reads a pinned trait value.
-func traitFrom(key, s string) (int32, error) {
+func traitFromIn(cfg *content.ModernAIConfig, key, s string) (int32, error) {
+	tMax := cfg.Utility.Personalities.TraitMax
 	n, err := strconv.Atoi(s)
-	if err != nil || n < -traitMax || n > traitMax {
-		return 0, fmt.Errorf("utility: %s=%q is not in %d..%d", key, s, -traitMax, traitMax)
+	if err != nil || n < int(-tMax) || n > int(tMax) {
+		return 0, fmt.Errorf("utility: %s=%q is not in %d..%d", key, s, -tMax, tMax)
 	}
 	return int32(n), nil
 }

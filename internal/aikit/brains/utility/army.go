@@ -107,6 +107,8 @@ func (s *shared) observeArmy(b *core.Board) {
 	if s.p.Army == 0 {
 		return
 	}
+	cfg := s.config()
+	ac := &cfg.Utility.Army
 	n := int64(len(b.Factories)) - int64(s.deadFacs)
 	for _, i := range b.Frames {
 		if b.O.Own[i].Info.Role.Has(aikit.RoleFactory) {
@@ -117,9 +119,10 @@ func (s *shared) observeArmy(b *core.Board) {
 		n++ // a builder walking to a factory site
 	}
 	a.working = int32(n)
-	a.missing = max64(s.mInc*1000/aFacIncome-n*1000, 0)
+	a.missing = max64(s.mInc*1000/ac.FacIncome-n*1000, 0)
 	built := int64(len(b.Factories)) - int64(s.deadFacs)
-	bank := s.mCap > 0 && s.mStock*100 >= s.mCap*bankPercent && s.mInc >= s.mExp
+	bp := int64(cfg.Utility.Wave.BankPercent)
+	bank := s.mCap > 0 && s.mStock*100 >= s.mCap*bp && s.mInc >= s.mExp
 	a.short = (bank && a.missing > 0) || (built <= 0 && len(b.Factories) > 0)
 	if s.apart(aCeiling) {
 		for i := range b.O.Own {
@@ -149,6 +152,7 @@ func (pl *defPlan) ceiling(s *shared) bool {
 	if !s.apart(aCeiling) {
 		return false
 	}
+	cfg := s.config()
 	var framed, ordered int64
 	for c := dcGround; c < dcCount; c++ {
 		framed += pl.frame[c]
@@ -157,7 +161,7 @@ func (pl *defPlan) ceiling(s *shared) bool {
 		ordered += pl.commits[i].v
 	}
 	v := s.arm.towerV + max64(ordered-framed, 0)
-	lim := max64(topDefenses.at(ambition(&s.k.Persona), s.tick)*pl.cRef[dcGround]/one, s.arm.ownV*aValShare/one)
+	lim := max64(curveAt(cfg.Utility.TierCurves.Defenses, ambition(&s.k.Persona), s.tick)*pl.cRef[dcGround]/one, s.arm.ownV*cfg.Utility.Army.ValShare/one)
 	return v >= lim
 }
 
@@ -167,7 +171,8 @@ func (s *shared) towerYield(cl uint8, need, urg int64) int64 {
 	if !s.apart(aYield) || !s.arm.short || cl == dcWater || urg > one || need <= 0 {
 		return one
 	}
-	return aYieldMul * min64(need, aYieldNeed) / need
+	ac := &s.config().Utility.Army
+	return ac.YieldMul * min64(need, ac.YieldNeed) / need
 }
 
 // factoryNeed is the factories part's floor on a factory's need (permille):
@@ -177,9 +182,10 @@ func (s *shared) factoryNeed(b *core.Board, first int64) int64 {
 	if !s.apart(aFactories) {
 		return 0
 	}
+	ac := &s.config().Utility.Army
 	var need int64
-	if s.arm.short && s.tick >= aFacFrom*1800 {
-		need = min64(aFacNeed*max64(s.arm.missing, one)/one, aFacNeedMax)
+	if s.arm.short && s.tick >= uint32(ac.FacFrom)*1800 {
+		need = min64(ac.FacNeed*max64(s.arm.missing, one)/one, ac.FacNeedMax)
 	}
 	if len(b.Factories) > 0 && int64(len(b.Factories)) == int64(s.deadFacs) && s.pendFacBP == 0 {
 		need = max64(need, first)
@@ -194,7 +200,7 @@ func (pl *defPlan) attacked(z int32) int64 {
 	if z < 0 || int(z) >= len(pl.atkW) {
 		return 0
 	}
-	return max64(lin(pl.atkW[z], 0, aAtkFull), lin(pl.heatLoss[z], 0, pl.cRef[dcGround]))
+	return max64(lin(pl.atkW[z], 0, pl.cfg().Utility.Army.AtkFull), lin(pl.heatLoss[z], 0, pl.cRef[dcGround]))
 }
 
 // typeMix is the type part's mix term for a direct-fire ground tower (from
@@ -217,16 +223,18 @@ func (pl *defPlan) placeExp(s *shared, z int32, exp int64) int64 {
 	if !s.apart(aPlace) {
 		return exp
 	}
-	return exp * (aPlaceLo + (one-aPlaceLo)*pl.attacked(z)/one) / one
+	pLo := s.config().Utility.Army.PlaceLo
+	return exp * (pLo + (one-pLo)*pl.attacked(z)/one) / one
 }
 
 // comBonus is the home zone's asset weight for the commander: defComBonus,
 // or aComBonus under the cover part.
 func (s *shared) comBonus() int64 {
+	cfg := s.config()
 	if s.apart(aCover) {
-		return aComBonus
+		return cfg.Utility.Army.ComBonus
 	}
-	return defComBonus
+	return cfg.Utility.DefensePlan.DefComBonus
 }
 
 // coverExp is the home zone's ground exposure under the cover part: at
@@ -250,5 +258,6 @@ func (s *shared) surplusTerms(slack, threat int64) (int64, int64) {
 	if !s.apart(aSurplus) {
 		return slack, threat
 	}
-	return min64(lin(s.covE, 700, 1200), lin(s.covM, aSurCovLo, aSurCovHi)), min64(threat, aSurThreat)
+	ac := &s.config().Utility.Army
+	return min64(lin(s.covE, 700, 1200), lin(s.covM, ac.SurCovLo, ac.SurCovHi)), min64(threat, ac.SurThreat)
 }

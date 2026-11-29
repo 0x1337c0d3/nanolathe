@@ -14,7 +14,6 @@ import (
 	"github.com/nanolathe-gg/nanolathe/internal/settings"
 	"github.com/nanolathe-gg/nanolathe/internal/survival"
 	"io"
-	"maps"
 	"math"
 	"path/filepath"
 	"slices"
@@ -24,7 +23,6 @@ import (
 	// import is what registers them, and it sits beside the flag that names
 	// one so the two are read together (docs/DESIGN_GAMEPLAY_RULES.md §8).
 	_ "github.com/nanolathe-gg/nanolathe/mods"
-	aikitmod "github.com/nanolathe-gg/nanolathe/mods/aikit"
 )
 
 // Options is the command-line surface for the retail runtime and its host
@@ -91,12 +89,13 @@ type Options struct {
 	// compiled, at battle entry.
 	Restrictions    content.Restrictions
 	RestrictionsSet bool
-	// AIArgs are the --ai key=value parameters, already checked against the
-	// Modern AI brain's keys; AIOverrides is the resolved configuration
-	// every battle request carries: the flag's parameters for every
-	// computer player, or else the saved modernAI block in the window
+	// AIArgs are the --ai key=value parameters (validated against the mounted
+	// catalog's ModernAIConfig after content mount); AIOverrides is the resolved
+	// configuration every battle request carries: the flag's parameters for
+	// every computer player, or else the saved modernAI block in the window
 	// (docs/DESIGN_SESSIONS_AI_SAVE.md "Modern AI computer player").
 	AIArgs      map[string]string
+	aiArgRaw    map[string]string
 	AIOverrides session.AIOverrides
 	// ComputerAI are the --ai-player choices: a computer row's controller,
 	// Classic or Modern, for a battle the command line composes (--map,
@@ -455,15 +454,28 @@ func parseFlags(args []string, out io.Writer) (Options, error) {
 		return nil
 	})
 	set.Func("ai", "Modern AI brain parameters for every computer player, key=value[,key=value...], e.g. style=eco,jitter=0 (repeatable; they act on every Modern AI computer player; omitted uses the saved modernAI block in the window, and none for --shot, --film, --battle-benchmark and --headless; keys: docs/DESIGN_SESSIONS_AI_SAVE.md \"Modern AI computer player\")", func(text string) error {
-		params, err := aikitmod.ValidateParamsText(text)
+		pairs, err := session.ParseAIParams(text)
 		if err != nil {
+			return aiParamsError("--ai "+text, err)
+		}
+		kv := make(map[string]string, len(pairs))
+		for _, p := range pairs {
+			kv[p.Key] = p.Value
+		}
+		if _, err := session.CanonicalAIParams(kv); err != nil {
 			return aiParamsError("--ai "+text, err)
 		}
 		if opts.AIArgs == nil {
 			opts.AIArgs = map[string]string{}
 		}
+		if opts.aiArgRaw == nil {
+			opts.aiArgRaw = map[string]string{}
+		}
 		// A later flag's value for a key wins, as a later --mutator's does.
-		maps.Copy(opts.AIArgs, params)
+		for _, p := range pairs {
+			opts.AIArgs[p.Key] = p.Value
+			opts.aiArgRaw[p.Key] = "--ai " + text
+		}
 		return nil
 	})
 	set.StringVar(&opts.InstallMod, "install-mod", "", "install a mod zip or directory into the mod library, then exit")

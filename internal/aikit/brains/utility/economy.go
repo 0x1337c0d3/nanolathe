@@ -71,22 +71,6 @@ func (d *decision) offer(c *cand) {
 	}
 }
 
-// makerStallRest is how long after an energy stall no metal maker is
-// started (layout or tech switch): makers and extractors stop together in a
-// stall, so more makers only deepen it.
-const makerStallRest = 2700
-
-// minScore is the least a choice must score (nominal = 1000) to be worth an
-// action rather than leaving the builder idle.
-const minScore = 30
-
-// reassessTicks is how often an assisting builder reconsiders.
-const reassessTicks = 300
-
-// retreatTicks is how long a retreat order stands before the builder is
-// reconsidered (and re-retreated if still in danger).
-const retreatTicks = 450
-
 // Economy assigns idle builders by scoring every candidate build.
 type Economy struct {
 	s       *shared
@@ -241,11 +225,12 @@ func (e *Economy) Plan(b *core.Board) {
 			continue
 		}
 		reassess := false
+		ec := &s.config().Utility.Economy
 		switch {
 		case u.Order == aikit.OrderIdle:
-		case c.kind == cRetreat && s.tick-c.tick >= retreatTicks:
+		case c.kind == cRetreat && s.tick-c.tick >= uint32(ec.RetreatTicks):
 			// Arrived, or the way home is blocked: back to work.
-		case (c.kind == cGuard || c.kind == cAssist) && s.tick-c.tick >= reassessTicks:
+		case (c.kind == cGuard || c.kind == cAssist) && s.tick-c.tick >= uint32(ec.ReassessTicks):
 			reassess = true
 		default:
 			continue
@@ -276,7 +261,7 @@ func (e *Economy) rescueIdle(b *core.Board) bool {
 	// Repairing is useful after the opening, but its group command competes
 	// with the one action a low-APM persona has for economy. Leave it off
 	// until the long game; factory aid above still runs.
-	if s.tick < growthFallbackMinute*1800 {
+	if s.tick < uint32(s.config().Utility.Growth.GrowthFallbackMinute)*1800 {
 		return false
 	}
 	return e.rescueRepair(b)
@@ -531,7 +516,7 @@ func (e *Economy) retreat(b *core.Board, i int32) bool {
 	s := e.s
 	u := &b.O.Own[i]
 	c := s.commitOf(u)
-	if c.kind == cRetreat && s.tick-c.tick < retreatTicks || s.breaching(u, c) {
+	if c.kind == cRetreat && s.tick-c.tick < uint32(s.config().Utility.Economy.RetreatTicks) || s.breaching(u, c) {
 		return false
 	}
 	t := int64(b.Threat.At(u.X, u.Z))
@@ -539,7 +524,8 @@ func (e *Economy) retreat(b *core.Board, i int32) bool {
 	th := int64(s.p.ThreatHalf)
 	var danger bool
 	if u.Info.Role.Has(aikit.RoleCommander) {
-		away := aikit.Dist2(u.X, u.Z, b.HomeX, b.HomeZ) > comAway*comAway
+		ca := int64(s.config().Utility.Economy.ComAway)
+		away := aikit.Dist2(u.X, u.Z, b.HomeX, b.HomeZ) > ca*ca
 		hurt := u.HP*100 < u.MaxHP*60
 		danger = s.comDanger(b, u.X, u.Z) && (away || hurt)
 	} else {
@@ -560,23 +546,12 @@ func (e *Economy) retreat(b *core.Board, i int32) bool {
 	return true
 }
 
-// comAway is how far from home the commander counts as away: beyond it, an
-// enemy threat that outweighs own armed power sends it home.
-const comAway = 350
-
 // comDanger is the commander's retreat test at x, z: an enemy threat of at
 // least half threat_half that outweighs own armed power there.
 func (s *shared) comDanger(b *core.Board, x, z int32) bool {
 	t := int64(b.Threat.At(x, z))
 	return t >= int64(s.p.ThreatHalf)/2 && t > int64(b.OwnPower.At(x, z))
 }
-
-// comLeashSpots is how many land metal spots the commander's leash always
-// reaches. At a start chosen away from the map's metal, the nearest spot
-// can lie beyond com_radius: the commander, the opening's only builder,
-// then built no extractor, and with no spot a builder could work the
-// economy wanted no constructor either.
-const comLeashSpots = 2
 
 // comLeash is the commander's leash from home: com_radius, stretched to the
 // comLeashSpots-th nearest land metal spot.
@@ -606,7 +581,8 @@ func (s *shared) comOff(b *core.Board, x, z int32) bool {
 	if l := s.comLeash(); d > l*l {
 		return true
 	}
-	return d > comAway*comAway && s.comDanger(b, x, z)
+	ca := int64(s.config().Utility.Economy.ComAway)
+	return d > ca*ca && s.comDanger(b, x, z)
 }
 
 func (e *Economy) record(u *aikit.OwnUnit) *decision {
@@ -638,7 +614,7 @@ func (e *Economy) decide(b *core.Board, u *aikit.OwnUnit, c *commitment, reasses
 	if bs.stuckUntil <= s.tick {
 		e.evalOpenReclaim(b, u, &d) // open_reclaim (open_reclaim.go)
 	}
-	if d.n == 0 || d.top[0].score < minScore {
+	if d.n == 0 || d.top[0].score < s.config().Utility.Economy.MinScore {
 		if reassess {
 			c.tick = s.tick
 		}
@@ -698,7 +674,7 @@ func (e *Economy) assign(b *core.Board, u *aikit.OwnUnit, c *commitment, best *c
 		if best.gainM > 0 {
 			// An opening Clear (open_reclaim.go): its pile is skipped
 			// until the feature listing refreshes.
-			s.open.rec.sent(best.x, best.z, s.tick, best.gainM)
+			s.open.rec.sent(s.config().Utility.Opening.OpenRecentN, best.x, best.z, s.tick, best.gainM)
 		}
 	case cAssist:
 		e.one[0] = u.H
@@ -761,9 +737,10 @@ func speedOf(u *aikit.UnitInfo) int64 {
 // playMexPower, with the energy store below half, an extractor waits for
 // energy coverage.
 func (s *shared) mexBase() int64 {
+	pc := &s.config().Utility.Production
 	base := mul(int64(s.p.WMetal)*10, s.mexNeed())
 	if s.p.Play&playMexPower != 0 && s.eStock*2 < s.eCap {
-		base = mul(base, lin(s.covE, mexPowerLo, mexPowerHi))
+		base = mul(base, lin(s.covE, pc.MexPowerLo, pc.MexPowerHi))
 	}
 	return base
 }
@@ -827,7 +804,10 @@ func (e *Economy) evalMex(b *core.Board, u *aikit.OwnUnit, bs *builderState, d *
 		}
 	}
 	if best.spot >= 0 {
-		d.offer(&best)
+		best.score = best.score * mex.WeightScale() / 1000
+		if best.score > 0 {
+			d.offer(&best)
+		}
 	}
 }
 
@@ -967,7 +947,10 @@ func (e *Economy) evalBuildings(b *core.Board, u *aikit.OwnUnit, bs *builderStat
 			continue
 		}
 		if c.score > 0 {
-			d.offer(&c)
+			c.score = c.score * p.WeightScale() / 1000
+			if c.score > 0 {
+				d.offer(&c)
+			}
 		}
 	}
 }
@@ -1037,7 +1020,7 @@ func (e *Economy) evalMaker(b *core.Board, u *aikit.OwnUnit, p *aikit.UnitInfo) 
 	// upkeep (a maker and every extractor stop in an energy stall); a full
 	// store lowers the bar.
 	// Judged on expected income, not the current gust.
-	if (s.p.Layout != 0 || s.p.Tech != 0) && s.lastEStall != 0 && s.tick-s.lastEStall < makerStallRest {
+	if (s.p.Layout != 0 || s.p.Tech != 0) && s.lastEStall != 0 && s.tick-s.lastEStall < uint32(s.config().Utility.Economy.MakerStallRest) {
 		// Energy ran out lately: a maker would starve the extractors.
 		return c
 	}

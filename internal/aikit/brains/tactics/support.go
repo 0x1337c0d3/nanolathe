@@ -24,11 +24,6 @@ const (
 	// scoutsMax bounds the scouts over a game, as production's maxScouts
 	// does: a scout that keeps dying is not finding anything new.
 	scoutsMax = 3
-	// supportStray is how far a support unit's ward may be from the main
-	// squad's centre before the support unit is given a member nearer it
-	// (the squad's body radius for reinforcements, presentRadius, plus a
-	// margin so a ward at the edge is not swapped every think).
-	supportStray = 900
 	// supportRetry is the least time between two orders to one support
 	// unit, so a ward that keeps changing does not spend the budget.
 	supportRetry = 150
@@ -92,6 +87,8 @@ func (a *Army) support(b *core.Board) {
 			}
 		}
 	}
+	sup := &a.config().Tactics.Support
+	stray := int64(sup.SupportStray)
 	var one [1]pool.Handle
 	for i := range o.Own {
 		u := &o.Own[i]
@@ -102,7 +99,7 @@ func (a *Army) support(b *core.Board) {
 			k.SetTag(u.H, tagSupport)
 		}
 		m := a.supportOf(u)
-		if b.Tick-m.tick < supportRetry && m.tick != 0 {
+		if b.Tick-m.tick < uint32(sup.SupportRetry) && m.tick != 0 {
 			continue
 		}
 		one[0] = u.H
@@ -111,7 +108,7 @@ func (a *Army) support(b *core.Board) {
 			// follows the main squad by moving to its ward once it has
 			// stopped away from it, instead of a refused order every retry.
 			w := &o.Own[ward]
-			if u.Order != aikit.OrderIdle || aikit.Dist2(u.X, u.Z, w.X, w.Z) <= supportStray*supportStray {
+			if u.Order != aikit.OrderIdle || aikit.Dist2(u.X, u.Z, w.X, w.Z) <= stray*stray {
 				continue
 			}
 			if !a.spend(false) {
@@ -159,7 +156,8 @@ func (a *Army) keepsWard(b *core.Board, main *squad, m *supportMem) bool {
 		return false
 	}
 	w := &b.O.Own[wi]
-	if aikit.Dist2(w.X, w.Z, main.cx, main.cz) > supportStray*supportStray {
+	stray := int64(a.config().Tactics.Support.SupportStray)
+	if aikit.Dist2(w.X, w.Z, main.cx, main.cz) > stray*stray {
 		return false
 	}
 	for _, i := range main.members {

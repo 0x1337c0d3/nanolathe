@@ -125,6 +125,39 @@ func TestLocalMultiplayerConfigIsCommonAndExplicit(t *testing.T) {
 	}
 }
 
+func TestLocalMultiplayerConfigPropagatesCustomModernAI(t *testing.T) {
+	custom := content.DefaultModernAIConfig()
+	custom.Personas.Hard.APM = 222
+	csCustom := &contentSet{profile: "retail", limits: content.RetailLimits(), modernAI: custom}
+	cfgCustom, err := localMultiplayerConfig(Options{LocalMPListen: "127.0.0.1:39031", Map: "ashap plateau", Seed: -1}, csCustom, 3)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := cfgCustom.Request().ModernAI; got == nil || !got.Equal(custom) {
+		t.Fatalf("localMultiplayerConfig ModernAI = %+v, want equal to custom", got)
+	}
+	encoded, err := session.EncodeMatchConfig(cfgCustom)
+	if err != nil {
+		t.Fatal(err)
+	}
+	decoded, err := session.DecodeMatchConfig(encoded)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := decoded.Request().ModernAI; got == nil || !got.Equal(custom) {
+		t.Fatalf("decoded ModernAI = %+v, want equal to custom", got)
+	}
+
+	csStock := &contentSet{profile: "retail", limits: content.RetailLimits(), modernAI: content.DefaultModernAIConfig()}
+	cfgStock, err := localMultiplayerConfig(Options{LocalMPListen: "127.0.0.1:39031", Map: "ashap plateau", Seed: -1}, csStock, 3)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfgStock.Request().ModernAI != nil {
+		t.Fatalf("stock localMultiplayerConfig ModernAI = %+v, want nil", cfgStock.Request().ModernAI)
+	}
+}
+
 type testLocalBattleDriver struct {
 	commands      []session.HumanCommand
 	pumps, closes int

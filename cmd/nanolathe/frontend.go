@@ -603,6 +603,11 @@ func startWithSavedModFallback[T any](launch, opts Options, cs *contentSet, star
 	writeContentStartupReport(os.Stderr, fresh, time.Since(remountStarted))
 	_ = cs.Close()
 	opts.Root, opts.Roots, opts.ModConfig = fresh.root, fresh.roots, fresh.configPath
+	var aiErr error
+	if opts.AIOverrides, aiErr = resolveStartupAIOverrides(opts, fresh.modernAIConfig()); aiErr != nil {
+		_ = fresh.Close()
+		return zero, nil, aiErr
+	}
 	result, err = start(opts, fresh)
 	if err != nil {
 		_ = fresh.Close()

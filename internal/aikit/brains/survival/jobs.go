@@ -53,14 +53,6 @@ type jobs struct {
 	one     [1]pool.Handle
 }
 
-// jobTimeout ends a job whose builder never started it (walking into a
-// blocked site, a stale order) so the builder returns to the economy;
-// buildTimeout ends any job, however long its building takes.
-const (
-	jobTimeout   = 90 * 30
-	buildTimeout = 360 * 30
-)
-
 // claimed reports whether own unit u is on a survival job.
 func (js *jobs) claimed(u *aikit.OwnUnit) bool {
 	for i := range js.list {
@@ -75,6 +67,10 @@ func (js *jobs) claimed(u *aikit.OwnUnit) bool {
 // and is idle again failed to place its building there.
 func (st *state) refreshJobs(b *core.Board) {
 	js := &st.jobs
+	c := &st.config().Survival.Constants
+	jobTO := uint32(c.JobTimeout)
+	buildTO := uint32(c.BuildTimeout)
+	refTicks := uint32(c.RefugeTicks)
 	kept := js.list[:0]
 	for _, j := range js.list {
 		i := b.Index(j.who.h)
@@ -83,7 +79,7 @@ func (st *state) refreshJobs(b *core.Board) {
 		}
 		u := &b.O.Own[i]
 		if !j.issued {
-			if b.Tick-j.since <= jobTimeout {
+			if b.Tick-j.since <= jobTO {
 				kept = append(kept, j)
 			}
 			continue
@@ -136,13 +132,13 @@ func (st *state) refreshJobs(b *core.Board) {
 				continue
 			}
 		case jobRefuge:
-			if b.Tick-j.since >= refugeTicks {
+			if b.Tick-j.since >= refTicks {
 				continue
 			}
 		}
 		// A job whose builder never started it ends after jobTimeout; one
 		// under way runs until its builder is idle, at most buildTimeout.
-		if !j.framed && b.Tick-j.since > jobTimeout || b.Tick-j.since > buildTimeout {
+		if !j.framed && b.Tick-j.since > jobTO || b.Tick-j.since > buildTO {
 			continue
 		}
 		kept = append(kept, j)
@@ -201,7 +197,9 @@ func (st *state) plan(b *core.Board) {
 			held++
 		}
 	}
-	for held < limit && fresh < maxFresh {
+	c := &st.config().Survival.Constants
+	maxFr := int(c.MaxFresh)
+	for held < limit && fresh < maxFr {
 		if !st.planOne(b) {
 			break
 		}
@@ -211,21 +209,17 @@ func (st *state) plan(b *core.Board) {
 	// The economy keeps its constructors busy: when a tower is owed and the
 	// layer holds no builder, the constructor whose work is cheapest to
 	// break off (not a factory or a tower) is taken for it.
-	if held == 0 && limit > 0 && b.Tick >= towerStart {
+	if held == 0 && limit > 0 && b.Tick >= uint32(c.TowerStart) {
 		st.takeBusy = true
 		if st.planOne(b) {
 			held++
 		}
 		st.takeBusy = false
 	}
-	if cons == 0 && held == 0 && b.Tick >= commanderTowers {
+	if cons == 0 && held == 0 && b.Tick >= uint32(c.CommanderTowers) {
 		st.planCommanderTower(b)
 	}
 }
-
-// commanderTowers is the tick from which a survivor with no constructor
-// lets its commander build towers: the opening is the economy's.
-const commanderTowers = 6 * 1800
 
 // planCommanderTower gives the commander a tower job when the survivor has
 // no constructor at all (a poor map, or all of them lost): only while it
@@ -246,10 +240,13 @@ func (st *state) planCommanderTower(b *core.Board) {
 		return
 	}
 	o := b.O
+	cfg := &st.config().Survival.Constants
+	rNear := int64(cfg.RefugeNear)
+	cLeash := int64(cfg.ComLeash)
 	st.stat.comWhy = "attackers near"
 	for i := range o.Enemy {
 		c := &o.Enemy[i]
-		if (c.Info == nil || c.Info.DPS > 0) && aikit.Dist2(c.X, c.Z, u.X, u.Z) <= refugeNear*refugeNear {
+		if (c.Info == nil || c.Info.DPS > 0) && aikit.Dist2(c.X, c.Z, u.X, u.Z) <= rNear*rNear {
 			return
 		}
 	}
@@ -263,7 +260,7 @@ func (st *state) planCommanderTower(b *core.Board) {
 		return
 	}
 	st.stat.comWhy = "beyond leash"
-	if aikit.Dist2(x, z, st.hx, st.hz) > comLeash*comLeash {
+	if aikit.Dist2(x, z, st.hx, st.hz) > cLeash*cLeash {
 		return
 	}
 	st.stat.comWhy = "ordered"
@@ -276,7 +273,8 @@ func (st *state) planCommanderTower(b *core.Board) {
 // pulled back by every wave, never gets there. Breaking the walk off for a
 // tower at home loses nothing that was being built.
 func (st *state) stalledWalk(b *core.Board, u *aikit.OwnUnit) bool {
-	if st.bankedSince == 0 || b.Tick-st.bankedSince < bankedLong || u.Order != aikit.OrderBuild || u.Target == nil || !u.Target.Role.Has(aikit.RoleFactory) {
+	bLong := uint32(st.config().Survival.Constants.BankedLong)
+	if st.bankedSince == 0 || b.Tick-st.bankedSince < bLong || u.Order != aikit.OrderBuild || u.Target == nil || !u.Target.Role.Has(aikit.RoleFactory) {
 		return false
 	}
 	for _, i := range b.Frames {
@@ -293,13 +291,6 @@ func (st *state) stalledWalk(b *core.Board, u *aikit.OwnUnit) bool {
 func holds(r aikit.Res, c int32) bool {
 	return int64(r.Stock)*2 >= int64(c)*3 || int64(r.Stock)*5 >= int64(r.Cap)*4
 }
-
-// bankedLong is how long both stores must have stood four-fifths full
-// before a commander's factory walk counts as stalled.
-const bankedLong = 90 * 30
-
-// maxFresh is how many new jobs one think may start.
-const maxFresh = 2
 
 // planOne decides one job for one free constructor; false when nothing is
 // owed or no constructor is free.
@@ -512,10 +503,6 @@ type repairBlock struct {
 	until uint32
 }
 
-// repairBlockTicks is how long a building a builder could not start
-// repairing is left alone.
-const repairBlockTicks = 60 * 30
-
 // blockRepair holds target back for repairBlockTicks, dropping lapsed holds.
 func (st *state) blockRepair(target handleGen, tick uint32) {
 	js := &st.jobs
@@ -525,7 +512,7 @@ func (st *state) blockRepair(target handleGen, tick uint32) {
 			kept = append(kept, r)
 		}
 	}
-	js.blocked = append(kept, repairBlock{who: target, until: tick + repairBlockTicks})
+	js.blocked = append(kept, repairBlock{who: target, until: tick + uint32(st.config().Survival.Constants.RepairBlockTicks)})
 }
 
 // repairBlocked reports whether target is held back at tick.
@@ -624,10 +611,6 @@ func (st *state) repairing(who handleGen) bool {
 	return false
 }
 
-// refugeTicks is how long the commander is kept from the economy once sent
-// behind the towers.
-const refugeTicks = 450
-
 // refuge keeps the commander, whose death takes the survivor's whole base
 // with it — and whose death explosion takes any commander near it — out of
 // the waves' way. When the armed attackers near it are more than half the
@@ -644,6 +627,13 @@ func (st *state) refuge(b *core.Board) {
 	if st.jobs.claimed(u) {
 		return
 	}
+	sc := &st.config().Survival.Constants
+	rNear := int64(sc.RefugeNear)
+	rBack := int64(sc.RefugeBack)
+	cLeash := int64(sc.ComLeash)
+	lAlert := int64(sc.LeashAlert)
+	lWarn := uint32(sc.LeashWarn)
+	bClear := sc.BlastClear
 	var ex, ez, en, enemy int64
 	o := b.O
 	for i := range o.Enemy {
@@ -651,7 +641,7 @@ func (st *state) refuge(b *core.Board) {
 		if c.Info != nil && c.Info.DPS == 0 {
 			continue
 		}
-		if aikit.Dist2(c.X, c.Z, u.X, u.Z) > refugeNear*refugeNear {
+		if aikit.Dist2(c.X, c.Z, u.X, u.Z) > rNear*rNear {
 			continue
 		}
 		s := int64(2000) // a radar blip: a modest unknown
@@ -669,13 +659,13 @@ func (st *state) refuge(b *core.Board) {
 		own := u.Info.Strength() * int64(u.HP) / int64(max(u.MaxHP, 1))
 		for _, i := range b.Combat {
 			v := &o.Own[i]
-			if aikit.Dist2(v.X, v.Z, u.X, u.Z) <= refugeNear*refugeNear {
+			if aikit.Dist2(v.X, v.Z, u.X, u.Z) <= rNear*rNear {
 				own += v.Info.Strength()
 			}
 		}
 		for _, i := range b.Defenses {
 			v := &o.Own[i]
-			if aikit.Dist2(v.X, v.Z, u.X, u.Z) <= refugeNear*refugeNear {
+			if aikit.Dist2(v.X, v.Z, u.X, u.Z) <= rNear*rNear {
 				own += v.Info.Strength()
 			}
 		}
@@ -696,12 +686,12 @@ func (st *state) refuge(b *core.Board) {
 			// does (an allied commander at its home).
 			tx, tz := int32(ex/en), int32(ez/en)
 			rx, rz, best := st.hx, st.hz, int64(-1)
-			for back := int64(refugeBack); back <= 2*refugeBack && best < 0; back += refugeBack {
+			for back := rBack; back <= 2*rBack && best < 0; back += rBack {
 				for k := range 8 {
 					dir := sectorDir[k*2]
 					x := clampWorld(int64(st.hx)+dir[0]*back/1000, m.WorldW)
 					z := clampWorld(int64(st.hz)+dir[1]*back/1000, m.WorldH)
-					if aikit.Dist2(x, z, st.cx, st.cz) < blastClear*blastClear || !st.reachable(x, z) || st.nearAllyCommander(x, z, blastKeep) {
+					if aikit.Dist2(x, z, st.cx, st.cz) < bClear*bClear || !st.reachable(x, z) || st.nearAllyCommander(x, z, blastKeep) {
 						continue
 					}
 					if d := aikit.Dist2(x, z, tx, tz); d > best {
@@ -724,19 +714,19 @@ func (st *state) refuge(b *core.Board) {
 	// first factory stands: on a cramped start the only factory site may
 	// lie across the map, and the leash would keep it from ever being
 	// built (The Pass).
-	if len(b.Factories) == 0 || aikit.Dist2(u.X, u.Z, st.hx, st.hz) <= comLeash*comLeash {
+	if len(b.Factories) == 0 || aikit.Dist2(u.X, u.Z, st.hx, st.hz) <= cLeash*cLeash {
 		return
 	}
 	alert := false
 	for i := range o.Enemy {
 		c := &o.Enemy[i]
-		if (c.Info == nil || c.Info.DPS > 0) && aikit.Dist2(c.X, c.Z, u.X, u.Z) <= leashAlert*leashAlert {
+		if (c.Info == nil || c.Info.DPS > 0) && aikit.Dist2(c.X, c.Z, u.X, u.Z) <= lAlert*lAlert {
 			alert = true
 			break
 		}
 	}
 	for i := range st.warn {
-		if w := &st.warn[i]; b.Tick+leashWarn >= w.Arrive && b.Tick <= w.Arrive+liveAfter {
+		if w := &st.warn[i]; b.Tick+lWarn >= w.Arrive && b.Tick <= w.Arrive+liveAfter {
 			alert = true
 		}
 	}
@@ -744,29 +734,6 @@ func (st *state) refuge(b *core.Board) {
 		st.jobs.list = append(st.jobs.list, job{kind: jobRefuge, who: handleGen{u.H, u.Gen}, sector: -1, x: st.hx, z: st.hz, since: b.Tick})
 	}
 }
-
-// Commander safety, world units and ticks: attackers within refugeNear
-// count against it; it is sent refugeBack from its home; while
-// a wave is due within leashWarn or attackers are within leashAlert of it,
-// and when it builds a tower, it keeps within comLeash of its start.
-const (
-	refugeNear = 650
-	refugeBack = 300
-	comLeash   = 700
-	leashAlert = 1300
-	leashWarn  = 900
-)
-
-// A builder whose job ended before it ever started building — the site
-// would not take the building, or the builder cannot get there (boxed in
-// by rows of buildings, say) — is left to the economy for a while before
-// the survival layer asks it again: restTicks after one such failure,
-// restLong after restStreak in a row.
-const (
-	restTicks  = 900
-	restLong   = 5400
-	restStreak = 3
-)
 
 // builderRest is one builder's failure record, indexed by handle.
 type builderRest struct {
@@ -789,11 +756,12 @@ func (st *state) restOf(u *aikit.OwnUnit) *builderRest {
 
 // rest records a job of u's that failed at tick.
 func (st *state) rest(u *aikit.OwnUnit, tick uint32) {
+	c := &st.config().Survival.Constants
 	r := st.restOf(u)
 	r.streak++
-	r.until = tick + restTicks
-	if r.streak >= restStreak {
-		r.until = tick + restLong
+	r.until = tick + uint32(c.RestTicks)
+	if r.streak >= c.RestStreak {
+		r.until = tick + uint32(c.RestLong)
 	}
 }
 

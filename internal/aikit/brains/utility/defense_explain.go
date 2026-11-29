@@ -37,9 +37,10 @@ func (e *Economy) explainDefense(b *core.Board, x *aikit.Explain) {
 			defClassNames[c], pl.have[c], pl.built[c], pl.frame[c], pl.commit[c], pl.cnt[c], pl.deficit[c], pl.zone[c], pl.x[c], pl.z[c], pl.urg[c]))
 	}
 	m := b.K.Map
+	dc := e.s.config().Utility.DefensePlan.DefCross
 	flow := make([]int32, len(pl.flow))
 	for i := range pl.flow {
-		flow[i] = int32(clamp(pl.flowAt(int32(i))/defCross, 0, 1<<30))
+		flow[i] = int32(clamp(pl.flowAt(int32(i))/dc, 0, 1<<30))
 	}
 	x.Grids = append(x.Grids, aikit.NamedGrid{Name: "def_flow", W: m.SectorW, H: m.SectorH, Values: flow})
 	for _, z := range pl.active {
