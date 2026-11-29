@@ -276,6 +276,81 @@ func TestCatalogF8UnitsLua_Tier1(t *testing.T) {
 			t.Fatalf("unit hash mismatch: lua=%s legacy=%s", luaCat.Units["armflash"].Hash, legacyCat.Units["armflash"].Hash)
 		}
 	})
+
+	t.Run("unit_lua_language_prefixed_keys_parity", func(t *testing.T) {
+		baseFiles := buildMinimalLegacyCatalogMap(t)
+		baseFiles["units/armflash.fbi"] = []byte(`[UNITINFO]
+{
+	UnitName=ARMFLASH;
+	Name=Flash;
+	Description=Fast Assault Tank;
+	frenchname=Char Eclair;
+	frenchdescription=Char Rapide;
+	germanname=Blitzpanzer;
+	Side=ARM;
+	ObjectName=ARMFLASH;
+	MaxDamage=500;
+	FootprintX=2;
+	FootprintZ=2;
+	BuildCostMetal=100;
+	BuildCostEnergy=900;
+	CanMove=1;
+	CanAttack=1;
+	Downloadable=1;
+	MovementClass=TANK2;
+	SoundCategory=ARM_TANK;
+	Weapon1=LASER_BASE;
+	SightDistance=250;
+}
+`)
+		legacyFS := mountOverlayVFS(t, []hpiMountSpec{{
+			Name:     "base.hpi",
+			Priority: 10,
+			Files:    archiveFilesFromMap(baseFiles),
+		}}, nil)
+		legacyCat, err := content.CompileWithOptions(legacyFS, content.Options{})
+		if err != nil {
+			t.Fatalf("legacy compile with language keys: %v", err)
+		}
+		luaCat, luaFS := compileWithOverlayDir(t, map[string][]byte{
+			"units/armflash.lua": []byte(buildLuaUnit(luaUnitSpec{
+				UnitName:        "ARMFLASH",
+				Name:            "Flash",
+				Description:     "Fast Assault Tank",
+				Side:            "ARM",
+				ObjectName:      "ARMFLASH",
+				MovementClass:   "TANK2",
+				SoundCategory:   "ARM_TANK",
+				Weapon1:         "LASER_BASE",
+				MaxDamage:       500,
+				FootprintX:      2,
+				FootprintZ:      2,
+				BuildCostMetal:  100,
+				BuildCostEnergy: 900,
+				SightDistance:   250,
+				CanMove:         true,
+				CanAttack:       true,
+				Downloadable:    true,
+				ExtraFields: map[string]string{
+					"frenchname":        `"Char Eclair"`,
+					"frenchdescription": `"Char Rapide"`,
+					"germanname":        `"Blitzpanzer"`,
+				},
+			})),
+			"gamedata/translate.tdf": []byte("[Commander]\n{\n\tenglish=Commander;\n\tfrench=Commandant;\n}\n"),
+		})
+		u := luaCat.Units["armflash"]
+		if u == nil || u.Name != "Flash" || u.Unknown["frenchname"] != "Char Eclair" || u.Unknown["frenchdescription"] != "Char Rapide" || u.Unknown["germanname"] != "Blitzpanzer" {
+			t.Fatalf("unexpected <Language> keys on UnitDef: %+v", u)
+		}
+		if u.Hash != legacyCat.Units["armflash"].Hash {
+			t.Fatalf("unit <Language> hash mismatch: lua=%s legacy=%s", u.Hash, legacyCat.Units["armflash"].Hash)
+		}
+		tr, err := content.LoadTranslationTable(luaFS, "french")
+		if err != nil || tr == nil || tr.Translate("Commander") != "Commandant" {
+			t.Fatalf("LoadTranslationTable(french) failed: tr=%v err=%v", tr, err)
+		}
+	})
 }
 
 func TestCatalogF8UnitsLua_Tier2_Boundary(t *testing.T) {
@@ -899,8 +974,10 @@ func TestCatalogF12MoveInfoLua_Tier2_Boundary(t *testing.T) {
 				{Name: "TANK2", FootprintX: 2, FootprintZ: 2},
 			})),
 		})
-		if cat.Movement["kbot2"].MaxWaterDepth != int32(int16(40000)) {
-			t.Fatalf("MaxWaterDepth = %d, want %d", cat.Movement["kbot2"].MaxWaterDepth, int16(40000))
+		raw := 40000
+		wantDepth := int32(int16(raw))
+		if cat.Movement["kbot2"].MaxWaterDepth != wantDepth {
+			t.Fatalf("MaxWaterDepth = %d, want %d", cat.Movement["kbot2"].MaxWaterDepth, wantDepth)
 		}
 	})
 

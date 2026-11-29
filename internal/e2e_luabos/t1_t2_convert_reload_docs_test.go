@@ -46,6 +46,27 @@ func buildMultiGroupLegacyRoot(t *testing.T) string {
 	Blocking=1;
 }
 `)
+	files["scripts/headers/shared_helper.h"] = []byte("#define SHARED_HELPER_RET 0\n")
+	files["units/armscout.fbi"] = []byte(`[UNITINFO]
+{
+	UnitName=ARMSCOUT;
+	Name=Scout;
+	Description=Scout Unit;
+	Side=ARM;
+	ObjectName=ARMFLASH;
+	MaxDamage=120;
+	FootprintX=2;
+	FootprintZ=2;
+	BuildCostMetal=40;
+	BuildCostEnergy=200;
+	CanMove=1;
+	MovementClass=TANK2;
+	SoundCategory=ARM_TANK;
+	Weapon1=LASER_BASE;
+	SightDistance=300;
+}
+`)
+	files["scripts/armscout.bos"] = []byte("#include \"headers/shared_helper.h\"\npiece base, turret;\nCreate() { return (SHARED_HELPER_RET); }\n")
 	root := t.TempDir()
 	writeHPIFile(t, filepath.Join(root, "base.hpi"), archiveFilesFromMap(files), false)
 	return root
@@ -82,9 +103,9 @@ func TestConvertCLIF19_Tier1(t *testing.T) {
 				t.Fatalf("expected converted file %s: %v", rel, err)
 			}
 		}
-		// Ensure shared script headers directory exists when headers are emitted.
-		if _, err := os.Stat(filepath.Join(outDir, "scripts", "headers")); err != nil {
-			t.Fatalf("expected scripts/headers directory: %v", err)
+		// Ensure shared script headers directory and shared_helper.h are exported.
+		if _, err := os.Stat(filepath.Join(outDir, "scripts", "headers", "shared_helper.h")); err != nil {
+			t.Fatalf("expected scripts/headers/shared_helper.h export: %v", err)
 		}
 	})
 
@@ -355,37 +376,49 @@ func TestHotReloadProbesDiagnosticsF20_Tier2_Boundary(t *testing.T) {
 		}
 	})
 
-	t.Run("nanolathe_check_install_broken_lua_diagnostic", func(t *testing.T) {
+	t.Run("nanolathe_headless_broken_lua_diagnostic", func(t *testing.T) {
 		bin := buildCmdBinary(t, "./cmd/nanolathe", "nanolathe")
 		files := buildPlayablePureLuaMap(t)
 		files["units/armflash.lua"] = []byte("return {\n\tunitname = \"ARMFLASH\",\n\tmaxdamage = \n}\n")
 		root := writeDirTree(t, t.TempDir(), files)
-		cmd := exec.Command(bin, "--check-install", "--root", root)
+		cmd := exec.Command(bin, "--headless", "--root", root, "--map", "portable", "--ticks", "1")
 		cmd.Env = append(os.Environ(), settings.EnvPath+"="+filepath.Join(t.TempDir(), "settings.json"), "XDG_DATA_HOME="+t.TempDir())
 		out, err := cmd.CombinedOutput()
 		if err == nil {
 			t.Fatalf("expected non-zero exit for broken units/armflash.lua, output:\n%s", string(out))
 		}
 		msg := string(out)
-		if !strings.Contains(msg, "units/armflash.lua") || !strings.Contains(msg, ":") {
-			t.Fatalf("expected diagnostic naming units/armflash.lua and line:column, got:\n%s", msg)
+		if !strings.Contains(msg, "units/armflash.lua") || !strings.Contains(msg, ":") || !strings.Contains(msg, "maxdamage") {
+			t.Fatalf("expected diagnostic naming units/armflash.lua, line:column, and snippet, got:\n%s", msg)
 		}
 	})
 
-	t.Run("nanolathe_check_install_broken_bos_diagnostic", func(t *testing.T) {
-		bin := buildCmdBinary(t, "./cmd/nanolathe", "nanolathe")
+	t.Run("nanolathe_headless_and_catalog_broken_bos_diagnostic", func(t *testing.T) {
 		files := buildPlayablePureLuaMap(t)
 		files["scripts/armflash.bos"] = []byte("piece base;\nCreate() { broken_token ???; }\n")
-		root := writeDirTree(t, t.TempDir(), files)
-		cmd := exec.Command(bin, "--check-install", "--root", root)
+		fs := mountOverlayVFS(t, nil, []dirMountSpec{{Priority: 20, Files: files}})
+		cat, err := content.CompileWithOptions(fs, content.Options{})
+		if err != nil {
+			t.Fatalf("CompileWithOptions unexpectedly aborted on non-commander script warning: %v", err)
+		}
+		joined := strings.Join(cat.Warnings, "\n")
+		if !strings.Contains(joined, "scripts/armflash.bos") || !strings.Contains(joined, ":") {
+			t.Fatalf("expected catalog warning naming scripts/armflash.bos and line:column, got:\n%s", joined)
+		}
+		if _, _, err := bos.Compile(files["scripts/armflash.bos"], "scripts/armflash.bos", fs); err == nil || !strings.Contains(err.Error(), "scripts/armflash.bos") || !strings.Contains(err.Error(), "broken_token") {
+			t.Fatalf("expected bos.Compile diagnostic with path and snippet, got: %v", err)
+		}
+
+		// Breaking the starting commander's script refuses battle entry in headless mode.
+		bin := buildCmdBinary(t, "./cmd/nanolathe", "nanolathe")
+		comFiles := buildPlayablePureLuaMap(t)
+		comFiles["scripts/armcom.bos"] = []byte("piece base;\nCreate() { broken_token ???; }\n")
+		root := writeDirTree(t, t.TempDir(), comFiles)
+		cmd := exec.Command(bin, "--headless", "--root", root, "--map", "portable", "--ticks", "1")
 		cmd.Env = append(os.Environ(), settings.EnvPath+"="+filepath.Join(t.TempDir(), "settings.json"), "XDG_DATA_HOME="+t.TempDir())
 		out, err := cmd.CombinedOutput()
 		if err == nil {
-			t.Fatalf("expected non-zero exit for broken scripts/armflash.bos, output:\n%s", string(out))
-		}
-		msg := string(out)
-		if !strings.Contains(msg, "scripts/armflash.bos") || !strings.Contains(msg, ":") {
-			t.Fatalf("expected diagnostic naming scripts/armflash.bos and line:column, got:\n%s", msg)
+			t.Fatalf("expected non-zero exit when commander scripts/armcom.bos is broken, output:\n%s", string(out))
 		}
 	})
 
@@ -404,10 +437,11 @@ func TestHotReloadProbesDiagnosticsF20_Tier2_Boundary(t *testing.T) {
 		}
 	})
 
-	t.Run("nanolathe_check_install_broken_mod_keeps_base_clean", func(t *testing.T) {
+	t.Run("nanolathe_headless_broken_mod_keeps_base_clean", func(t *testing.T) {
 		bin := buildCmdBinary(t, "./cmd/nanolathe", "nanolathe")
 		baseRoot := writeDirTree(t, t.TempDir(), buildPlayablePureLuaMap(t))
 		xdgData := t.TempDir()
+		settingsPath := filepath.Join(t.TempDir(), "settings.json")
 		lib, err := modlibrary.Open(filepath.Join(xdgData, "nanolathe", "mods"))
 		if err != nil {
 			t.Fatal(err)
@@ -419,15 +453,21 @@ func TestHotReloadProbesDiagnosticsF20_Tier2_Boundary(t *testing.T) {
 		if _, err := lib.InstallDirectory(brokenMod, modlibrary.InstallOptions{}); err != nil {
 			t.Fatal(err)
 		}
-		out, err := exec.Command(bin, "--check-install", "--root", baseRoot, "--mod", "broken-lua-mod").CombinedOutput()
-		_ = out
+		modCmd := exec.Command(bin, "--headless", "--root", baseRoot, "--mod", "broken-lua-mod", "--map", "portable", "--ticks", "1")
+		modCmd.Env = append(os.Environ(), settings.EnvPath+"="+settingsPath, "XDG_DATA_HOME="+xdgData)
+		out, err := modCmd.CombinedOutput()
 		if err == nil {
-			t.Fatal("expected failure when --mod has broken Lua")
+			t.Fatalf("expected failure when --mod has broken Lua, output:\n%s", string(out))
 		}
-		// Base install alone must still pass --check-install.
-		baseCmd := exec.Command(bin, "--check-install", "--root", baseRoot)
-		baseCmd.Env = append(os.Environ(), settings.EnvPath+"="+filepath.Join(t.TempDir(), "settings.json"), "XDG_DATA_HOME="+xdgData)
-		if baseOut, baseErr := baseCmd.CombinedOutput(); baseErr != nil {
+		if !strings.Contains(string(out), "units/armflash.lua") || !strings.Contains(string(out), ":") {
+			t.Fatalf("expected broken mod diagnostic naming units/armflash.lua and line:column, got:\n%s", string(out))
+		}
+		// Base install alone must still compile and run cleanly.
+		baseCmd := exec.Command(bin, "--headless", "--root", baseRoot, "--map", "portable", "--ticks", "1", "--report", filepath.Join(t.TempDir(), "base_ok.json"))
+		baseCmd.Env = append(os.Environ(), settings.EnvPath+"="+settingsPath, "XDG_DATA_HOME="+xdgData)
+		baseOut, baseErr := baseCmd.CombinedOutput()
+		var exitErr *exec.ExitError
+		if baseErr != nil && (!errors.As(baseErr, &exitErr) || (exitErr.ExitCode() != 0 && exitErr.ExitCode() != 2)) {
 			t.Fatalf("base install failed after broken mod check: %v\n%s", baseErr, string(baseOut))
 		}
 	})

@@ -24,6 +24,7 @@ const (
 	cobOpPopLocal    = uint32(0x10023002)
 	cobOpPopStatic   = uint32(0x10023004)
 	cobOpAdd         = uint32(0x10031000)
+	cobOpSub         = uint32(0x10032000)
 	cobOpEqual       = uint32(0x10055000)
 	cobOpLessThan    = uint32(0x10051000)
 	cobOpJump        = uint32(0x10064000)
@@ -320,8 +321,15 @@ func TestCobBosF5Decompiler_Tier2_Boundary(t *testing.T) {
 		if err != nil {
 			t.Fatalf("bos.Decompile: %v", err)
 		}
-		if !strings.Contains(src, "9100") {
-			t.Fatalf("expected raw 9100 preserved in BOS:\n%s", src)
+		hasInlineComment := false
+		for _, line := range strings.Split(src, "\n") {
+			if strings.Contains(line, "9100") && strings.Contains(line, "/*") && strings.Contains(line, "*/") {
+				hasInlineComment = true
+				break
+			}
+		}
+		if !hasInlineComment {
+			t.Fatalf("expected raw 9100 with inline /* ... */ comment in BOS:\n%s", src)
 		}
 		recompiled, _, err := bos.Compile([]byte(src), "scripts/offgrid.bos", nil)
 		if err != nil {
@@ -333,40 +341,66 @@ func TestCobBosF5Decompiler_Tier2_Boundary(t *testing.T) {
 	})
 
 	t.Run("irreducible_jump_falls_back_to_goto_label", func(t *testing.T) {
-		// Irreducible CFG: entry jumps into middle of loop or crossed branches.
+		// Genuine irreducible CFG: a loop {EntryA(4), EntryB(11), LoopTest(18)}
+		// with two distinct entry points from Start(0):
+		//   x == 0 -> jumps directly to EntryB(11)
+		//   x != 0 -> falls through to EntryA(4)
+		// EntryA adds 10; EntryB subtracts 3; LoopTest jumps back to EntryA(4) while x < 20.
 		raw := buildCOBBytes(cobBuildSpec{
 			Scripts:       []string{"Irreducible"},
 			ScriptIndexes: []uint32{0},
 			Pieces:        []string{"base"},
 			Code: []uint32{
-				// 0: Irreducible(x)
-				cobOpPushLocal, 0, // 0,1
-				cobOpPushConst, 1, // 2,3
-				cobOpEqual,           // 4
-				cobOpJumpIfFalse, 11, // 5,6 -> enters second block at 11
-				cobOpPushConst, 42, // 7,8
-				cobOpJump, 13, // 9,10 -> jumps past push 99 directly to return
-				cobOpPushConst, 99, // 11,12
-				cobOpReturn, // 13
+				// 0..3: Start
+				cobOpPushLocal, 0, // 0, 1
+				cobOpJumpIfFalse, 11, // 2, 3 -> EntryB when x == 0
+				// 4..10: EntryA: x = x + 10
+				cobOpPushLocal, 0, // 4, 5
+				cobOpPushConst, 10, // 6, 7
+				cobOpAdd,         // 8
+				cobOpPopLocal, 0, // 9, 10
+				// 11..17: EntryB: x = x - 3
+				cobOpPushLocal, 0, // 11, 12
+				cobOpPushConst, 3, // 13, 14
+				cobOpSub,         // 15
+				cobOpPopLocal, 0, // 16, 17
+				// 18..26: LoopTest: if (x < 20) goto EntryA(4)
+				cobOpPushLocal, 0, // 18, 19
+				cobOpPushConst, 20, // 20, 21
+				cobOpLessThan,        // 22
+				cobOpJumpIfFalse, 27, // 23, 24 -> Exit at 27
+				cobOpJump, 4, // 25, 26 -> back-edge to EntryA
+				// 27..29: Exit: return x
+				cobOpPushLocal, 0, // 27, 28
+				cobOpReturn, // 29
 			},
 		})
 		prog, err := cob.Load(raw)
 		if err != nil {
 			t.Fatalf("cob.Load: %v", err)
 		}
+		if got := runScriptAndCaptureReturn(t, prog, "Irreducible", 0); got != 25 {
+			t.Fatalf("original Irreducible(0) = %d, want 25", got)
+		}
+		if got := runScriptAndCaptureReturn(t, prog, "Irreducible", 15); got != 22 {
+			t.Fatalf("original Irreducible(15) = %d, want 22", got)
+		}
 		src, err := bos.Decompile(prog)
 		if err != nil {
 			t.Fatalf("bos.Decompile: %v", err)
+		}
+		if !strings.Contains(src, "goto ") || !strings.Contains(src, ":") {
+			t.Fatalf("expected goto/label fallback for irreducible multi-entry loop:\n%s", src)
 		}
 		recompiled, _, err := bos.Compile([]byte(src), "scripts/irred.bos", nil)
 		if err != nil {
 			t.Fatalf("bos.Compile: %v", err)
 		}
-		if got := runScriptAndCaptureReturn(t, recompiled, "Irreducible", 1); got != 42 {
-			t.Fatalf("Irreducible(1) = %d, want 42", got)
+		if got := runScriptAndCaptureReturn(t, recompiled, "Irreducible", 0); got != 25 {
+			t.Fatalf("recompiled Irreducible(0) = %d, want 25", got)
 		}
-		if got := runScriptAndCaptureReturn(t, recompiled, "Irreducible", 0); got != 99 {
-			t.Fatalf("Irreducible(0) = %d, want 99", got)
+		if got := runScriptAndCaptureReturn(t, recompiled, "Irreducible", 15); got != 22 {
+			t.Fatalf("recompiled Irreducible(15) = %d, want 22", got)
 		}
 	})
 

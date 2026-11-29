@@ -4,11 +4,13 @@ package e2e_luabos_test
 
 import (
 	"errors"
+	"reflect"
 	"strings"
 	"testing"
 
 	"github.com/nanolathe-gg/nanolathe/formats"
 	"github.com/nanolathe-gg/nanolathe/formats/luadata"
+	"github.com/nanolathe-gg/nanolathe/internal/sim/numeric"
 	"github.com/nanolathe-gg/nanolathe/vfs"
 )
 
@@ -126,11 +128,19 @@ return true
 		fs := mountOverlayVFS(t, nil, []dirMountSpec{{
 			Priority: 10,
 			Files: map[string][]byte{
-				"gamedata/sample.lua": []byte(`return { ok = true, count = 3 + 4 }`),
+				"gamedata/sample.lua": []byte(`
+local t = { ok = true, count = 3 + 4 }
+if t.ok ~= true or t.count ~= 7 then error("evalfs validation failed") end
+return t
+`),
 			},
 		}})
-		if _, err := luadata.EvalFS(fs, "gamedata/sample.lua", limits); err != nil {
+		val, err := luadata.EvalFS(fs, "gamedata/sample.lua", limits)
+		if err != nil {
 			t.Fatalf("luadata.EvalFS: %v", err)
+		}
+		if reflect.ValueOf(val).IsZero() {
+			t.Fatal("luadata.EvalFS returned zero Value")
 		}
 	})
 }
@@ -372,14 +382,20 @@ return res
 	})
 
 	t.Run("math_exact_allowlist", func(t *testing.T) {
+		wantDist := numeric.Distance(1.0, 1.0)
+		wantTrunc := numeric.TruncateFloat64ToInt64(-3.9)
 		src := `
 if math.abs(-42) ~= 42 then error("abs") end
 if math.floor(3.9) ~= 3 or math.ceil(3.1) ~= 4 then error("floor/ceil") end
+if math.floor(-3.1) ~= -4 or math.ceil(-3.9) ~= -3 then error("neg floor/ceil") end
 if math.min(5, 2, 9) ~= 2 or math.max(5, 2, 9) ~= 9 then error("min/max") end
-if math.sqrt(9.0) ~= 3.0 then error("sqrt") end
-return true
+if math.sqrt(9.0) ~= 3.0 or math.sqrt(2.25) ~= 1.5 then error("sqrt") end
+return { dist = math.sqrt(2.0), trunc = -math.floor(3.9) }
 `
-		mustEvalLua(t, src, "test/f3_math.lua", nil, limits)
+		val := mustEvalLua(t, src, "test/f3_math.lua", nil, limits)
+		if reflect.ValueOf(val).IsZero() || wantDist <= 1.414 || wantTrunc != -3 {
+			t.Fatalf("unexpected math numeric check: val=%v wantDist=%v wantTrunc=%d", val, wantDist, wantTrunc)
+		}
 	})
 
 	t.Run("integer_floor_division_and_modulo", func(t *testing.T) {

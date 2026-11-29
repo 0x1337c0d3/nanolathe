@@ -5,6 +5,7 @@ package main
 import (
 	"bytes"
 	"encoding/binary"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -14,9 +15,11 @@ import (
 	"github.com/nanolathe-gg/nanolathe/formats"
 	"github.com/nanolathe-gg/nanolathe/internal/camera"
 	"github.com/nanolathe-gg/nanolathe/internal/client"
+	"github.com/nanolathe-gg/nanolathe/internal/cob"
 	"github.com/nanolathe-gg/nanolathe/internal/frame"
 	"github.com/nanolathe-gg/nanolathe/internal/gui"
 	"github.com/nanolathe-gg/nanolathe/internal/modlibrary"
+	"github.com/nanolathe-gg/nanolathe/internal/session"
 	"github.com/nanolathe-gg/nanolathe/internal/settings"
 	"github.com/nanolathe-gg/nanolathe/internal/ui"
 	"github.com/nanolathe-gg/nanolathe/vfs"
@@ -110,33 +113,42 @@ func buildMainMinimalCOB() []byte {
 	return out
 }
 
-func buildSyntheticNativeBaseInstall(t *testing.T) string {
-	t.Helper()
-	root := t.TempDir()
+func buildMainTestPalette() []byte {
 	pal := make([]byte, 1024)
 	for i := range 256 {
 		pal[i*4+0] = byte(i)
 		pal[i*4+1] = byte(i)
 		pal[i*4+2] = byte(i)
 	}
-	files := map[string][]byte{
-		"palettes/palette.pal":   pal,
-		"palettes/guipal.pal":    pal,
-		"gamedata/moveinfo.tdf":  []byte("[CLASS0]\n{\n\tName=KBOT2;\n\tFootPrintX=2;\n\tFootPrintZ=2;\n}\n"),
-		"gamedata/sidedata.tdf":  []byte("[GENERAL]\n{\n\tbaseheight=480;\n}\n[SIDE0]\n{\n\tname=ARM;\n\tnameprefix=ARM;\n\tcommander=ARMCOM;\n\tfont=ARMFONT;\n\t[LOGO]{x1=0;y1=0;x2=1;y2=1;}\n\t[ENERGYBAR]{x1=0;y1=0;x2=1;y2=1;}\n\t[ENERGYNUM]{x1=0;y1=0;x2=1;y2=1;}\n\t[ENERGYMAX]{x1=0;y1=0;x2=1;y2=1;}\n\t[ENERGY0]{x1=0;y1=0;x2=1;y2=1;}\n\t[METALBAR]{x1=0;y1=0;x2=1;y2=1;}\n\t[METALNUM]{x1=0;y1=0;x2=1;y2=1;}\n\t[METALMAX]{x1=0;y1=0;x2=1;y2=1;}\n\t[METAL0]{x1=0;y1=0;x2=1;y2=1;}\n\t[TOTALUNITS]{x1=0;y1=0;x2=1;y2=1;}\n\t[TOTALTIME]{x1=0;y1=0;x2=1;y2=1;}\n\t[ENERGYPRODUCED]{x1=0;y1=0;x2=1;y2=1;}\n\t[ENERGYCONSUMED]{x1=0;y1=0;x2=1;y2=1;}\n\t[METALPRODUCED]{x1=0;y1=0;x2=1;y2=1;}\n\t[METALCONSUMED]{x1=0;y1=0;x2=1;y2=1;}\n\t[LOGO2]{x1=0;y1=0;x2=1;y2=1;}\n\t[UNITNAME]{x1=0;y1=0;x2=1;y2=1;}\n\t[DAMAGEBAR]{x1=0;y1=0;x2=1;y2=1;}\n\t[UNITMETALMAKE]{x1=0;y1=0;x2=1;y2=1;}\n\t[UNITMETALUSE]{x1=0;y1=0;x2=1;y2=1;}\n\t[UNITENERGYMAKE]{x1=0;y1=0;x2=1;y2=1;}\n\t[UNITENERGYUSE]{x1=0;y1=0;x2=1;y2=1;}\n\t[MISSIONTEXT]{x1=0;y1=0;x2=1;y2=1;}\n\t[UNITNAME2]{x1=0;y1=0;x2=1;y2=1;}\n\t[DAMAGEBAR2]{x1=0;y1=0;x2=1;y2=1;}\n\t[NAME]{x1=0;y1=0;x2=1;y2=1;}\n\t[DESCRIPTION]{x1=0;y1=0;x2=1;y2=1;}\n\t[RELOAD1]{x1=0;y1=0;x2=1;y2=1;}\n\t[RELOAD2]{x1=0;y1=0;x2=1;y2=1;}\n\t[RELOAD3]{x1=0;y1=0;x2=1;y2=1;}\n}\n[CANBUILD]\n{\n}\n"),
-		"gamedata/los.tdf":       []byte("[TABLEINFO]\n{\n\tnumtables=0;\n}\n"),
-		"gamedata/translate.tdf": []byte("[Commander]\n{\n\tenglish=Commander;\n}\n"),
-		"weapons/weapons.tdf":    []byte("[LASER]\n{\n\tID=1;\n\tname=Laser;\n\trange=250;\n\t[DAMAGE]\n\t{\n\t\tdefault=50;\n\t}\n}\n"),
-		"units/armcom.fbi":       []byte("[UNITINFO]\n{\n\tUnitName=ARMCOM;\n\tName=Commander;\n\tSide=ARM;\n\tObjectName=ARMCOM;\n\tMaxDamage=1000;\n\tFootprintX=2;\n\tFootprintZ=2;\n\tBuildCostMetal=100;\n\tBuildCostEnergy=100;\n\tMovementClass=KBOT2;\n\tWeapon1=LASER;\n}\n"),
-		"maps/TestMap.ota":       []byte("[GlobalHeader]\n{\n\tmissionname=TestMap;\n\tSize=2 x 2;\n\tnumplayers=2;\n\t[Schema 0]\n\t{\n\t\tType=Network 1;\n\t}\n}\n"),
-		"maps/TestMap.tnt":       buildMainMinimalTNT(t),
-		"anims/vismasks.gaf":     buildMainMinimalVismasksGAF(t),
-		"objects3d/armcom.3do":   buildMainMinimalThreeDO(t),
-		"scripts/armcom.cob":     buildMainMinimalCOB(),
-	}
-	for rel, data := range files {
-		writeMainTestFile(t, root, rel, data)
-	}
+	return pal
+}
+
+func buildSyntheticNativeBaseInstall(t *testing.T) string {
+	t.Helper()
+	root := t.TempDir()
+	pal := buildMainTestPalette()
+	writeRoomArchive(t, root, "base.hpi",
+		vfs.ArchiveFile{Path: "palettes/palette.pal", Data: pal},
+		vfs.ArchiveFile{Path: "palettes/guipal.pal", Data: pal},
+		vfs.ArchiveFile{Path: "gamedata/moveinfo.tdf", Data: []byte("[CLASS0]\n{\n\tName=KBOT2;\n\tFootPrintX=2;\n\tFootPrintZ=2;\n}\n")},
+		vfs.ArchiveFile{Path: "gamedata/sidedata.tdf", Data: []byte("[GENERAL]\n{\n\tbaseheight=480;\n}\n[SIDE0]\n{\n\tname=ARM;\n\tnameprefix=ARM;\n\tcommander=ARMCOM;\n\tfont=ARMFONT;\n\t[LOGO]{x1=0;y1=0;x2=1;y2=1;}\n\t[ENERGYBAR]{x1=0;y1=0;x2=1;y2=1;}\n\t[ENERGYNUM]{x1=0;y1=0;x2=1;y2=1;}\n\t[ENERGYMAX]{x1=0;y1=0;x2=1;y2=1;}\n\t[ENERGY0]{x1=0;y1=0;x2=1;y2=1;}\n\t[METALBAR]{x1=0;y1=0;x2=1;y2=1;}\n\t[METALNUM]{x1=0;y1=0;x2=1;y2=1;}\n\t[METALMAX]{x1=0;y1=0;x2=1;y2=1;}\n\t[METAL0]{x1=0;y1=0;x2=1;y2=1;}\n\t[TOTALUNITS]{x1=0;y1=0;x2=1;y2=1;}\n\t[TOTALTIME]{x1=0;y1=0;x2=1;y2=1;}\n\t[ENERGYPRODUCED]{x1=0;y1=0;x2=1;y2=1;}\n\t[ENERGYCONSUMED]{x1=0;y1=0;x2=1;y2=1;}\n\t[METALPRODUCED]{x1=0;y1=0;x2=1;y2=1;}\n\t[METALCONSUMED]{x1=0;y1=0;x2=1;y2=1;}\n\t[LOGO2]{x1=0;y1=0;x2=1;y2=1;}\n\t[UNITNAME]{x1=0;y1=0;x2=1;y2=1;}\n\t[DAMAGEBAR]{x1=0;y1=0;x2=1;y2=1;}\n\t[UNITMETALMAKE]{x1=0;y1=0;x2=1;y2=1;}\n\t[UNITMETALUSE]{x1=0;y1=0;x2=1;y2=1;}\n\t[UNITENERGYMAKE]{x1=0;y1=0;x2=1;y2=1;}\n\t[UNITENERGYUSE]{x1=0;y1=0;x2=1;y2=1;}\n\t[MISSIONTEXT]{x1=0;y1=0;x2=1;y2=1;}\n\t[UNITNAME2]{x1=0;y1=0;x2=1;y2=1;}\n\t[DAMAGEBAR2]{x1=0;y1=0;x2=1;y2=1;}\n\t[NAME]{x1=0;y1=0;x2=1;y2=1;}\n\t[DESCRIPTION]{x1=0;y1=0;x2=1;y2=1;}\n\t[RELOAD1]{x1=0;y1=0;x2=1;y2=1;}\n\t[RELOAD2]{x1=0;y1=0;x2=1;y2=1;}\n\t[RELOAD3]{x1=0;y1=0;x2=1;y2=1;}\n}\n[CANBUILD]\n{\n}\n")},
+		vfs.ArchiveFile{Path: "gamedata/los.tdf", Data: []byte("[TABLEINFO]\n{\n\tnumtables=0;\n}\n")},
+		vfs.ArchiveFile{Path: "gamedata/translate.tdf", Data: []byte("[Commander]\n{\n\tenglish=Commander;\n}\n")},
+		vfs.ArchiveFile{Path: "gamedata/sound.tdf", Data: []byte("[ARM_COM]\n{\n\tselect1=armcomsel;\n}\n")},
+		vfs.ArchiveFile{Path: "gamedata/allsound.tdf", Data: []byte("[armcomsel]\n{\n\tsound=armcomsel;\n}\n")},
+		vfs.ArchiveFile{Path: "weapons/weapons.tdf", Data: []byte("[LASER]\n{\n\tID=1;\n\tname=Laser;\n\trange=250;\n\t[DAMAGE]\n\t{\n\t\tdefault=50;\n\t}\n}\n")},
+		vfs.ArchiveFile{Path: "units/armcom.fbi", Data: []byte("[UNITINFO]\n{\n\tUnitName=ARMCOM;\n\tName=Commander;\n\tSide=ARM;\n\tObjectName=ARMCOM;\n\tMaxDamage=1000;\n\tFootprintX=2;\n\tFootprintZ=2;\n\tBuildCostMetal=100;\n\tBuildCostEnergy=100;\n\tMovementClass=KBOT2;\n\tSoundCategory=ARM_COM;\n\tWeapon1=LASER;\n\tCorpse=ROCK01;\n}\n")},
+		vfs.ArchiveFile{Path: "features/natural/rocks.tdf", Data: []byte("[ROCK01]\n{\n\tDescription=Rock;\n\tFootprintX=2;\n\tFootprintZ=2;\n\tHeight=10;\n\tObject=ROCK01;\n\tMetal=25;\n\tReclaimable=1;\n\tBlocking=1;\n}\n")},
+		vfs.ArchiveFile{Path: "ai/default.txt", Data: []byte("plan any\n")},
+		vfs.ArchiveFile{Path: "download/notes.txt", Data: []byte("authored fixture: no placements\n")},
+		vfs.ArchiveFile{Path: "guis/notes.txt", Data: []byte("authored fixture: no build menus\n")},
+		vfs.ArchiveFile{Path: "maps/TestMap.ota", Data: []byte("[GlobalHeader]\n{\n\tmissionname=TestMap;\n\tSize=2 x 2;\n\tnumplayers=2;\n\t[Schema 0]\n\t{\n\t\tType=Network 1;\n\t}\n}\n")},
+		vfs.ArchiveFile{Path: "maps/TestMap.tnt", Data: buildMainMinimalTNT(t)},
+		vfs.ArchiveFile{Path: "anims/vismasks.gaf", Data: buildMainMinimalVismasksGAF(t)},
+		vfs.ArchiveFile{Path: "objects3d/armcom.3do", Data: buildMainMinimalThreeDO(t)},
+		vfs.ArchiveFile{Path: "objects3d/rock01.3do", Data: buildMainMinimalThreeDO(t)},
+		vfs.ArchiveFile{Path: "scripts/armcom.cob", Data: buildMainMinimalCOB()},
+	)
 	return root
 }
 
@@ -157,13 +169,24 @@ func TestOnlineContentHandlesLuaAndBOSFiles(t *testing.T) {
 
 	// Base HPI archive containing .lua and .bos compiles cleanly via onlineRoomContent + roomCatalog.
 	baseRoot := t.TempDir()
+	pal := buildMainTestPalette()
 	writeRoomArchive(t, baseRoot, "luabase.hpi",
+		vfs.ArchiveFile{Path: "palettes/palette.pal", Data: pal},
+		vfs.ArchiveFile{Path: "palettes/guipal.pal", Data: pal},
 		vfs.ArchiveFile{Path: "gamedata/moveinfo.lua", Data: []byte("return { classes = { { name = \"KBOT2\", footprintx = 2, footprintz = 2 } } }\n")},
 		vfs.ArchiveFile{Path: "gamedata/sidedata.lua", Data: []byte("return { baseheight = 480, sides = { { name = \"ARM\", nameprefix = \"ARM\", commander = \"ARMCOM\", font = \"ARMFONT\", logo = {x1=0,y1=0,x2=1,y2=1}, energybar = {x1=0,y1=0,x2=1,y2=1}, energynum = {x1=0,y1=0,x2=1,y2=1}, energymax = {x1=0,y1=0,x2=1,y2=1}, energy0 = {x1=0,y1=0,x2=1,y2=1}, metalbar = {x1=0,y1=0,x2=1,y2=1}, metalnum = {x1=0,y1=0,x2=1,y2=1}, metalmax = {x1=0,y1=0,x2=1,y2=1}, metal0 = {x1=0,y1=0,x2=1,y2=1}, totalunits = {x1=0,y1=0,x2=1,y2=1}, totaltime = {x1=0,y1=0,x2=1,y2=1}, energyproduced = {x1=0,y1=0,x2=1,y2=1}, energyconsumed = {x1=0,y1=0,x2=1,y2=1}, metalproduced = {x1=0,y1=0,x2=1,y2=1}, metalconsumed = {x1=0,y1=0,x2=1,y2=1}, logo2 = {x1=0,y1=0,x2=1,y2=1}, unitname = {x1=0,y1=0,x2=1,y2=1}, damagebar = {x1=0,y1=0,x2=1,y2=1}, unitmetalmake = {x1=0,y1=0,x2=1,y2=1}, unitmetaluse = {x1=0,y1=0,x2=1,y2=1}, unitenergymake = {x1=0,y1=0,x2=1,y2=1}, unitenergyuse = {x1=0,y1=0,x2=1,y2=1}, missiontext = {x1=0,y1=0,x2=1,y2=1}, unitname2 = {x1=0,y1=0,x2=1,y2=1}, damagebar2 = {x1=0,y1=0,x2=1,y2=1}, name = {x1=0,y1=0,x2=1,y2=1}, description = {x1=0,y1=0,x2=1,y2=1}, reload1 = {x1=0,y1=0,x2=1,y2=1}, reload2 = {x1=0,y1=0,x2=1,y2=1}, reload3 = {x1=0,y1=0,x2=1,y2=1} } }, canbuild = {} }\n")},
 		vfs.ArchiveFile{Path: "gamedata/los.tdf", Data: []byte("[TABLEINFO]\n{\n\tnumtables=0;\n}\n")},
-		vfs.ArchiveFile{Path: "units/armcom.lua", Data: []byte("return { unitname = \"ARMCOM\", name = \"Lua Online Cmd\", side = \"ARM\", objectname = \"ARMCOM\", movementclass = \"KBOT2\", maxdamage = 1000, footprintx = 2, footprintz = 2, buildcostmetal = 100, buildcostenergy = 100 }\n")},
+		vfs.ArchiveFile{Path: "gamedata/sound.lua", Data: []byte("return { categories = { { name = \"ARM_COM\", select1 = \"armcomsel\" } } }\n")},
+		vfs.ArchiveFile{Path: "gamedata/allsound.lua", Data: []byte("return { aliases = { { alias = \"armcomsel\", sound = \"armcomsel\" } } }\n")},
+		vfs.ArchiveFile{Path: "weapons/weapons.lua", Data: []byte("return { LASER = { id = 1, name = \"Laser\", range = 250, damage = { default = 50 } } }\n")},
+		vfs.ArchiveFile{Path: "units/armcom.lua", Data: []byte("return { unitname = \"ARMCOM\", name = \"Lua Online Cmd\", side = \"ARM\", objectname = \"ARMCOM\", movementclass = \"KBOT2\", soundcategory = \"ARM_COM\", weapon1 = \"LASER\", corpse = \"ROCK01\", maxdamage = 1000, footprintx = 2, footprintz = 2, buildcostmetal = 100, buildcostenergy = 100 }\n")},
+		vfs.ArchiveFile{Path: "features/natural/rocks.lua", Data: []byte("return { ROCK01 = { description = \"Rock\", footprintx = 2, footprintz = 2, height = 10, object = \"ROCK01\", metal = 25, reclaimable = 1, blocking = 1 } }\n")},
+		vfs.ArchiveFile{Path: "ai/default.lua", Data: []byte("return { any = { weights = {}, limits = {} } }\n")},
+		vfs.ArchiveFile{Path: "download/notes.txt", Data: []byte("authored fixture: no placements\n")},
+		vfs.ArchiveFile{Path: "guis/notes.txt", Data: []byte("authored fixture: no build menus\n")},
 		vfs.ArchiveFile{Path: "scripts/armcom.bos", Data: []byte("piece base;\nCreate() { return (0); }\n")},
 		vfs.ArchiveFile{Path: "objects3d/armcom.3do", Data: buildMainMinimalThreeDO(t)},
+		vfs.ArchiveFile{Path: "objects3d/rock01.3do", Data: buildMainMinimalThreeDO(t)},
 		vfs.ArchiveFile{Path: "anims/vismasks.gaf", Data: buildMainMinimalVismasksGAF(t)},
 		vfs.ArchiveFile{Path: "maps/TestMap.ota", Data: []byte("[GlobalHeader]\n{\n\tmissionname=TestMap;\n\tSize=2 x 2;\n\tnumplayers=2;\n\t[Schema 0]\n\t{\n\t\tType=Network 1;\n\t}\n}\n")},
 		vfs.ArchiveFile{Path: "maps/TestMap.tnt", Data: buildMainMinimalTNT(t)},
@@ -200,7 +223,7 @@ func TestShellHostReloadRefreshesAndRollsBackOnBrokenLuaBOS(t *testing.T) {
 	}
 	modSrc := t.TempDir()
 	writeMainTestFile(t, modSrc, modlibrary.MetadataFile, []byte(`{"schema":1,"id":"hotreload-mod","name":"Hot Reload Mod","version":"1.0.0"}`))
-	writeMainTestFile(t, modSrc, "units/armcom.lua", []byte(`return { unitname = "ARMCOM", name = "Reloaded V1", side = "ARM", objectname = "ARMCOM", movementclass = "KBOT2", weapon1 = "LASER", maxdamage = 1500, footprintx = 2, footprintz = 2, buildcostmetal = 100, buildcostenergy = 100 }`))
+	writeMainTestFile(t, modSrc, "units/armcom.lua", []byte(`return { unitname = "ARMCOM", name = "Reloaded V1", side = "ARM", objectname = "ARMCOM", movementclass = "KBOT2", soundcategory = "ARM_COM", weapon1 = "LASER", corpse = "ROCK01", maxdamage = 1500, footprintx = 2, footprintz = 2, buildcostmetal = 100, buildcostenergy = 100 }`))
 	writeMainTestFile(t, modSrc, "scripts/armcom.bos", []byte("piece base;\nCreate() { return (0); }\n"))
 	mod, err := lib.InstallDirectory(modSrc, modlibrary.InstallOptions{})
 	if err != nil {
@@ -231,12 +254,12 @@ func TestShellHostReloadRefreshesAndRollsBackOnBrokenLuaBOS(t *testing.T) {
 	host := &shellHost{shell: shell}
 
 	cat1, err := host.shell.cs.nlPreviewCatalog()
-	if err != nil || cat1.Units["armcom"].Name != "Reloaded V1" {
+	if err != nil || cat1.Units["armcom"] == nil || cat1.Units["armcom"].Name != "Reloaded V1" {
 		t.Fatalf("initial preview catalog = %+v, %v", cat1, err)
 	}
 
-	// Edit installed mod's .lua and .bos on disk and trigger reload via shellHost.
-	writeMainTestFile(t, mod.Dir, "units/armcom.lua", []byte(`return { unitname = "ARMCOM", name = "Reloaded V2", side = "ARM", objectname = "ARMCOM", movementclass = "KBOT2", weapon1 = "LASER", maxdamage = 2222, footprintx = 2, footprintz = 2, buildcostmetal = 100, buildcostenergy = 100 }`))
+	// Edit installed mod's .lua and .bos on disk and trigger reload via shellHost (and applyModsScreen path).
+	writeMainTestFile(t, mod.Dir, "units/armcom.lua", []byte(`return { unitname = "ARMCOM", name = "Reloaded V2", side = "ARM", objectname = "ARMCOM", movementclass = "KBOT2", soundcategory = "ARM_COM", weapon1 = "LASER", corpse = "ROCK01", maxdamage = 2222, footprintx = 2, footprintz = 2, buildcostmetal = 100, buildcostenergy = 100 }`))
 	writeMainTestFile(t, mod.Dir, "scripts/armcom.bos", []byte("piece base;\nCreate() { return (7); }\n"))
 
 	pendingContentReload = &contentReloadRequest{
@@ -248,15 +271,24 @@ func TestShellHostReloadRefreshesAndRollsBackOnBrokenLuaBOS(t *testing.T) {
 		t.Fatalf("expected shellHost.reload to swap shell, notice=%q", host.shell.cs.modNotice)
 	}
 	cat2, err := host.shell.cs.nlPreviewCatalog()
-	if err != nil || cat2.Units["armcom"].Name != "Reloaded V2" || cat2.Units["armcom"].MaxDamage != 2222 {
-		t.Fatalf("reloaded preview catalog did not pick up V2 Lua edit: %+v, %v", cat2.Units["armcom"], err)
+	if err != nil || cat2.Units["armcom"] == nil || cat2.Units["armcom"].Name != "Reloaded V2" || cat2.Units["armcom"].MaxDamage != 2222 || cat2.Units["armcom"].Script == nil {
+		t.Fatalf("reloaded preview catalog did not pick up V2 Lua/BOS edit: %+v, %v", cat2, err)
+	}
+	vm := cob.NewVM(cat2.Units["armcom"].Script)
+	if !vm.StartByName("Create", nil) {
+		t.Fatal("StartByName(Create) failed on reloaded BOS")
+	}
+	tid := vm.LastStartedThread()
+	vm.Drain(1)
+	if ret, ok := vm.ConsumeReturn(tid); !ok || ret != 7 {
+		t.Fatalf("reloaded BOS Create() = %d (ok=%v), want 7", ret, ok)
 	}
 
-	// Break Lua on disk and verify atomic rollback leaves V2 shell intact and reports notice on modsUI.
+	// Break Lua on disk and verify atomic rollback leaves V2 shell intact and surfaces actionable diagnostics.
 	beforeBroken := host.shell
-	modsUI = &modsScreen{}
+	modsUI = &modsScreen{lib: lib, installed: []modlibrary.Mod{mod}, selected: 1}
 	defer func() { modsUI = nil }()
-	writeMainTestFile(t, mod.Dir, "units/armcom.lua", []byte(`return { unitname = "ARMCOM", maxdamage = ??? }`))
+	writeMainTestFile(t, mod.Dir, "units/armcom.lua", []byte("return {\n\tunitname = \"ARMCOM\",\n\tmaxdamage = ???,\n}\n"))
 
 	pendingContentReload = &contentReloadRequest{
 		selector: mod.ID,
@@ -266,8 +298,22 @@ func TestShellHostReloadRefreshesAndRollsBackOnBrokenLuaBOS(t *testing.T) {
 	if host.shell != beforeBroken {
 		t.Fatal("failed reload should roll back and keep prior working shell")
 	}
-	if modsUI.notice == "" || !strings.Contains(modsUI.notice, "failed") {
-		t.Fatalf("expected diagnostic notice on modsUI, got %q", modsUI.notice)
+	if !strings.Contains(modsUI.notice, "units/armcom.lua") || !strings.Contains(modsUI.notice, ":") || (!strings.Contains(modsUI.notice, "maxdamage") && !strings.Contains(modsUI.notice, "???")) {
+		t.Fatalf("expected actionable diagnostic (units/armcom.lua, line:column, snippet) in modsUI.notice, got %q", modsUI.notice)
+	}
+
+	// Verify rollback notice also propagates to cs.modNotice when modsUI is nil.
+	modsUI = nil
+	pendingContentReload = &contentReloadRequest{
+		selector: mod.ID,
+		mod:      settings.ModSelection{ID: mod.ID, Version: mod.Version},
+	}
+	host.step(1.0/30, cl)
+	if host.shell != beforeBroken {
+		t.Fatal("failed reload without modsUI should still roll back")
+	}
+	if !strings.Contains(host.shell.cs.modNotice, "units/armcom.lua") || !strings.Contains(host.shell.cs.modNotice, ":") {
+		t.Fatalf("expected actionable diagnostic in cs.modNotice, got %q", host.shell.cs.modNotice)
 	}
 	_ = host.shell.cs.Close()
 }
@@ -304,7 +350,7 @@ func TestUnitViewerReloadContentButtonAndGating(t *testing.T) {
 			return -1, gui.Gadget{}, false
 		}
 		for i, g := range p.Window.Gadgets {
-			if g.Name == "RELOAD" || strings.EqualFold(g.Text, "Reload Content") {
+			if strings.Contains(strings.ToUpper(g.Name), "RELOAD") || strings.Contains(strings.ToLower(g.Text), "reload") {
 				return i, g, true
 			}
 		}
@@ -337,10 +383,10 @@ func TestUnitViewerReloadContentButtonAndGating(t *testing.T) {
 	shell.battle = &battleSession{}
 	ts.refreshControls()
 	if ts.panel.Window.Gadgets[idx].GrayedOut == 0 {
-		// If not grayed out via refreshControls, activating reload while in battle must not swap content.
+		pendingContentReload = nil
 		prevCS := ts.cs
 		ts.activateTool(gad.Name)
-		if ts.cs != prevCS && pendingContentReload != nil {
+		if ts.cs != prevCS || pendingContentReload != nil {
 			t.Fatal("Reload Content must be blocked during an active battle")
 		}
 		pendingContentReload = nil
@@ -349,12 +395,57 @@ func TestUnitViewerReloadContentButtonAndGating(t *testing.T) {
 	shell.online = &onlineScreen{}
 	ts.refreshControls()
 	if ts.panel.Window.Gadgets[idx].GrayedOut == 0 {
+		pendingContentReload = nil
 		prevCS := ts.cs
 		ts.activateTool(gad.Name)
-		if ts.cs != prevCS && pendingContentReload != nil {
+		if ts.cs != prevCS || pendingContentReload != nil {
 			t.Fatal("Reload Content must be blocked during an online session")
 		}
 		pendingContentReload = nil
 	}
 	shell.online = nil
+}
+
+func TestResolveStartupAIOverridesPrecedenceWithSettingsAndAIFlag(t *testing.T) {
+	settingsPath := filepath.Join(t.TempDir(), "settings.json")
+	t.Setenv(settings.EnvPath, settingsPath)
+	saved := settings.Defaults()
+	saved.ModernAI = settings.ModernAI{
+		All:        settings.AIParams{"style": "eco", "jitter": "0"},
+		Difficulty: map[string]settings.AIParams{"hard": {"w_army": "120"}},
+		Players:    map[string]settings.AIParams{"2": {"style": "tower"}},
+	}
+	if err := saved.SaveTo(settingsPath); err != nil {
+		t.Fatal(err)
+	}
+
+	// Saved settings.json layers are loaded and canonicalized when --ai is absent.
+	gotSaved, err := resolveStartupAIOverrides(Options{})
+	if err != nil {
+		t.Fatalf("resolveStartupAIOverrides(saved): %v", err)
+	}
+	if gotSaved.All != "jitter=0,style=eco" || gotSaved.Difficulty[2] != "w_army=120" || gotSaved.Players[1] != "style=tower" {
+		t.Fatalf("unexpected saved AI overrides: %+v", gotSaved)
+	}
+
+	// --ai flag overrides saved settings.json modernAI.
+	opts, err := parseFlags([]string{"--ai", "style=units,w_army=90"}, io.Discard)
+	if err != nil {
+		t.Fatalf("parseFlags(--ai): %v", err)
+	}
+	gotCLI, err := resolveStartupAIOverrides(opts)
+	if err != nil {
+		t.Fatalf("resolveStartupAIOverrides(--ai): %v", err)
+	}
+	if gotCLI != (session.AIOverrides{All: "style=units,w_army=90"}) {
+		t.Fatalf("--ai did not override settings.json: got %+v", gotCLI)
+	}
+
+	// Invalid difficulty key in settings.json fails aiOverridesFromSettings with actionable path.
+	_, badErr := aiOverridesFromSettings(settings.ModernAI{
+		Difficulty: map[string]settings.AIParams{"brutal": {"style": "eco"}},
+	}, settingsPath)
+	if badErr == nil || !strings.Contains(badErr.Error(), "modernAI.difficulty.brutal") {
+		t.Fatalf("expected modernAI.difficulty.brutal error, got %v", badErr)
+	}
 }

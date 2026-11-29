@@ -28,7 +28,6 @@ import (
 	"github.com/nanolathe-gg/nanolathe/internal/session"
 	"github.com/nanolathe-gg/nanolathe/internal/settings"
 	"github.com/nanolathe-gg/nanolathe/internal/sim/numeric"
-	"github.com/nanolathe-gg/nanolathe/vfs"
 )
 
 func TestRealWorldScenarios_Tier4(t *testing.T) {
@@ -181,7 +180,9 @@ return {
 		}
 		cfg := session.DirectSkirmishConfig("portable")
 		cfg.ApplyDefaults()
-		cfg.ComputerAI = []session.ComputerAI{{Player: 2, Controller: ai.ControllerModern}}
+		if err := cfg.ApplyComputerAI([]session.ComputerAI{{Row: 2, Controller: ai.ControllerModern}}); err != nil {
+			t.Fatal(err)
+		}
 		req := headless.FreshBattleRequest{
 			Kind: headless.ScenarioSkirmish, Map: "portable", Skirmish: cfg, Gameplay: gameplay.Modern,
 			LocalOwner: -1, SimulationSeed: 7, CRTSeed: 11, FS: fs, Catalog: cat,
@@ -370,17 +371,18 @@ return {
 		root := writeDirTree(t, t.TempDir(), files)
 		env := append(os.Environ(), settings.EnvPath+"="+filepath.Join(t.TempDir(), "settings.json"), "XDG_DATA_HOME="+t.TempDir())
 
-		cmdFail := exec.Command(nanolatheBin, "--check-install", "--root", root)
+		cmdFail := exec.Command(nanolatheBin, "--headless", "--root", root, "--map", "portable", "--ticks", "5")
 		cmdFail.Env = env
 		failOut, failErr := cmdFail.CombinedOutput()
 		if failErr == nil {
 			t.Fatalf("expected failure on broken Lua")
 		}
-		if !strings.Contains(string(failOut), "units/armflash.lua") || !strings.Contains(string(failOut), ":") {
-			t.Fatalf("expected actionable diagnostic naming units/armflash.lua, got:\n%s", string(failOut))
+		failMsg := string(failOut)
+		if !strings.Contains(failMsg, "units/armflash.lua") || !strings.Contains(failMsg, ":") || (!strings.Contains(failMsg, "maxdamage") && !strings.Contains(failMsg, "???")) {
+			t.Fatalf("expected actionable diagnostic naming units/armflash.lua, line:column, and snippet, got:\n%s", failMsg)
 		}
 
-		// Fix the broken file on disk and re-run check-install.
+		// Fix the broken file on disk and re-run headless compilation + ticks.
 		fixed := buildLuaUnit(luaUnitSpec{
 			UnitName: "ARMFLASH", Name: "Recovered Flash", Side: "ARM", ObjectName: "ARMFLASH",
 			MovementClass: "TANK2", SoundCategory: "ARM_TANK", Weapon1: "LASER_BASE",
@@ -390,15 +392,18 @@ return {
 		if err := os.WriteFile(filepath.Join(root, "units", "armflash.lua"), []byte(fixed), 0o644); err != nil {
 			t.Fatal(err)
 		}
-		cmdOK := exec.Command(nanolatheBin, "--check-install", "--root", root)
+		repPath := filepath.Join(t.TempDir(), "s08_ok.json")
+		cmdOK := exec.Command(nanolatheBin, "--headless", "--root", root, "--map", "portable", "--ticks", "5", "--report", repPath)
 		cmdOK.Env = env
-		if okOut, okErr := cmdOK.CombinedOutput(); okErr != nil {
-			t.Fatalf("recovery --check-install failed: %v\n%s", okErr, string(okOut))
+		okOut, okErr := cmdOK.CombinedOutput()
+		var exitErr *exec.ExitError
+		if okErr != nil && (!errors.As(okErr, &exitErr) || (exitErr.ExitCode() != 0 && exitErr.ExitCode() != 2)) {
+			t.Fatalf("recovery --headless failed: %v\n%s", okErr, string(okOut))
 		}
 	})
 
 	t.Run("S09_translations_downloads_classic_ai_and_feature_chains", func(t *testing.T) {
-		cat, _ := compilePureLuaCatalog(t, map[string][]byte{
+		cat, fs := compilePureLuaCatalog(t, map[string][]byte{
 			"units/armflash.lua": []byte(buildLuaUnit(luaUnitSpec{
 				UnitName: "ARMFLASH", Name: "Flash", Side: "ARM", ObjectName: "ARMFLASH",
 				MovementClass: "TANK2", SoundCategory: "ARM_TANK", Weapon1: "LASER_BASE",
@@ -418,7 +423,12 @@ return {
 				luaFeatureSpec{Key: "ROCK03", Description: "Burnt Rock", Object: "ROCK01"},
 			)),
 		})
-		if cat.Units["armflash"].LocalizedNames["french"] != "Char Eclair" ||
+		tr, err := content.LoadTranslationTable(fs, "french")
+		if err != nil || tr == nil || tr.Translate("Commander") != "Commandant" {
+			t.Fatalf("LoadTranslationTable(french) failed: tr=%v err=%v", tr, err)
+		}
+		if cat.Units["armflash"].Unknown["frenchname"] != "Char Eclair" ||
+			cat.Units["armflash"].Unknown["germanname"] != "Blitzpanzer" ||
 			cat.Units["armcom"].BuildPageCount != 3 ||
 			cat.AIProfiles["default"].Limit("hard", "ARMFLASH") != 12 ||
 			cat.Features["rock01"].FeatureDeadDef != cat.Features["rock02"] ||

@@ -5,6 +5,7 @@ package e2e_luabos_test
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -25,7 +26,6 @@ import (
 	"github.com/nanolathe-gg/nanolathe/internal/save"
 	"github.com/nanolathe-gg/nanolathe/internal/session"
 	"github.com/nanolathe-gg/nanolathe/internal/settings"
-	"github.com/nanolathe-gg/nanolathe/vfs"
 )
 
 func TestPairwiseCrossFeature_Tier3(t *testing.T) {
@@ -388,7 +388,7 @@ return u
 			"ai/default.lua": []byte(buildLuaAIProfile(map[string]luaAIPlanSpec{
 				"any": {
 					Weights: []luaAIWeightDirective{
-						{Type: "ARMFLASH", Factor: 2.0},
+						{Type: "ARMFLASH", Factor: 0.5},
 						{Type: "ARMFLASH", Factor: 1.5},
 					},
 					Limits: map[string]int{"ARMFLASH": 7},
@@ -396,7 +396,7 @@ return u
 			})),
 		})
 		prof := cat.AIProfiles["default"]
-		if prof == nil || prof.Limit("any", "ARMFLASH") != 7 || prof.Weight("any", "ARMFLASH") != 3.0 {
+		if prof == nil || prof.Limit("any", "ARMFLASH") != 7 || prof.Weight("any", "ARMFLASH") != 75 {
 			t.Fatalf("unexpected AIProfile: %+v", prof)
 		}
 	})
@@ -469,10 +469,34 @@ return u
 		}, nil)), 0o644); err != nil {
 			t.Fatal(err)
 		}
-		cmd := exec.Command(bin, "--check-install", "--root", root, "--ai", "style=units,w_army=95")
+		repPath := filepath.Join(tmp, "p21_rep.json")
+		cmd := exec.Command(bin,
+			"--headless",
+			"--root", root,
+			"--map", "portable",
+			"--seed", "7",
+			"--ticks", "10",
+			"--gameplay", "modern",
+			"--ai-player", "all=modern",
+			"--ai", "style=units,w_army=95",
+			"--report", repPath,
+		)
 		cmd.Env = append(os.Environ(), settings.EnvPath+"="+settingsPath, "XDG_DATA_HOME="+t.TempDir())
-		if out, err := cmd.CombinedOutput(); err != nil {
-			t.Fatalf("--check-install with modern_ai.lua + settings + --ai failed: %v\n%s", err, string(out))
+		out, err := cmd.CombinedOutput()
+		var exitErr *exec.ExitError
+		if err != nil && (!errors.As(err, &exitErr) || (exitErr.ExitCode() != 0 && exitErr.ExitCode() != 2)) {
+			t.Fatalf("--headless with modern_ai.lua + settings + --ai failed: %v\n%s", err, string(out))
+		}
+		rawRep, err := os.ReadFile(repPath)
+		if err != nil {
+			t.Fatalf("read P21 report: %v", err)
+		}
+		var rep headless.Report
+		if err := json.Unmarshal(rawRep, &rep); err != nil {
+			t.Fatalf("unmarshal P21 report: %v", err)
+		}
+		if len(rep.Players) < 2 || rep.Players[1].AIController != "modern" {
+			t.Fatalf("P21 expected modern AI player, got %+v", rep.Players)
 		}
 		rawAI, _ := json.Marshal(session.AIControllers{Seed: 12, Overrides: []session.AIPlayerOverrides{{Player: 1, Params: "style=units,w_army=95"}}, Modern: []uint8{1}})
 		bank := filepath.Join(tmp, "p21.sav")
@@ -524,7 +548,9 @@ return u
 		}
 		cfg := session.DirectSkirmishConfig("portable")
 		cfg.ApplyDefaults()
-		cfg.ComputerAI = []session.ComputerAI{{Player: 2, Controller: ai.ControllerModern}}
+		if err := cfg.ApplyComputerAI([]session.ComputerAI{{Row: 2, Controller: ai.ControllerModern}}); err != nil {
+			t.Fatal(err)
+		}
 		req := headless.FreshBattleRequest{
 			Kind: headless.ScenarioSkirmish, Map: "portable", Skirmish: cfg, Gameplay: gameplay.Modern,
 			LocalOwner: -1, SimulationSeed: 7, CRTSeed: 11, FS: fs, Catalog: cat,

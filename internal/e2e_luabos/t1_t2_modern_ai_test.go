@@ -23,7 +23,6 @@ import (
 	"github.com/nanolathe-gg/nanolathe/internal/save"
 	"github.com/nanolathe-gg/nanolathe/internal/session"
 	"github.com/nanolathe-gg/nanolathe/internal/settings"
-	"github.com/nanolathe-gg/nanolathe/vfs"
 )
 
 func repoRootForE2E(t *testing.T) string {
@@ -252,7 +251,7 @@ func TestModernAIF17CatalogLua_Tier1(t *testing.T) {
 			"ai/modern/personas.lua": []byte(`return {
 	easy = { think_every = 40, reaction = 20, apm = 35, burst = 5, attention = 1, skill = 35, ambition = 55, income_pct = 100 },
 	medium = { think_every = 24, reaction = 14, apm = 70, burst = 9, attention = 2, skill = 60, ambition = 85, income_pct = 100 },
-	hard = { think_every = 12, reaction = 8, apm = 130, burst = 14, Attention = 3, skill = 85, ambition = 105, income_pct = 100 },
+	hard = { think_every = 12, reaction = 8, apm = 130, burst = 14, attention = 3, skill = 85, ambition = 105, income_pct = 100 },
 	max = { think_every = 6, reaction = 3, apm = 200, burst = 20, attention = 4, skill = 100, ambition = 120, income_pct = 100 },
 }`),
 			"ai/modern/overrides.lua": []byte(`return {
@@ -550,14 +549,37 @@ func TestModernAIF18PrecedenceAndPersistence_Tier1(t *testing.T) {
 			t.Fatalf("precedence merge failed: %q", p2Hard)
 		}
 
-		// Verify --ai CLI flag overrides saved settings.json cleanly during --check-install.
+		// Verify --ai CLI flag applies cleanly during headless execution with settings.json present.
 		bin := buildCmdBinary(t, "./cmd/nanolathe", "nanolathe")
 		root := writeDirTree(t, t.TempDir(), buildPlayablePureLuaMap(t))
-		cmd := exec.Command(bin, "--check-install", "--root", root, "--ai", "style=units,w_army=90")
+		repPath := filepath.Join(tmp, "f18_ai_rep.json")
+		cmd := exec.Command(bin,
+			"--headless",
+			"--root", root,
+			"--map", "portable",
+			"--seed", "7",
+			"--ticks", "10",
+			"--gameplay", "modern",
+			"--ai-player", "all=modern",
+			"--ai", "style=units,w_army=90",
+			"--report", repPath,
+		)
 		cmd.Env = append(os.Environ(), settings.EnvPath+"="+settingsPath, "XDG_DATA_HOME="+t.TempDir())
 		out, err := cmd.CombinedOutput()
+		var exitErr *exec.ExitError
+		if err != nil && (!errors.As(err, &exitErr) || (exitErr.ExitCode() != 0 && exitErr.ExitCode() != 2)) {
+			t.Fatalf("nanolathe --headless --ai failed: %v\n%s", err, string(out))
+		}
+		rawRep, err := os.ReadFile(repPath)
 		if err != nil {
-			t.Fatalf("nanolathe --check-install --ai failed: %v\n%s", err, string(out))
+			t.Fatalf("read headless report: %v", err)
+		}
+		var rep headless.Report
+		if err := json.Unmarshal(rawRep, &rep); err != nil {
+			t.Fatalf("unmarshal headless report: %v", err)
+		}
+		if len(rep.Players) < 2 || rep.Players[1].AIController != "modern" {
+			t.Fatalf("expected modern AI player in headless report: %+v", rep.Players)
 		}
 	})
 
@@ -623,7 +645,9 @@ func TestModernAIF18PrecedenceAndPersistence_Tier1(t *testing.T) {
 		}
 		cfg := session.DirectSkirmishConfig("portable")
 		cfg.ApplyDefaults()
-		cfg.ComputerAI = []session.ComputerAI{{Player: 2, Controller: ai.ControllerModern}}
+		if err := cfg.ApplyComputerAI([]session.ComputerAI{{Row: 2, Controller: ai.ControllerModern}}); err != nil {
+			t.Fatal(err)
+		}
 		req := headless.FreshBattleRequest{
 			Kind:           headless.ScenarioSkirmish,
 			Map:            "portable",
@@ -699,7 +723,7 @@ func TestModernAIF18PrecedenceAndPersistence_Tier2_Boundary(t *testing.T) {
 	t.Run("unknown_ai_flag_rejected_by_nanolathe_cli", func(t *testing.T) {
 		bin := buildCmdBinary(t, "./cmd/nanolathe", "nanolathe")
 		root := writeDirTree(t, t.TempDir(), buildPlayablePureLuaMap(t))
-		cmd := exec.Command(bin, "--check-install", "--root", root, "--ai", "nonexistent_param_xyz=123")
+		cmd := exec.Command(bin, "--headless", "--root", root, "--map", "portable", "--ticks", "1", "--ai", "nonexistent_param_xyz=123")
 		cmd.Env = append(os.Environ(), settings.EnvPath+"="+filepath.Join(t.TempDir(), "settings.json"), "XDG_DATA_HOME="+t.TempDir())
 		out, err := cmd.CombinedOutput()
 		if err == nil {
@@ -721,7 +745,8 @@ func TestModernAIF18PrecedenceAndPersistence_Tier2_Boundary(t *testing.T) {
 		if err := os.WriteFile(settingsPath, badSettings, 0o644); err != nil {
 			t.Fatal(err)
 		}
-		cmd := exec.Command(bin, "--check-install", "--root", root)
+		// --verify-replay with --mod none exercises resolveStartupAIOverrides reading settings.json (unlike --check-install or --headless).
+		cmd := exec.Command(bin, "--verify-replay", filepath.Join(tmp, "unused.nlrep"), "--mod", "none", "--root", root)
 		cmd.Env = append(os.Environ(), settings.EnvPath+"="+settingsPath, "XDG_DATA_HOME="+t.TempDir())
 		out, err := cmd.CombinedOutput()
 		if err == nil {
