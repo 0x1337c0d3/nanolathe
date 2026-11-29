@@ -1,0 +1,101 @@
+#!/bin/sh
+# End-to-end verification gate for Nanolathe's plain-text Lua and BOS refactor.
+#
+# Modes:
+#   --self-check  (default) Run untagged synthetic fixture/baseline self-checks
+#                 plus architecture and documentation guards, with retail env
+#                 variables unset.
+#   --full        Run self-checks plus go vet -tags e2e_luabos and the full
+#                 tagged synthetic E2E suite (Tiers 1-4).
+#   --retail      Run --full plus the retail corpus round-trip, Catalog.Hash,
+#                 Great Divide seed 7, and cross-platform fingerprint locks.
+#   --fresh       Pass -count=1 to go test invocations.
+set -e
+
+if [ -z "${NANOLATHE_HOST_LOCK_FD:-}" ]; then
+	exec "$(dirname "$0")/host-run" --gate "$0" "$@"
+fi
+. "$(dirname "$0")/go-budget"
+
+mode=self-check
+fresh=false
+while [ "$#" -gt 0 ]; do
+	case "$1" in
+	--self-check)
+		mode=self-check
+		shift
+		;;
+	--full)
+		mode=full
+		shift
+		;;
+	--retail)
+		mode=retail
+		shift
+		;;
+	--fresh)
+		fresh=true
+		shift
+		;;
+	-h|--help)
+		echo "usage: $0 [--self-check|--full|--retail] [--fresh]"
+		exit 0
+		;;
+	--)
+		shift
+		break
+		;;
+	*)
+		echo "nanolathe: e2e-luabos: unknown option $1" >&2
+		exit 2
+		;;
+	esac
+done
+
+count_flag=""
+if [ "$fresh" = true ]; then
+	count_flag="-count=1"
+fi
+
+echo "==> e2e-luabos: self-check (synthetic baseline)"
+(
+	unset NANOLATHE_RETAIL_ASSETS
+	unset NANOLATHE_TA_ROOT
+	# shellcheck disable=SC2086 # count_flag is empty or -count=1
+	go test $count_flag -p "$NANOLATHE_TEST_P" ./internal/e2e_luabos
+	# shellcheck disable=SC2086
+	go test $count_flag -p "$NANOLATHE_TEST_P" ./internal/architecture ./internal/docs
+)
+
+if [ "$mode" = "full" ] || [ "$mode" = "retail" ]; then
+	echo "==> e2e-luabos: full (synthetic Tiers 1-4, -tags e2e_luabos)"
+	(
+		unset NANOLATHE_RETAIL_ASSETS
+		unset NANOLATHE_TA_ROOT
+		go vet -tags e2e_luabos ./internal/e2e_luabos ./cmd/nanolathe
+		# shellcheck disable=SC2086
+		go test $count_flag -tags e2e_luabos -p "$NANOLATHE_TEST_P" -timeout "${NANOLATHE_TEST_TIMEOUT:-20m}" ./internal/e2e_luabos ./cmd/nanolathe
+	)
+fi
+
+if [ "$mode" = "retail" ]; then
+	if [ -z "${NANOLATHE_RETAIL_ASSETS:-}" ] && [ -n "${NANOLATHE_TA_ROOT:-}" ]; then
+		NANOLATHE_RETAIL_ASSETS="$NANOLATHE_TA_ROOT"
+	fi
+	: "${NANOLATHE_RETAIL_ASSETS:=$HOME/TotalAnnihilation}"
+	export NANOLATHE_RETAIL_ASSETS
+
+	if [ ! -d "$NANOLATHE_RETAIL_ASSETS" ]; then
+		echo "nanolathe: retail assets not found: logical path $NANOLATHE_RETAIL_ASSETS, providers searched [\$NANOLATHE_RETAIL_ASSETS, \$NANOLATHE_TA_ROOT, \$HOME/TotalAnnihilation], expected a directory of HPI archives" >&2
+		exit 1
+	fi
+
+	echo "==> e2e-luabos: retail corpus & fingerprint locks ($NANOLATHE_RETAIL_ASSETS)"
+	go vet -tags 'e2e_luabos retail' ./internal/e2e_luabos
+	# shellcheck disable=SC2086
+	go test $count_flag -tags 'e2e_luabos retail' -p "$NANOLATHE_TEST_P" -timeout "${NANOLATHE_TEST_TIMEOUT:-20m}" ./internal/e2e_luabos
+	# shellcheck disable=SC2086
+	go test $count_flag -tags retail -p "$NANOLATHE_TEST_P" -timeout "${NANOLATHE_TEST_TIMEOUT:-20m}" -run '^Test.*Fingerprint.*Locked$' ./internal/headless ./mods/aikit
+fi
+
+echo "OK"
