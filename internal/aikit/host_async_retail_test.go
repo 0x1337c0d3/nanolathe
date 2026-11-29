@@ -35,8 +35,8 @@ func TestAsyncHostPlaysTheSynchronousGameRetail(t *testing.T) {
 		var players []headless.ArenaPlayer
 		for side, persona := range []aikit.Persona{aikit.PersonaHard, aikit.PersonaMed} {
 			persona.Async = async
-			st, ec, pr := utility.Policies(utility.DefaultParams())
-			brain := core.New("util+tac", st, ec, tactics.New(tactics.DefaultParams()), pr)
+			st, ec, pr := utility.Policies(utility.DefaultParamsWithConfig(nil))
+			brain := core.New("util+tac", st, ec, tactics.New(tactics.DefaultParamsWithConfig(nil)), pr)
 			players = append(players, headless.ArenaPlayer{Label: persona.Name, Brain: brain, Persona: persona, Side: side})
 		}
 		res, err := headless.RunArenaMatch(headless.ArenaRequest{

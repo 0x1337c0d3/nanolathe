@@ -37,8 +37,8 @@ type utilTacTestPlanner struct{}
 
 func (utilTacTestPlanner) Step(m *ai.Manager, tick uint32, w *units.World, econ *economy.Service) {
 	aikit.StepLazy(m, tick, w, econ, func(m *ai.Manager) *aikit.Host {
-		st, ec, pr := utility.Policies(utility.DefaultParams())
-		return aikit.NewHost(m, core.New("util+tac", st, ec, tactics.New(tactics.DefaultParams()), pr), aikit.PersonaMed)
+		st, ec, pr := utility.Policies(utility.DefaultParamsWithConfig(nil))
+		return aikit.NewHost(m, core.New("util+tac", st, ec, tactics.New(tactics.DefaultParamsWithConfig(nil)), pr), aikit.PersonaMed)
 	})
 }
 

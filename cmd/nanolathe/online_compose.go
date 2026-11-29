@@ -36,6 +36,7 @@ type onlineMatchSpec struct {
 	// community is the mounted content's own Community table (its config's
 	// rules); the player's personal overrides never enter a configuration.
 	community []community.Overrides
+	modernAI  *content.ModernAIConfig
 }
 
 // onlineMatchConfig resolves the fixed two-human Modern configuration of
@@ -47,8 +48,17 @@ func onlineMatchConfig(spec onlineMatchSpec, cs *contentSet, schema uint32) (ses
 	setup.Gameplay = gameplay.Modern
 	setup.RNGSimSeed, setup.RNGCrtSeed = spec.simSeed, spec.crtSeed
 	view := session.MatchView{MinimumScale: 64, MaximumScale: 2048, FullMap: true}
+	aiCfg := spec.modernAI
+	if aiCfg == nil && cs != nil {
+		aiCfg = cs.modernAIConfig()
+	}
+	var modernAI *content.ModernAIConfig
+	if aiCfg != nil && !aiCfg.IsStockDefault() {
+		modernAI = aiCfg.Clone()
+	}
 	room := session.MatchRoomInputs{MapSchema: schema, Mod: spec.mod, ContentProfile: cs.profile,
 		PlayerView: view, SpectatorView: view, ReplayView: view, UnitRestrictions: spec.restrictions,
+		ModernAI: modernAI,
 		Policies: session.MatchPolicies{Revision: 1, Scheduling: 1, Pacing: 1, Drop: 1, Audience: 1, RejoinGraceMilliseconds: 90000}}
 	room.Participants[0][0] = 1
 	options := session.SkirmishEntryOptions{ContentLimits: cs.limits, Mutators: spec.mutators, Restrictions: spec.restrictionSet}

@@ -11,7 +11,6 @@ package content
 import (
 	"errors"
 	"fmt"
-	"path"
 	"slices"
 	"strings"
 
@@ -56,6 +55,9 @@ type SimulationInputRequest struct {
 	// ModernAI is set when a Modern computer player plays: its candidates
 	// read each builder's InstalledProducts, which then join the AI family.
 	ModernAI bool
+	// ModernAIOverridden suppresses checkCatalogCapture for gamedata/modern_ai.lua
+	// when a replay or agreed match config explicitly supplies ModernAI.
+	ModernAIOverridden bool
 }
 
 // SimulationInputs is one battle's frozen simulation content. Its accessors
@@ -317,6 +319,15 @@ func FreezeSimulationInputs(sources *SimulationSources, r SimulationInputRequest
 	if r.ModernAI {
 		f.entries = append(f.entries, installedProductsEntry(r.Catalog))
 	}
+	if r.Catalog != nil && r.Catalog.ModernAI != nil && !r.Catalog.ModernAI.IsStockDefault() {
+		f.entries = append(f.entries, SimulationInput{
+			Family:         SimulationFamilyAI,
+			Presence:       SimulationInputPresent,
+			Key:            "modern/config",
+			SemanticDigest: modernAISemanticDigest(r.Catalog.ModernAI),
+		})
+		f.addProvenance(SimulationFamilyAI, "modern/config", 0, r.Catalog.modernAIDeps...)
+	}
 	community := newSemanticDigest("nanolathe/sim-content/community/1")
 	community.digest(r.CommunityDigest)
 	mutators := newSemanticDigest("nanolathe/sim-content/mutators/1")
@@ -362,7 +373,8 @@ type freezer struct {
 	provenance      []SimulationInputProvenance
 	// modelTops is the definition loader's height walk per catalog model path,
 	// present only where the file parsed [02 R-CAT-01 §7].
-	modelTops map[string]int32
+	modelTops  map[string]int32
+	scriptDeps map[string][]string
 }
 
 func (f *freezer) addProvenance(family uint8, key string, ordinal uint32, paths ...string) {
@@ -486,6 +498,7 @@ func (f *freezer) checkCatalogCapture(r SimulationInputRequest) error {
 	}
 	programs := make(map[string]*cob.Program)
 	loaded := make(map[string]bool)
+	f.scriptDeps = make(map[string][]string)
 	for _, u := range f.cat.unitRecordView() {
 		if u == nil {
 			continue
@@ -498,17 +511,35 @@ func (f *freezer) checkCatalogCapture(r SimulationInputRequest) error {
 		if u.ModelTopFixed != top || u.ModelTop != (top>>16)&0xFF {
 			return reject(modelPath, fmt.Sprintf("model height %d for unit %q, the catalog carries %d", top, u.UnitName, u.ModelTopFixed))
 		}
-		scriptPath := vfs.ResourcePath("scripts", CanonicalKey(u.UnitName), "cob")
-		if !loaded[scriptPath] {
-			programs[scriptPath], _ = capturedProgram(f.view, scriptPath)
-			loaded[scriptPath] = true
+		unitKey := CanonicalKey(u.UnitName)
+		scriptPath := vfs.ResourcePath("scripts", unitKey, "cob")
+		if !loaded[unitKey] {
+			prog, deps, resolvedPath, _ := capturedUnitProgram(f.view, u.UnitName)
+			programs[unitKey] = prog
+			f.scriptDeps[unitKey] = deps
+			if resolvedPath != "" {
+				scriptPath = resolvedPath
+			}
+			loaded[unitKey] = true
+		} else if deps := f.scriptDeps[unitKey]; len(deps) > 0 {
+			scriptPath = deps[0]
 		}
-		captured := programs[scriptPath]
+		captured := programs[unitKey]
 		switch {
 		case usableProgram(u.Script) != usableProgram(captured):
 			return reject(scriptPath, fmt.Sprintf("the program unit %q was compiled with", u.UnitName))
 		case usableProgram(captured) && programSemanticDigest(u.Script) != programSemanticDigest(captured):
 			return reject(scriptPath, fmt.Sprintf("the program unit %q was compiled with", u.UnitName))
+		}
+	}
+	if !r.ModernAIOverridden {
+		modernCfg, deps, err := compileModernAIWithDeps(f.view)
+		if err != nil || !modernCfg.Equal(f.cat.ModernAI) {
+			path := modernAILogicalPath
+			if len(deps) > 0 {
+				path = deps[0]
+			}
+			return reject(path, "the Modern AI configuration the catalog carries")
 		}
 	}
 	if strings.TrimSpace(r.MapOTA) == "" {
@@ -546,14 +577,38 @@ func (f *freezer) freezeScripts() {
 			continue
 		}
 		entry := SimulationInput{Family: SimulationFamilyCOB, Key: "unit/" + u.CanonicalKey, Ordinal: uint32(i + 1)}
-		// The strict binder's own path rule (cob.BindStrict's bindingPath).
-		bindPath := strings.ToLower(strings.TrimSpace("scripts/" + u.UnitName + ".cob"))
-		// The binder's provider report for this path is diagnostic text only;
-		// it is captured so the frozen view reports it exactly.
-		f.view.(sourceLister).Sources(bindPath)
+		unitKey := CanonicalKey(u.UnitName)
+		cobPath := vfs.ResourcePath("scripts", unitKey, "cob")
+		bosPath := vfs.ResourcePath("scripts", unitKey, "bos")
+		// The strict binder's fallback path rule (cob.BindStrict's bindingPath)
+		// appends .cob without ResourcePath dot-stripping.
+		bindCOBPath := strings.ToLower(strings.TrimSpace("scripts/" + u.UnitName + ".cob"))
+		bindBOSPath := strings.ToLower(strings.TrimSpace("scripts/" + u.UnitName + ".bos"))
+		res := ResolveUnitScript(f.view, u.UnitName)
+		bindPath := res.LogicalPath
+		if bindPath == "" {
+			bindPath = bindCOBPath
+		}
+		// The binder's provider report for script paths is diagnostic text;
+		// capture them so the frozen view reports searched providers deterministically.
+		f.view.(sourceLister).Sources(cobPath)
+		f.view.(sourceLister).Sources(bosPath)
+		if bindCOBPath != cobPath {
+			f.view.(sourceLister).Sources(bindCOBPath)
+		}
+		if bindBOSPath != bosPath {
+			f.view.(sourceLister).Sources(bindBOSPath)
+		}
+
+		provPaths := f.scriptDeps[unitKey]
 		if usableProgram(u.Script) {
 			entry.Presence = SimulationInputPresent
 			entry.SemanticDigest = programSemanticDigest(u.Script)
+			if len(provPaths) == 0 {
+				if _, deps, _, ok := capturedUnitProgram(f.view, u.UnitName); ok {
+					provPaths = deps
+				}
+			}
 		} else {
 			// A record without a compiled program: the strict binder reads
 			// its script path, and the allocator's pre-check asks the loader
@@ -563,14 +618,25 @@ func (f *freezer) freezeScripts() {
 					_, _, _ = cob.LoadFromFS(f.view, name)
 				}
 			}
-			if prog, ok := capturedProgram(f.view, bindPath); ok {
+			if prog, deps, resolvedPath, ok := capturedUnitProgram(f.view, u.UnitName); ok {
 				entry.Presence = SimulationInputFallback
-				entry.FallbackKey = snapshotKey(bindPath)
+				entry.FallbackKey = snapshotKey(resolvedPath)
 				entry.SemanticDigest = programSemanticDigest(prog)
+				provPaths = deps
+			} else if !res.Found || !res.IsBOS {
+				if prog, ok := capturedProgram(f.view, bindCOBPath); ok {
+					entry.Presence = SimulationInputFallback
+					entry.FallbackKey = snapshotKey(bindCOBPath)
+					entry.SemanticDigest = programSemanticDigest(prog)
+					provPaths = []string{bindCOBPath}
+				}
 			}
 		}
+		if len(provPaths) == 0 {
+			provPaths = []string{bindPath}
+		}
 		f.entries = append(f.entries, entry)
-		f.addProvenance(SimulationFamilyCOB, entry.Key, entry.Ordinal, bindPath)
+		f.addProvenance(SimulationFamilyCOB, entry.Key, entry.Ordinal, provPaths...)
 	}
 }
 
@@ -654,36 +720,38 @@ func (f *freezer) freezeMap(requested string, r SimulationInputRequest) {
 }
 
 // freezeAI records the selected AI profile as the planner loads it: the named
-// profile, or its `ai/default.txt` fallback when that file is missing, as
-// authored bytes so directive and argument order are preserved
-// (ai.LoadProfile, [08 "Established AI-facing data and rooted planner"]).
+// profile (.lua or .txt), or its `ai/default.*` fallback when that file is
+// missing (ai.LoadProfile, [08 "Established AI-facing data and rooted planner"]).
 func (f *freezer) freezeAI(name string) {
-	clean := strings.TrimSpace(name)
-	if clean == "" {
-		clean = "default"
+	loaded, err := LoadAIProfileFromFS(f.view, name)
+	entry := SimulationInput{Family: SimulationFamilyAI, Key: snapshotKey(loaded.PrimaryPath), Presence: SimulationInputAbsent}
+	if err != nil {
+		f.entries = append(f.entries, entry)
+		f.addProvenance(SimulationFamilyAI, entry.Key, 0, loaded.UsedPath)
+		return
 	}
-	if strings.HasSuffix(strings.ToLower(clean), ".txt") {
-		clean = strings.TrimSpace(clean[:len(clean)-4])
-		if clean == "" {
-			clean = "default"
+	if loaded.Fallback {
+		entry.Presence = SimulationInputFallback
+		entry.FallbackKey = snapshotKey(loaded.UsedPath)
+	} else {
+		entry.Presence = SimulationInputPresent
+	}
+	if loaded.IsLua {
+		d := newSemanticDigest("nanolathe/sim-content/ai/lua/1")
+		d.text(loaded.Profile.Hash)
+		d.s64(int64(len(loaded.Directives)))
+		for _, dir := range loaded.Directives {
+			d.text(dir.Keyword)
+			d.texts(dir.Args)
 		}
+		entry.SemanticDigest = d.sum()
+		f.entries = append(f.entries, entry)
+		f.addProvenance(SimulationFamilyAI, entry.Key, 0, loaded.Deps...)
+		return
 	}
-	primary := path.Join("ai", clean+".txt")
-	const fallback = "ai/default.txt"
-	entry := SimulationInput{Family: SimulationFamilyAI, Key: snapshotKey(primary), Presence: SimulationInputAbsent}
-	data, err := f.view.ReadFileLimit(primary, 1<<20)
-	used := primary
-	switch {
-	case err == nil:
-		entry.Presence, entry.SemanticDigest = SimulationInputPresent, fileDigest(data)
-	case errors.Is(err, vfs.ErrNotFound) && !strings.EqualFold(primary, fallback):
-		if data, err = f.view.ReadFileLimit(fallback, 1<<20); err == nil {
-			entry.Presence, entry.FallbackKey, entry.SemanticDigest = SimulationInputFallback, fallback, fileDigest(data)
-			used = fallback
-		}
-	}
+	entry.SemanticDigest = fileDigest(loaded.RawBytes)
 	f.entries = append(f.entries, entry)
-	f.addProvenance(SimulationFamilyAI, entry.Key, 0, used)
+	f.addProvenance(SimulationFamilyAI, entry.Key, 0, loaded.UsedPath)
 }
 
 // installedProductsEntry is the AI-family entry of the products the

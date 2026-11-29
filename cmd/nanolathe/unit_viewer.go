@@ -5,6 +5,7 @@ package main
 // (DESIGN_DEVELOPER_TOOLS §7).
 
 import (
+	"fmt"
 	"math"
 	"strings"
 	"time"
@@ -98,6 +99,7 @@ type unitViewerLoad struct {
 	features map[string]*content.FeatureDef
 	names    map[string]unitViewerRestrictName
 	keys     []string
+	warnings []string
 	err      error
 }
 
@@ -123,6 +125,15 @@ type toolsScreen struct {
 	last                   time.Time
 	loading                chan unitViewerLoad
 	loadErr                error
+	loadErrScroll          int
+	loadErrMaxScroll       int
+	warnings               []string
+	reloading              bool
+	reloadErr              error
+	reloadErrScroll        int
+	reloadErrMaxScroll     int
+	reloadErrOK            screenkit.Rect
+	reloadErrPressed       bool
 	entries, filtered      []unitViewerEntry
 	selected               *content.UnitDef
 	query                  string
@@ -198,11 +209,13 @@ func (s *toolsScreen) openViewer() {
 		cat, err := cs.nlPreviewCatalog()
 		entries := unitViewerEntries(cat)
 		var features map[string]*content.FeatureDef
+		var warnings []string
 		if cat != nil {
 			features = cat.Features
+			warnings = cat.Warnings
 		}
 		names, keys := unitViewerRestrictNames(cat, entries)
-		ch <- unitViewerLoad{entries: entries, tree: unitViewerBuildTree(cat, entries), features: features, names: names, keys: keys, err: err}
+		ch <- unitViewerLoad{entries: entries, tree: unitViewerBuildTree(cat, entries), features: features, names: names, keys: keys, warnings: warnings, err: err}
 	}()
 }
 
@@ -214,6 +227,8 @@ func (s *toolsScreen) pollLoad() {
 	case result := <-s.loading:
 		s.loading = nil
 		s.entries, s.tree, s.loadErr = result.entries, result.tree, result.err
+		s.loadErrScroll, s.loadErrMaxScroll = 0, 0
+		s.warnings = result.warnings
 		s.features = result.features
 		s.model.features = s.features
 		s.restrict.names, s.restrict.keys = result.names, result.keys
@@ -241,6 +256,10 @@ func (s *toolsScreen) release() {
 	s.tree, s.histBack, s.histForward, s.workCache = unitViewerTree{}, nil, nil, nil
 	s.infoRows, s.linkPress = nil, nil
 	s.loadErr, s.open, s.closing = nil, false, false
+	s.loadErrScroll, s.loadErrMaxScroll = 0, 0
+	s.warnings = nil
+	s.reloading, s.reloadErr, s.reloadErrScroll, s.reloadErrMaxScroll, s.reloadErrPressed = false, nil, 0, 0, false
+	s.reloadErrOK = screenkit.Rect{}
 	s.shell, s.panel, s.art = nil, nil, nil
 	s.fonts, s.uiClock = screenkit.Fonts{}, 0
 	s.tokens = nil
@@ -353,14 +372,52 @@ func (s *toolsScreen) updateInput(in screenkit.Input, typed []rune, shortcut boo
 		}
 		return
 	}
+	if s.scale > 0 {
+		in.X = (in.X - s.canvas.X) / s.scale
+		in.Y = (in.Y - s.canvas.Y) / s.scale
+	}
+	if s.reloadErr != nil {
+		if in.KeyPressed(ebiten.KeyEscape) || (in.KeyPressed(ebiten.KeyEnter) && !s.altHeld) {
+			s.reloadErr, s.reloadErrScroll, s.reloadErrPressed = nil, 0, false
+			return
+		}
+		switch {
+		case in.KeyPressed(ebiten.KeyArrowUp):
+			s.reloadErrScroll = max(0, s.reloadErrScroll-1)
+		case in.KeyPressed(ebiten.KeyArrowDown):
+			s.reloadErrScroll = min(s.reloadErrMaxScroll, s.reloadErrScroll+1)
+		case in.KeyPressed(ebiten.KeyPageUp):
+			s.reloadErrScroll = max(0, s.reloadErrScroll-5)
+		case in.KeyPressed(ebiten.KeyPageDown):
+			s.reloadErrScroll = min(s.reloadErrMaxScroll, s.reloadErrScroll+5)
+		}
+		if in.WheelY != 0 {
+			s.reloadErrScroll = max(0, min(s.reloadErrMaxScroll, s.reloadErrScroll-int(in.WheelY)))
+		}
+		okRect := s.reloadErrOK
+		if okRect.W <= 0 {
+			_, _, okRect = s.reloadErrorModalGeometry(s.reloadErr.Error())
+		}
+		if in.Pressed && okRect.Contains(in.X, in.Y) {
+			s.reloadErrPressed = true
+		}
+		if in.Released {
+			if s.reloadErrPressed && okRect.Contains(in.X, in.Y) {
+				s.reloadErr, s.reloadErrScroll, s.reloadErrPressed = nil, 0, false
+				return
+			}
+			s.reloadErrPressed = false
+		}
+		return
+	}
 	if in.KeyPressed(ebiten.KeyEscape) {
 		s.back()
 		return
 	}
 	s.uiClock += max(0, dt)
-	if s.scale > 0 {
-		in.X = (in.X - s.canvas.X) / s.scale
-		in.Y = (in.Y - s.canvas.Y) / s.scale
+	if s.viewer && !s.reloading && ((shortcut && in.KeyPressed(ebiten.KeyR)) || in.KeyPressed(ebiten.KeyF5)) {
+		s.triggerReload()
+		return
 	}
 	p := s.panel
 	for _, pair := range []struct {
@@ -411,6 +468,8 @@ func (s *toolsScreen) updateInput(in screenkit.Input, typed []rune, shortcut boo
 	}
 	if in.WheelY != 0 {
 		switch {
+		case s.loadErr != nil && s.viewRect.Contains(in.X, in.Y):
+			s.loadErrScroll = max(0, min(s.loadErrMaxScroll, s.loadErrScroll-int(in.WheelY)))
 		case s.viewRect.Contains(in.X, in.Y):
 			s.changeZoom(in.WheelY)
 		case unitViewerRestrictStepper.Contains(in.X, in.Y):
@@ -516,6 +575,217 @@ func (s *toolsScreen) updateInput(in screenkit.Input, typed []rune, shortcut boo
 
 func (s *toolsScreen) changeZoom(steps float64) {
 	s.zoom = max(0.35, min(3, s.zoom*math.Pow(1.12, max(-20, min(20, steps)))))
+}
+
+func (s *toolsScreen) reloadHost() *gameShell {
+	if s == nil {
+		return nil
+	}
+	if s.restrict.host != nil {
+		return s.restrict.host
+	}
+	return s.shell
+}
+
+func (s *toolsScreen) canReload() (bool, string) {
+	return s.reloadHost().canReloadContent()
+}
+
+func (s *toolsScreen) haltWorkersForReload() {
+	if s == nil {
+		return
+	}
+	if s.loading != nil {
+		<-s.loading
+		s.loading = nil
+	}
+	s.field.release(s.cs)
+	s.pics.release()
+}
+
+func (s *toolsScreen) triggerReload() {
+	if s == nil || !s.viewer || s.reloading {
+		return
+	}
+	if ok, reason := s.canReload(); !ok {
+		s.reloadErr = fmt.Errorf("nanolathe: content reload unavailable: %s", reason)
+		s.reloadErrScroll = 0
+		return
+	}
+	if pendingContentReload != nil {
+		return
+	}
+	s.reloading = true
+	s.refreshControls()
+	pendingContentReload = &contentReloadRequest{
+		reloadSame: true,
+		onComplete: s.onContentReloaded,
+	}
+}
+
+func (s *toolsScreen) onContentReloaded(newShell *gameShell, err error) {
+	if s == nil {
+		return
+	}
+	s.reloading = false
+	if err != nil {
+		s.reloadErr = err
+		s.reloadErrScroll = 0
+		s.refreshControls()
+		return
+	}
+	if newShell == nil || newShell.cs == nil {
+		return
+	}
+	prevKey := ""
+	if s.selected != nil {
+		prevKey = s.selected.CanonicalKey
+		if prevKey == "" {
+			prevKey = content.CanonicalKey(s.selected.UnitName)
+		}
+	}
+	prevAction, prevWeapon, prevSeverity := s.action, s.weapon, s.severity
+	prevSpeed, prevPower, prevPaused := s.speed, s.power, s.animationPaused
+	prevBack := make([]string, 0, len(s.histBack))
+	for _, d := range s.histBack {
+		if d != nil {
+			k := d.CanonicalKey
+			if k == "" {
+				k = content.CanonicalKey(d.UnitName)
+			}
+			prevBack = append(prevBack, k)
+		}
+	}
+	prevFwd := make([]string, 0, len(s.histForward))
+	for _, d := range s.histForward {
+		if d != nil {
+			k := d.CanonicalKey
+			if k == "" {
+				k = content.CanonicalKey(d.UnitName)
+			}
+			prevFwd = append(prevFwd, k)
+		}
+	}
+
+	s.haltWorkersForReload()
+	s.model.release()
+	s.workCache = nil
+
+	s.cs = newShell.cs
+	s.opts, s.fieldGameplay = newShell.opts, newShell.gameplay.Normalize()
+	s.fieldRender = unitViewerFieldRender(newShell.presentation, newShell.display)
+	s.model.walkEnabled, s.model.walkSmooth = !s.fieldRender.classic, !s.fieldRender.classic
+	s.restrict.host = newShell
+	if s.shell != nil {
+		s.shell.cs = newShell.cs
+		if newShell.assets != nil {
+			s.shell.assets = newShell.assets
+			s.shell.font = newShell.assets.font
+		}
+	}
+	s.contentName = "Total Annihilation"
+	if newShell.cs.mod != nil {
+		s.contentName = newShell.cs.mod.Name
+	} else if newShell.cs.manualRoots {
+		s.contentName = "Custom content"
+	}
+
+	cat, catErr := newShell.cs.nlPreviewCatalog()
+	entries := unitViewerEntries(cat)
+	var features map[string]*content.FeatureDef
+	var warnings []string
+	if cat != nil {
+		features = cat.Features
+		warnings = cat.Warnings
+	}
+	names, keys := unitViewerRestrictNames(cat, entries)
+	s.entries, s.tree, s.loadErr = entries, unitViewerBuildTree(cat, entries), catErr
+	s.loadErrScroll, s.loadErrMaxScroll = 0, 0
+	s.warnings = warnings
+	s.features = features
+	s.model.features = s.features
+	s.restrict.names, s.restrict.keys = names, keys
+	s.reloadErr = nil
+
+	byKey := make(map[string]*content.UnitDef, len(entries))
+	for _, e := range entries {
+		if e.Def == nil {
+			continue
+		}
+		k := e.Key
+		if k == "" {
+			k = content.CanonicalKey(e.Def.UnitName)
+		}
+		if _, exists := byKey[k]; !exists {
+			byKey[k] = e.Def
+		}
+	}
+	s.histBack = s.histBack[:0]
+	for _, k := range prevBack {
+		if d := byKey[k]; d != nil {
+			s.histBack = append(s.histBack, d)
+		}
+	}
+	s.histForward = s.histForward[:0]
+	for _, k := range prevFwd {
+		if d := byKey[k]; d != nil {
+			s.histForward = append(s.histForward, d)
+		}
+	}
+
+	s.selected = nil
+	s.filtered = filterUnitViewerEntries(s.entries, s.query)
+	if s.restrict.only {
+		s.filtered = s.restrict.keep(s.filtered)
+	}
+	s.top = 0
+	var restored *content.UnitDef
+	if prevKey != "" {
+		for _, e := range s.filtered {
+			k := e.Key
+			if k == "" && e.Def != nil {
+				k = content.CanonicalKey(e.Def.UnitName)
+			}
+			if k == prevKey {
+				restored = e.Def
+				break
+			}
+		}
+	}
+	if restored == nil && len(s.filtered) > 0 {
+		restored = s.filtered[0].Def
+	}
+	s.selectUnit(restored)
+	if restored != nil && restored == byKey[prevKey] {
+		s.weapon = prevWeapon
+		s.speed, s.severity, s.power, s.animationPaused = prevSpeed, prevSeverity, prevPower, prevPaused
+		s.model.severity, s.model.power = unitViewerSeverities[s.severity], s.power
+		s.model.setSpeed(unitViewerSpeeds[s.speed])
+		s.chooseAnimation(prevAction)
+		s.animationPaused = prevPaused
+	}
+	s.refreshLists()
+	s.revealSelection()
+	s.refreshControls()
+}
+
+func (s *toolsScreen) unitScriptWarnings(def *content.UnitDef) []string {
+	if s == nil || def == nil || len(s.warnings) == 0 {
+		return nil
+	}
+	provPath := strings.ToLower(strings.TrimSpace(def.ScriptProvenance.LogicalPath))
+	key := strings.ToLower(content.CanonicalKey(def.UnitName))
+	bosPath := "scripts/" + key + ".bos"
+	cobPath := "scripts/" + key + ".cob"
+	var out []string
+	for _, w := range s.warnings {
+		lw := strings.ToLower(w)
+		if (provPath != "" && strings.Contains(lw, provPath)) ||
+			(key != "" && (strings.Contains(lw, bosPath) || strings.Contains(lw, cobPath))) {
+			out = append(out, w)
+		}
+	}
+	return out
 }
 
 func unitViewerName(def *content.UnitDef) string {

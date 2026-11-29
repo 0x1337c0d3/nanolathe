@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	"github.com/nanolathe-gg/nanolathe/formats"
+	"github.com/nanolathe-gg/nanolathe/formats/luadata"
 	"github.com/nanolathe-gg/nanolathe/vfs"
 )
 
@@ -81,20 +82,34 @@ func CompileBuildMenus(fs vfs.FSOps) (map[string]*BuildMenuPage, error) {
 	if fs == nil {
 		return nil, fmt.Errorf("content: nil VFS")
 	}
-	data, err := fs.ReadFileLimit("gamedata/sidedata.tdf", 1<<20)
-	if err != nil {
-		return nil, fmt.Errorf("content: gamedata/sidedata.tdf: %w", err)
+	chosenPath, info, isLua, found := resolveDualFile(fs, "gamedata/sidedata.lua", "gamedata/sidedata.tdf")
+	if !found {
+		if _, err := fs.Stat("gamedata/sidedata.tdf"); err != nil {
+			return nil, fmt.Errorf("content: gamedata/sidedata.tdf: %w", err)
+		}
+		return nil, fmt.Errorf("content: gamedata/sidedata.tdf: %w", vfs.ErrNotFound)
 	}
-	prov := Provenance{}
-	if info, statErr := fs.Stat("gamedata/sidedata.tdf"); statErr == nil {
-		prov = ProvenanceFrom(info)
-	}
-	doc, err := formats.ParseTDF(data)
-	if err != nil {
-		return nil, formats.WithTDFContext(fs, err, "gamedata/sidedata.tdf")
-	}
+	prov := ProvenanceFrom(info)
 	pages := make(map[string]*BuildMenuPage)
-	compileCanBuild(doc.Root.Section("CANBUILD"), prov, pages)
+	if isLua {
+		root, err := evalLuaTable(fs, chosenPath, defaultLuaEvalOptions())
+		if err != nil {
+			return nil, err
+		}
+		if err := compileLuaCanBuild(fs, root, chosenPath, prov, pages); err != nil {
+			return nil, err
+		}
+	} else {
+		data, err := fs.ReadFileLimit(chosenPath, 1<<20)
+		if err != nil {
+			return nil, fmt.Errorf("content: gamedata/sidedata.tdf: %w", err)
+		}
+		doc, err := formats.ParseTDF(data)
+		if err != nil {
+			return nil, formats.WithTDFContext(fs, err, chosenPath)
+		}
+		compileCanBuild(doc.Root.Section("CANBUILD"), prov, pages)
+	}
 	// Faction declarations add their own builders' pages beside the base
 	// game's (docs/DESIGN_MODS_MUTATORS.md §5.8).
 	factions, err := DiscoverFactions(fs)
@@ -102,15 +117,31 @@ func CompileBuildMenus(fs vfs.FSOps) (map[string]*BuildMenuPage, error) {
 		return nil, err
 	}
 	for _, f := range factions {
-		fdoc, fprov, ok, err := factionFragment(fs, f, factionSides, 1<<20)
-		if err != nil {
-			return nil, err
-		}
-		if !ok {
+		fpath, finfo, fLua, fFound := resolveDualFile(fs, f.Dir+"/"+factionSidesLua, f.Dir+"/"+factionSides)
+		if !fFound {
 			continue
 		}
+		fprov := ProvenanceFrom(finfo)
 		own := make(map[string]*BuildMenuPage)
-		compileCanBuild(fdoc.Root.Section("CANBUILD"), fprov, own)
+		if fLua {
+			froot, err := evalLuaTable(fs, fpath, defaultLuaEvalOptions())
+			if err != nil {
+				return nil, err
+			}
+			if err := compileLuaCanBuild(fs, froot, fpath, fprov, own); err != nil {
+				return nil, err
+			}
+		} else {
+			fdoc, tdProv, ok, err := factionFragment(fs, f, factionSides, 1<<20)
+			if err != nil {
+				return nil, err
+			}
+			if !ok {
+				continue
+			}
+			fprov = tdProv
+			compileCanBuild(fdoc.Root.Section("CANBUILD"), fprov, own)
+		}
 		for _, key := range sortedBuildMenuKeys(own) {
 			if prior, exists := pages[key]; exists {
 				return nil, factionDuplicate("build menu", own[key].Builder, fprov.LogicalPath, prior.Provenance)
@@ -119,6 +150,69 @@ func CompileBuildMenus(fs vfs.FSOps) (map[string]*BuildMenuPage, error) {
 		}
 	}
 	return pages, nil
+}
+
+func compileLuaCanBuild(fs vfs.FSOps, root *luadata.Table, logicalPath string, prov Provenance, pages map[string]*BuildMenuPage) error {
+	cbEntry, ok := lookupLuaField(root, "canbuild")
+	if !ok || cbEntry.Value.IsNil() {
+		return nil
+	}
+	cbTbl, isTbl := cbEntry.Value.AsTable()
+	if !isTbl {
+		return luaTableContext(fs, root, &luadata.Error{
+			Kind:        luadata.ErrType,
+			LogicalPath: logicalPath,
+			Line:        cbEntry.Line,
+			Column:      cbEntry.Column,
+			Msg:         fmt.Sprintf("field %q must be a table, got %s", "canbuild", cbEntry.Value.Kind()),
+		}, logicalPath)
+	}
+	for _, e := range cbTbl.Entries() {
+		if e.Value.IsNil() {
+			continue
+		}
+		name := trimTDFSemantic(e.Key.String())
+		if e.Key.Kind() != luadata.KindString || name == "" {
+			continue
+		}
+		btnTbl, isTbl := e.Value.AsTable()
+		if !isTbl {
+			return luaTableContext(fs, cbTbl, &luadata.Error{
+				Kind:        luadata.ErrType,
+				LogicalPath: logicalPath,
+				Line:        e.Line,
+				Column:      e.Column,
+				Msg:         fmt.Sprintf("canbuild[%q] must be a table, got %s", name, e.Value.Kind()),
+			}, logicalPath)
+		}
+		page := &BuildMenuPage{
+			DefinitionHeader: DefinitionHeader{
+				CanonicalKey: CanonicalKey(name),
+				Provenance:   prov,
+			},
+			Builder: name,
+		}
+		for _, item := range btnTbl.IPairs() {
+			btn, isStr := item.Value.AsString()
+			if !isStr {
+				return luaTableContext(fs, btnTbl, &luadata.Error{
+					Kind:        luadata.ErrType,
+					LogicalPath: logicalPath,
+					Line:        item.Line,
+					Column:      item.Column,
+					Msg:         fmt.Sprintf("canbuild[%q] item #%s must be a string, got %s", name, item.Key.String(), item.Value.Kind()),
+				}, logicalPath)
+			}
+			if trimTDFSemantic(btn) == "" {
+				continue
+			}
+			page.Buttons = append(page.Buttons, btn)
+		}
+		page.BaseButtonCount = len(page.Buttons)
+		hashBuildMenu(page)
+		pages[page.CanonicalKey] = page
+	}
+	return nil
 }
 
 // compileCanBuild compiles the builder pages of one [CANBUILD] section into

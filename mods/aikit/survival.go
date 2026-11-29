@@ -1,12 +1,14 @@
 package aikit
 
 import (
+	"fmt"
 	"maps"
 
 	"github.com/nanolathe-gg/nanolathe/internal/ai"
 	"github.com/nanolathe-gg/nanolathe/internal/aikit"
 	"github.com/nanolathe-gg/nanolathe/internal/aikit/brains/survival"
 	"github.com/nanolathe-gg/nanolathe/internal/aikit/core"
+	"github.com/nanolathe-gg/nanolathe/internal/content"
 )
 
 // A Survival battle's computer buddies (docs/DESIGN_SURVIVAL.md "Computer
@@ -31,27 +33,15 @@ import (
 // warnings already tell the survival layer where each wave comes from.
 // Nor the skirmish's walls: the survival layer plans its own segments, and
 // no wave stands behind a wall to break.
-var survivalDefaults = map[string]string{
-	"def_plan":    "0",
-	"w_scout":     "0",
-	"tech_time":   "8",
-	"tech_income": "60",
-	"w_tech":      "100",
-	"w_cons":      "120",
-	"w_assist":    "70",
-	"v_ref":       "350",
-	"open_army":   "3",
-	"wide_base":   "0",
-	"style":       "balanced",
-	"personality": "off",
-	"raid":        "0",
-	"harass":      "0",
-	"probe":       "0",
-	"tour":        "0",
-	"warn":        "0",
-	"radar_home":  "0",
-	"wall_build":  "0",
-	"walls":       "0",
+
+func survivalDefaultsMap(cfg *content.ModernAIConfig) map[string]string {
+	cfg = configOrStock(cfg)
+	out := make(map[string]string, len(cfg.Survival.Defaults))
+	for i := range cfg.Survival.Defaults {
+		kv := &cfg.Survival.Defaults[i]
+		out[kv.Key] = kv.Value
+	}
+	return out
 }
 
 // survivalPlay reports whether manager m's controller plays the survival
@@ -60,7 +50,7 @@ func survivalPlay(m *ai.Manager) (map[string]string, bool) {
 	if m == nil || !m.Survival.ComputerSurvivor(m.Player) {
 		return nil, false
 	}
-	kv, err := ValidateParamsText(m.ControllerParams)
+	kv, err := ValidateParamsTextWithConfig(catalogModernAI(m), m.ControllerParams)
 	if err != nil {
 		kv = nil
 	}
@@ -72,31 +62,39 @@ func survivalPlay(m *ai.Manager) (map[string]string, bool) {
 
 // newSurvivalHost builds a computer survivor's controller.
 func newSurvivalHost(m *ai.Manager, configured map[string]string) *aikit.Host {
-	return aikit.NewHost(m, survivalBrain(m.Survival, m.Player, configured), personaFor(m))
+	return aikit.NewHost(m, survivalBrainWithConfig(catalogModernAI(m), m.Survival, m.Player, configured), personaFor(m))
 }
 
-// survivalBrain composes the survival brain for player from the scenario
-// and the configured parameters over the survival defaults.
-func survivalBrain(info *ai.SurvivalInfo, player uint8, configured map[string]string) *core.Brain {
-	kv := survivalParams(configured)
-	ut, err := NewUtilTac(kv)
-	if err != nil {
-		ut, _ = NewUtilTac(survivalDefaults)
+// survivalBrainWithConfig composes the survival brain for player from the
+// scenario and the configured parameters over the survival defaults.
+func survivalBrainWithConfig(cfg *content.ModernAIConfig, info *ai.SurvivalInfo, player uint8, configured map[string]string) *core.Brain {
+	kv := survivalParamsWithConfig(cfg, configured)
+	ut, err := NewUtilTacWithConfig(cfg, kv)
+	if err != nil || ut.Brain == nil {
+		ut, err = NewUtilTacWithConfig(cfg, survivalDefaultsMap(cfg))
+		if err != nil || ut.Brain == nil {
+			cfg = nil
+			kv = survivalDefaultsMap(nil)
+			ut, err = NewUtilTacWithConfig(nil, kv)
+			if err != nil || ut.Brain == nil {
+				panic(fmt.Sprintf("aikit: stock survival brain construction failed: %v", err))
+			}
+		}
 	}
-	sp, err := survival.ParamsFrom(kv)
+	sp, err := survival.ParamsFromWithConfig(cfg, kv)
 	if err != nil {
-		sp = survival.DefaultParams()
+		sp = survival.DefaultParamsWithConfig(cfg)
 	}
 	sc := survival.Scenario{CentreX: info.CentreX, CentreZ: info.CentreZ, Me: player, Feed: &survivalFeed{info: info}}
 	sc.Team = append(sc.Team, info.Team...)
 	sc.Computer = append(sc.Computer, info.Computer...)
 	sc.Starts = append(sc.Starts, info.Starts...)
 	br := ut.Brain
-	return survival.New(sc, sp, survival.Layers{Strategy: br.Strategy, Economy: br.Economy, Army: br.Army, Production: br.Prod})
+	return survival.NewWithConfig(cfg, sc, sp, survival.Layers{Strategy: br.Strategy, Economy: br.Economy, Army: br.Army, Production: br.Prod})
 }
 
-func survivalParams(configured map[string]string) map[string]string {
-	kv := maps.Clone(survivalDefaults)
+func survivalParamsWithConfig(cfg *content.ModernAIConfig, configured map[string]string) map[string]string {
+	kv := survivalDefaultsMap(cfg)
 	maps.Copy(kv, configured)
 	return kv
 }

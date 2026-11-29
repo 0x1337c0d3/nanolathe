@@ -3,6 +3,7 @@ package utility
 import (
 	"github.com/nanolathe-gg/nanolathe/internal/aikit"
 	"github.com/nanolathe-gg/nanolathe/internal/aikit/core"
+	"github.com/nanolathe-gg/nanolathe/internal/content"
 )
 
 // The front rules: tower pacing, mix and siting toward human play. They
@@ -76,10 +77,9 @@ func (pl *defPlan) setupFront(s *shared, b *core.Board) {
 	}
 }
 
-// frontBase is the ground budget's base share of income (permille, before
-// wScale and the other terms) under the front rules.
-func frontBase(t int64) int64 {
-	return lin(t, 3*1800+900, 6*1800)*frontEarly/one + lin(t, 20*1800, 30*1800)*frontLate/one
+func frontBaseWith(cfg *content.ModernAIConfig, t int64) int64 {
+	df := &cfg.Utility.DefenseFront
+	return lin(t, 3*1800+900, 6*1800)*df.FrontEarly/one + lin(t, 20*1800, 30*1800)*df.FrontLate/one
 }
 
 // mixOf is the mix term of product p in class cl for the builder the
@@ -105,7 +105,8 @@ func (pl *defPlan) missileMix() int64 {
 	if pl.mixG == 0 {
 		return 0
 	}
-	return lin(int64(pl.mixD)*one/int64(pl.mixG), frontMixLo, frontMixHi)
+	df := &pl.cfg().Utility.DefenseFront
+	return lin(int64(pl.mixD)*one/int64(pl.mixG), df.FrontMixLo, df.FrontMixHi)
 }
 
 // comLeaves reports whether the commander leaves ground towers to the

@@ -41,7 +41,8 @@ less than 180 degrees. Verify side/rear acquisition, signed angle wrap and the
 path between poses, including pitch and full recoil clearance.
 
 Aircraft, fixed guns and other exceptions require the actual weapon family and
-chassis turning behavior. Read the existing FBI/weapon/script setup and the
+chassis turning behavior. Read the existing unit definition (Lua/FBI), weapon,
+and script setup and the
 owning [weapon](../../../../docs/DESIGN_WEAPONS_PROJECTILES.md) and
 [movement](../../../../docs/DESIGN_MOVEMENT_PATH.md) contracts. Do not add an
 invisible omnidirectional turret merely to satisfy exporter roles, clamp a visual
@@ -49,7 +50,7 @@ gun while admitting backward shots, or assume a rejected aim turns the chassis.
 
 The current exporter requires separate globally aligned yaw → pitch → muzzle
 descendants and a primary weapon role set. A unit outside that template may need
-its existing authored COB integration or separately scoped exporter support.
+its existing authored BOS/COB integration or separately scoped exporter support.
 Document the gap; do not pretend the ground-vehicle template covers it.
 
 Pitch bounds are signed callback degrees containing rest zero; positive means

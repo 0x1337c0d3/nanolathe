@@ -1,11 +1,14 @@
 package main
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"strings"
+	"sync"
 	"time"
 
+	"github.com/nanolathe-gg/nanolathe/formats/luadata"
 	"github.com/nanolathe-gg/nanolathe/internal/addonlibrary"
 	"github.com/nanolathe-gg/nanolathe/internal/client"
 	"github.com/nanolathe-gg/nanolathe/internal/community"
@@ -116,6 +119,27 @@ type contentSet struct {
 	// mod (--mod-config on a manual stack). It is offered once
 	// (docs/DESIGN_MODS_MUTATORS.md §4.3); a mod carries its own in mod.
 	profileControls string
+
+	modernAI     *content.ModernAIConfig
+	modernAIOnce sync.Once
+}
+
+func (c *contentSet) modernAIConfig() *content.ModernAIConfig {
+	if c == nil {
+		return nil
+	}
+	if c.modernAI != nil {
+		return c.modernAI
+	}
+	if c.fs != nil {
+		c.modernAIOnce.Do(func() {
+			if cfg, err := content.CompileModernAI(c.fs); err == nil {
+				c.modernAI = cfg
+			}
+		})
+		return c.modernAI
+	}
+	return nil
 }
 
 // buildMenuPageSize is the running content's build page lock: a mounted
@@ -325,12 +349,26 @@ func mountContent(opts Options, baseRoots []string, selection modSelection) (*co
 	}
 
 	// One required product proves the mount produced game data rather than an
-	// empty directory. MOVEINFO.TDF and SIDEDATA.TDF are the hard requirements
-	// [02 §1]; GAMEDATA.TDF is not — it does not exist in a real install
-	// (docs/SPEC_CONFLICTS.md SC2). The probe goes through the config's view,
-	// so a content set that ships `gamedata` under another name satisfies it.
-	for _, required := range []string{"gamedata/moveinfo.tdf", "gamedata/sidedata.tdf"} {
-		if _, err := set.fs.Stat(required); err != nil {
+	// empty directory. MOVEINFO (.lua or .tdf) and SIDEDATA (.lua or .tdf) are
+	// the hard requirements [02 §1]; GAMEDATA.TDF is not — it does not exist in
+	// a real install (docs/SPEC_CONFLICTS.md SC2). The probe goes through the
+	// config's view, so a content set that ships `gamedata` under another name
+	// satisfies it.
+	for _, required := range []struct {
+		logical    string
+		candidates []string
+	}{
+		{logical: "gamedata/moveinfo.lua or gamedata/moveinfo.tdf", candidates: []string{"gamedata/moveinfo.lua", "gamedata/moveinfo.tdf"}},
+		{logical: "gamedata/sidedata.lua or gamedata/sidedata.tdf", candidates: []string{"gamedata/sidedata.lua", "gamedata/sidedata.tdf"}},
+	} {
+		found := false
+		for _, candidate := range required.candidates {
+			if info, err := set.fs.Stat(candidate); err == nil && !info.IsDir {
+				found = true
+				break
+			}
+		}
+		if !found {
 			// The providers are listed before the close, which empties the
 			// mount: listed after it, every such failure read "[none]"
 			// (issue #186).
@@ -338,7 +376,7 @@ func mountContent(opts Options, baseRoots []string, selection modSelection) (*co
 			set.Close()
 			return nil, &missingProductError{
 				what:      "required content is missing",
-				logical:   required,
+				logical:   required.logical,
 				providers: providers,
 				expected:  "a mounted archive or loose file supplying it",
 			}
@@ -353,6 +391,13 @@ func mountContent(opts Options, baseRoots []string, selection modSelection) (*co
 		return nil, fmt.Errorf("nanolathe: loading default GUI translation table: %w", err)
 	}
 	set.translations = translations
+
+	modernAI, err := content.CompileModernAI(set.fs)
+	if err != nil {
+		set.Close()
+		return nil, err
+	}
+	set.modernAI = modernAI
 
 	// The modern renderer's material annotation is authored presentation data
 	// (docs/DESIGN_GPU_RENDERER.md §29.1). An install may replace the embedded
@@ -449,6 +494,36 @@ func (c *contentSet) loadGUI(name string) (*gui.Window, error) {
 		return nil, fmt.Errorf("nanolathe: GUI load: no mounted content")
 	}
 	return gui.LoadWithTranslation(c.fs, name, c.translations)
+}
+
+func sidedataLogicalPath(fs vfs.FSOps, err error) string {
+	if err != nil {
+		var luaErr *luadata.Error
+		if errors.As(err, &luaErr) && luaErr.LogicalPath != "" {
+			return luaErr.LogicalPath
+		}
+		if strings.Contains(err.Error(), "gamedata/sidedata.lua") {
+			return "gamedata/sidedata.lua"
+		}
+	}
+	if fs != nil {
+		luaInfo, luaErr := fs.Stat("gamedata/sidedata.lua")
+		tdfInfo, tdfErr := fs.Stat("gamedata/sidedata.tdf")
+		hasLua := luaErr == nil && !luaInfo.IsDir
+		hasTDF := tdfErr == nil && !tdfInfo.IsDir
+		if hasLua && (!hasTDF ||
+			luaInfo.Source.Priority > tdfInfo.Source.Priority ||
+			(luaInfo.Source.Priority == tdfInfo.Source.Priority && luaInfo.Source.MountOrder >= tdfInfo.Source.MountOrder)) {
+			return "gamedata/sidedata.lua"
+		}
+		if hasTDF {
+			return "gamedata/sidedata.tdf"
+		}
+		if hasLua {
+			return "gamedata/sidedata.lua"
+		}
+	}
+	return "gamedata/sidedata.tdf"
 }
 
 // remasterPriority is the legacy minimum override priority. mountRemaster

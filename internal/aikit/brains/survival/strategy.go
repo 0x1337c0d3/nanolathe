@@ -157,8 +157,9 @@ func (st *state) observeHistory(b *core.Board) {
 // already standing or framed there, and derives the sector's weight.
 func (st *state) observeSectors(b *core.Board) {
 	o := b.O
+	hRoom := st.config().Survival.Constants.HumanRoom
 	for s := range st.radius {
-		st.radius[s] = humanRoom
+		st.radius[s] = hRoom
 		st.have[s], st.towers[s], st.walls[s], st.aaTowers[s] = 0, 0, 0, 0
 	}
 	for i := range o.Own {

@@ -1835,6 +1835,36 @@ shade flags alongside its animation state, position and angles. The reader
 restores those flags with positive polarity; serialization has no caller-owned
 scratch argument or replacement flag defaults `[08 R-SAVE-02 §9]`.
 
+**Native BOS authoring and in-engine compilation (`internal/cob/bos`).**
+`internal/cob/bos` provides an integer-deterministic BOS compiler and COB
+decompiler with zero `float64` arithmetic or non-deterministic map iteration:
+- *Preprocessing (`#define`, `#undef`, `#ifdef`, `#ifndef`, `#if`, `#elif`,
+  `#else`, `#endif`, `#include`).* Macros and angle/linear unit expressions
+  (`<deg>`, `[dist]`) evaluate with fixed-point integer scaling. Missing
+  `"sfxtype.h"` or `"exptype.h"` includes fall back to embedded virtual headers
+  derived from `research/formats/cob.md` when not shadowed by the mounted VFS.
+- *VFS `.bos` vs `.cob` precedence and dependency tracking.* `ResolveUnitScript`
+  prefers `.bos` over `.cob` on `"directory"` providers (preserving hot-reload of
+  edited scripts) and prefers `.cob` over `.bos` on `"hpi"` providers (keeping
+  retail archive bytecode precedence). `content.LoadUnitScript(fs, unitName)`
+  returns `(prog *cob.Program, prov vfs.Provenance, deps []string, found bool, err error)`,
+  compiling `.bos` via `bos.CompileWithDeps` (which returns
+  `(*cob.Program, []byte, []string, error)` with canonical COB v4 bytes parsed
+  through `cob.Load`), and `sim_inputs.go` freezes the returned `deps` slice
+  (the script path plus `#include` dependencies) into provenance.
+- *Precompiled program requirement in `cob.BindStrict`.* `cob.BindStrict`
+  (`internal/cob/binding.go`) is the mode-independent production COB binder used
+  across all gameplay modes (not a `Strict 3.1` guard). Because `internal/cob`
+  does not invoke `internal/cob/bos` directly, `bindStrict` rejects
+  `req.Program == nil` when `ScriptPath` ends in `.bos` (`BindingMalformedCOB`);
+  `content.LoadUnitScript` and `internal/units` compile directory `.bos` scripts
+  into `req.Program` before calling `BindStrict` in every gameplay mode
+  (including `Strict 3.1`).
+- *Structured diagnostics (`*bos.Error`).* Parse, preprocess, and codegen
+  failures carry the logical path, providers searched (falling back to
+  `ProviderIDs()` on include lookups), 1-based line and column, and offending
+  source line without misreporting broken `.bos` sources as missing scripts.
+
 ### 2.4 `internal/model`
 
 `Piece` is one compiled 3DO object: name, parent, children, the authored parent

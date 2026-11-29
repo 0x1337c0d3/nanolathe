@@ -500,7 +500,6 @@ var mapRangeExceptions = map[string]string{
 	"internal/construction/placement.go *Service.SnapshotLinks 25a0e243eae77988d06fc0ea4c7529adb42fc0c4bc4a0a0b640eee53edbee946":   "gathers records and sorts product then builder before returning",
 	"internal/session/ai_entry.go initializeBattleAI ccc09334e9842e8b751ea2fb6be83c568675169ad3be0e46d82e3aa365396b71":             "gathers catalog keys and sorts them before strategic initialization",
 	"internal/session/mission.go pruneRestrictedBuildMenus 7e59e489ce3fe77412e3b63fa6daf9a84cea740f31e48ffa7cc12a8ce2812e4f":       "gathers builder keys and sorts them before rewriting the catalog",
-	"internal/aikit/brains/utility/params.go ParseParams 05169ff4b658fc9b5db5f74110b55fdb14e68b2d1a5750d874b6fccd484c4cd0":         "gathers the override names and sorts them before any is applied; it runs when a brain is built from a player spec, never in a think",
 }
 
 // mapFunctionHashes bind the enclosing operation as well as its individual
@@ -526,17 +525,19 @@ var mapFunctionHashes = map[string]string{
 	"internal/ai/manager.go *Manager.EnsureStrategicInitialized": "cba316ea4945f9095fea37a058826bc5f346f0451711b017b426d5ce2eefa660",
 	"internal/ai/profile.go cloneWeightTable":                    "c24030e7c8fcd13b14aeae9ef333f94c571fd0b0b98e59b14a3d7db12c86636e",
 	"internal/ai/profile.go *Profile.Difficulties":               "6ebccbe5fdec25f142139476db16d2e8dc5a6ca6df55bbfbf4a21842b8fc10bd",
-	"internal/ai/profile.go LoadProfile":                         "119b5500c827867e150450327bd13e543b91f5a0711b8b9df6f7a4eb7fc4708f",
+	// Re-audited: LoadProfile delegates dual-format ai/*.lua / ai/*.txt loading to
+	// content.LoadAIProfileFromFS. All five map ranges are unchanged (independent
+	// per-key copies and sorted fallback candidate selection) (I1).
+	"internal/ai/profile.go LoadProfile":                         "a499b9b80e694318e96720a2bff9873daa434e1a6e7648196d32a73e5fcd6559",
 	"internal/ai/strategic.go *Strategic.InitClassVectors":       "22eab29d4bc94cc0442920275dd3e5613c324a5349d32f9880093cf0b854f64f",
 	"internal/ai/strategic.go *Strategic.refreshCountsAndCenter": "27025603520a216e18ea26c811992220b05173da9fe49ce7ec544913f7eb2b40",
 	// Re-audited after stored predicates and query/coefficient precision fixes [08 R-P0-05 §5].
 	// All map ranges only collect a key union; its sorted slice still drives
 	// every class-vector calculation and write (I1).
 	"internal/ai/strategic.go *Strategic.recomputeClassVectors": "fc4ad28301055ae7a07a283a792f413f30a347d25fe8b4c1d8ed729227f4841e",
-	// Re-audited: the piece link now uses retail's slot pass and records link
-	// notes [04 R-COB-01 §4]. The two port-install ranges are unchanged and
-	// still only install handlers by key (I1).
-	"internal/cob/binding.go bindStrict":                        "2a947c14c9ce75fbb8f23deb6f8a48e76b8bea4f9a0fa9db524c66b0742b48f4",
+	// Re-audited: bindStrict now rejects uncompiled .bos paths when Program is nil.
+	// The two port-install ranges are unchanged and still only install handlers by key (I1).
+	"internal/cob/binding.go bindStrict":                        "3a9b9d3a3e6964669412131b2a1acbb9736c86326ecc1a35f11dd6464944823d",
 	"internal/construction/placement.go *Service.BuilderLinks":  "ab64326b5234a8e82416673727052e72d47df694047af752dba5b34341f3c0bf",
 	"internal/construction/placement.go *Service.SnapshotLinks": "c001891b664d5693829dc524e5c7bad19b8a14c4341d396557013d6a5c1b40ca",
 	// Re-audited: rebuilds retain the key/value buffers and clear old pointer
@@ -558,11 +559,10 @@ var mapFunctionHashes = map[string]string{
 	// slice walk in its own order, and no map-order-dependent decisions were
 	// added.
 	"internal/session/mission.go pruneRestrictedBuildMenus": "166474bda03242d6710515c18671e3b6da60c12176c40c6a7ac2006e535151b4",
-	// A Modern AI brain's parameter overrides, applied in sorted name order
-	// when the brain is built; a think never reaches it (I1).
-	"internal/aikit/brains/utility/params.go ParseParams":         "4e69b3d510bbaf5e0ae6ad1d6ef0e39443eae75eda7d248adc2a29c386de3e19",
-	"internal/units/cob_binding.go bindUnitPortHandlers":          "31dfa18e2683e5bec165669f55e4f5dad260588513831504622f3b1596ba5548",
-	"internal/units/cob_binding.go bindCOBWithPortsAndVisibility": "d1d6860864e573f34a1a654d7776da50141e3717b53f603b93b97e5447d26e6f",
+	"internal/units/cob_binding.go bindUnitPortHandlers":    "31dfa18e2683e5bec165669f55e4f5dad260588513831504622f3b1596ba5548",
+	// Re-audited: bindCOBWithPortsAndVisibility uses def.ScriptProvenance.LogicalPath
+	// when non-empty. The portHandlers map range is unchanged and installs by key only (I1).
+	"internal/units/cob_binding.go bindCOBWithPortsAndVisibility": "ca21704103ceea887099afe2ba1d048bbfd0693ff49d2b477981dc33622e9511",
 }
 
 func checkAuthoritativeTypedMapRanges(t *testing.T) {

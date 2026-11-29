@@ -123,8 +123,9 @@ func (e *Economy) serviceCloak(b *core.Board, limit int) int {
 	if len(st.order) == 0 {
 		return 0
 	}
-	reserve := int64(o.Energy.Cap) / cloakReserveDiv
-	budget := max64(0, int64(o.Energy.Income)-int64(o.Energy.Expense)+paid) + max64(0, int64(o.Energy.Stock)-reserve)/cloakRunway
+	cc := &s.config().Utility.Cloak
+	reserve := int64(o.Energy.Cap) / cc.ReserveDiv
+	budget := max64(0, int64(o.Energy.Income)-int64(o.Energy.Expense)+paid) + max64(0, int64(o.Energy.Stock)-reserve)/cc.Runway
 	var spent int64
 	tick := b.Tick
 	st.on, st.off = st.on[:0], st.off[:0]
@@ -140,9 +141,9 @@ func (e *Economy) serviceCloak(b *core.Board, limit int) int {
 		if !u.Cloaked {
 			need = cost * 3 / 2
 		}
-		reason := u.Info.Def.InitCloaked || (m.threat != 0 && tick-m.threat <= cloakHold)
+		reason := u.Info.Def.InitCloaked || (m.threat != 0 && tick-m.threat <= uint32(cc.Hold))
 		want := reason && spent+need <= budget
-		if want != u.Cloaked && m.toggled != 0 && tick-m.toggled < cloakDwell {
+		if want != u.Cloaked && m.toggled != 0 && tick-m.toggled < uint32(cc.Dwell) {
 			want = u.Cloaked // switched lately: it stays as it is a little longer
 		}
 		if want {

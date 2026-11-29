@@ -52,6 +52,9 @@ func composeCheckpointSimBenchBattle(request FreshBattleRequest) (FreshBattle, e
 		Policies: session.MatchPolicies{Revision: 1, Scheduling: 1, Pacing: 1, Drop: 1, Audience: 1,
 			RejoinGraceMilliseconds: 90000},
 	}
+	if catalog != nil && catalog.ModernAI != nil && !catalog.ModernAI.IsStockDefault() {
+		room.ModernAI = catalog.ModernAI.Clone()
+	}
 	for i := range room.Participants[simBenchHumanSlot] {
 		room.Participants[simBenchHumanSlot][i] = 1
 	}

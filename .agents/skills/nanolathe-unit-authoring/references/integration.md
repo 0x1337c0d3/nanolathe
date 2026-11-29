@@ -8,10 +8,12 @@ is no extra art-approval gate in this skill.
 ## Reuse the actual content pipeline
 
 Locate the named content worktree and inspect its status before changes. Check
-the requested unit's identifiers, piece ABI, FBI, weapons, effects, sound
-references, menus, portraits and packaging scripts. Preserve unrelated units
-and behavior. If the worktree is foreign and dirty, leave those changes alone
-and use the repository's worktree/coordination rules.
+the requested unit's identifiers, piece ABI, unit definition (`units/<unit>.lua`
+or `.fbi`), weapons (`weapons/<file>.lua` or `.tdf`), scripts (`scripts/<unit>.bos`
+or `.cob`), effects, sound references, menus, portraits and packaging scripts
+(or `tools/convert-content` when converting legacy TDF/FBI/COB sources). Preserve
+unrelated units and behavior. If the worktree is foreign and dirty, leave those
+changes alone and use the repository's worktree/coordination rules.
 
 The existing Human pilot may have `probes/human-units/blender-package`,
 `blender-pilot-run`, `blender-unitpics`, `check` and `rigid-preview`. These are
@@ -48,8 +50,14 @@ Inspect the actual outputs and `engine-report.json`, not merely exit status:
 - `objects3d/<unit>.3do`: expected piece tree, face counts and selection plate.
 - `textures/<unit>.gaf`: every ordinary reference resolves, correct orientation
   and palette, no accidental transparent/key pixels or emitted `colorsmd` entry.
-- `scripts/<unit>.cob`, `source/<unit>.bos`: piece names/indices match, firing
-  queries return correct origins, and existing custom responsibilities survive.
+- `scripts/<unit>.bos`, `scripts/<unit>.cob` / `source/<unit>.bos`: piece
+  names/indices match, firing queries return correct origins, and existing
+  custom responsibilities survive. On directory mounts (`--root` / local mod
+  folders), `scripts/<unit>.bos` is preferred over `.cob` and compiled in-engine
+  (with virtual `"sfxtype.h"`/`"exptype.h"` fallbacks) across every gameplay
+  mode including `Strict 3.1`; keep `.cob` up to date only when targeting `.hpi`
+  archives (where `.cob` takes precedence over `.bos` within the same archive)
+  or external legacy tools.
 - `<unit>.rigid.json` and report: native decode, pose agreement and applicable
   aim/recoil/walk callback checks pass. Understand each warning; no claim of
   mechanical collision clearance follows from a transform comparison.
@@ -68,8 +76,11 @@ installation or publish globally as part of a local test.
 Check the affected contracts with existing probes before inventing another test
 harness. For an armed ground unit, the useful checks are:
 
-1. Catalog/texture/COB load, intended build menu and portrait; factory construction
-   and exit where applicable; rest scale, facing, footprint and ground contact.
+1. Catalog/texture/script load (`.lua`/`.fbi` and `.bos`/`.cob`), intended
+   build menu and portrait; factory construction and exit where applicable; rest
+   scale, facing, footprint and ground contact. For fast local iteration, use
+   Unit Viewer's **Reload Content** button (`Ctrl+R` / `F5`) while offline to
+   hot-reload `.lua` and `.bos` edits without restarting `--root` mounts.
 2. Movement, turns, start/stop, weapon aiming in front/side/rear and while moving;
    pitch/recoil clearance, muzzle origin, shot direction and visible recoil/return.
 3. Repeated targets/shots, interruption/target loss and ready-to-fire timing;

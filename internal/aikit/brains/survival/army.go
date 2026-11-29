@@ -47,20 +47,17 @@ func (a *Army) Plan(b *core.Board) {
 	b.HomeX, b.HomeZ, b.EnemyX, b.EnemyZ, b.EnemyKnown = hx, hz, ex, ez, known
 }
 
-// armyReach is how far beyond the survivor's outermost building the army's
-// picture reaches.
-const armyReach = 1400
-
 // near is the observation the army sees: this think's, with the enemy
 // contacts and memories beyond the team's ground left out.
 func (a *Army) near(b *core.Board) *aikit.Obs {
 	st := a.st
+	c := &st.config().Survival.Constants
 	o := b.O
-	r := int64(humanRoom)
+	r := int64(c.HumanRoom)
 	for s := range st.radius {
 		r = max(r, int64(st.radius[s]))
 	}
-	r += armyReach
+	r += c.ArmyReach
 	r2 := r * r
 	v := &a.view
 	enemy, memory := v.Enemy[:0], v.Memory[:0]

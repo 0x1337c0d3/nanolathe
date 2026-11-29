@@ -73,7 +73,7 @@ func (pr *Production) commandAssists(b *core.Board, budget int) int {
 		if m.def != u.Info || m.gen != u.Gen {
 			*m = assistMem{def: u.Info, gen: u.Gen}
 		}
-		if u.Order != aikit.OrderIdle && m.tick != 0 && (s.tick-m.tick < reassessTicks || pr.helping(b, m)) {
+		if u.Order != aikit.OrderIdle && m.tick != 0 && (s.tick-m.tick < uint32(s.config().Utility.Economy.ReassessTicks) || pr.helping(b, m)) {
 			continue
 		}
 		f, frame := pr.assistTarget(b, u, m)

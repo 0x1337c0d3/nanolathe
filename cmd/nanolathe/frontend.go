@@ -140,12 +140,13 @@ type gameShell struct {
 	mapLabels []string
 	// mapCensus is the host's account of how maps was built, reported once
 	// at startup (writeFrontendStartupReport).
-	mapCensus   skirmishMapCensus
-	mapRemovals mapRemovalRows
-	mapIdx      int
-	mapReturn   shellMode
-	mapData     map[string]*retailMapData
-	setup       session.SkirmishConfig
+	mapCensus          skirmishMapCensus
+	mapRemovals        mapRemovalRows
+	retailMessageQueue []string
+	mapIdx             int
+	mapReturn          shellMode
+	mapData            map[string]*retailMapData
+	setup              session.SkirmishConfig
 	// savedUnitLimit is the file's own unitLimit, zero when the player chose
 	// none. Settings writes return it unchanged, so neither the default nor a
 	// one-off --unit-limit is ever recorded as the player's choice.
@@ -427,10 +428,10 @@ func newGameShell(opts Options, cs *contentSet) (*gameShell, error) {
 	shell.mapCensus = census
 	sides, err := content.CompileSides(cs.fs)
 	if err != nil {
-		return nil, retailFrontendAssetError(cs, "frontend factions", "gamedata/sidedata.tdf", "authored side definitions", err)
+		return nil, retailFrontendAssetError(cs, "frontend factions", sidedataLogicalPath(cs.fs, err), "authored side definitions", err)
 	}
 	if len(sides) == 0 || len(sides) > 255 {
-		return nil, retailFrontendAssetError(cs, "frontend factions", "gamedata/sidedata.tdf", "1 to 255 authored sides for the button stage byte", fmt.Errorf("side count %d", len(sides)))
+		return nil, retailFrontendAssetError(cs, "frontend factions", sidedataLogicalPath(cs.fs, nil), "1 to 255 authored sides for the button stage byte", fmt.Errorf("side count %d", len(sides)))
 	}
 	shell.sides = sides
 	shell.skirmishSides = len(sides)
@@ -603,6 +604,11 @@ func startWithSavedModFallback[T any](launch, opts Options, cs *contentSet, star
 	writeContentStartupReport(os.Stderr, fresh, time.Since(remountStarted))
 	_ = cs.Close()
 	opts.Root, opts.Roots, opts.ModConfig = fresh.root, fresh.roots, fresh.configPath
+	var aiErr error
+	if opts.AIOverrides, aiErr = resolveStartupAIOverrides(opts, fresh.modernAIConfig()); aiErr != nil {
+		_ = fresh.Close()
+		return zero, nil, aiErr
+	}
 	result, err = start(opts, fresh)
 	if err != nil {
 		_ = fresh.Close()

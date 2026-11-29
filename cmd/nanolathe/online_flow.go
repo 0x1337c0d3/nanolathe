@@ -270,6 +270,9 @@ func (g *gameShell) startOnlineCreate() {
 		}
 		frozen := onlineCreationFrozen(cs, [2]uint32{sim, crt}, mutators, restrictions, records, roomContent)
 		frozen.room.GeneratedMap = cs.generatedRecipeRecord(settings.mapName)
+		if roomCat != nil && roomCat.ModernAI != nil && !roomCat.ModernAI.IsStockDefault() {
+			frozen.room.ModernAI = roomCat.ModernAI.Clone()
+		}
 		base, err := onlineBaseConfig(cs, cat, settings, frozen)
 		if err != nil {
 			return onlineJobResult{err: err}

@@ -7,11 +7,19 @@ import (
 	"github.com/nanolathe-gg/nanolathe/vfs"
 )
 
+type requiredProduct struct {
+	logical    string
+	candidates []string
+}
+
 // requiredProducts are the logical files whose absence stops the desktop
 // command at start-up. The list mirrors openContent in cmd/nanolathe, which
-// owns it: MOVEINFO.TDF and SIDEDATA.TDF are the hard requirements, and
-// GAMEDATA.TDF is not one (docs/SPEC_CONFLICTS.md SC2).
-var requiredProducts = [...]string{"gamedata/moveinfo.tdf", "gamedata/sidedata.tdf"}
+// owns it: MOVEINFO (.lua or .tdf) and SIDEDATA (.lua or .tdf) are the hard
+// requirements, and GAMEDATA.TDF is not one (docs/SPEC_CONFLICTS.md SC2).
+var requiredProducts = [...]requiredProduct{
+	{logical: "gamedata/moveinfo.lua or gamedata/moveinfo.tdf", candidates: []string{"gamedata/moveinfo.lua", "gamedata/moveinfo.tdf"}},
+	{logical: "gamedata/sidedata.lua or gamedata/sidedata.tdf", candidates: []string{"gamedata/sidedata.lua", "gamedata/sidedata.tdf"}},
+}
 
 // WithConfig returns the mod with file's config in place of its own: the
 // content, rules and recommendations of a nanolathe-mod.json named by
@@ -56,8 +64,15 @@ func ContentValidator(baseRoots []string) func(stagedRoot string, meta Metadata)
 		}
 		view := profile.Layout().Apply(fileSystem)
 		for _, required := range requiredProducts {
-			if _, err := view.Stat(required); err != nil {
-				return diagnostic(fmt.Sprintf("mod %s@%s would not start: required content is missing", meta.ID, meta.Version), required, fileSystem.ProviderIDs(), "a mounted archive or loose file supplying it")
+			found := false
+			for _, candidate := range required.candidates {
+				if info, err := view.Stat(candidate); err == nil && !info.IsDir {
+					found = true
+					break
+				}
+			}
+			if !found {
+				return diagnostic(fmt.Sprintf("mod %s@%s would not start: required content is missing", meta.ID, meta.Version), required.logical, fileSystem.ProviderIDs(), "a mounted archive or loose file supplying it")
 			}
 		}
 		if _, err := content.LoadTranslationTable(view, "english"); err != nil {

@@ -1,5 +1,7 @@
 package aikit
 
+import "github.com/nanolathe-gg/nanolathe/internal/content"
+
 // Persona is how a computer player executes, separate from what it decides.
 // Difficulty lives here as human-like limits — how often it looks, how long
 // it takes to react, how many actions it can take and how many operations it
@@ -50,12 +52,38 @@ var (
 
 // PersonaByName resolves a built-in persona.
 func PersonaByName(name string) (Persona, bool) {
-	for _, p := range [...]Persona{PersonaEasy, PersonaMed, PersonaHard, PersonaMax} {
-		if p.Name == name {
-			return p, true
-		}
+	return PersonaForDifficulty(nil, name)
+}
+
+// PersonaForDifficulty resolves a built-in persona from cfg (or the stock
+// default configuration when cfg is nil).
+func PersonaForDifficulty(cfg *content.ModernAIConfig, name string) (Persona, bool) {
+	if cfg == nil {
+		cfg = content.DefaultModernAIConfig()
 	}
-	return Persona{}, false
+	var src content.ModernAIPersona
+	switch name {
+	case "easy":
+		src = cfg.Personas.Easy
+	case "medium":
+		src = cfg.Personas.Medium
+	case "hard":
+		src = cfg.Personas.Hard
+	case "max":
+		src = cfg.Personas.Max
+	default:
+		return Persona{}, false
+	}
+	return Persona{
+		Name:       name,
+		ThinkEvery: src.ThinkEvery,
+		Reaction:   src.Reaction,
+		APM:        src.APM,
+		Burst:      src.Burst,
+		Attention:  src.Attention,
+		Skill:      src.Skill,
+		Ambition:   src.Ambition,
+	}, true
 }
 
 func (p *Persona) normalize() {

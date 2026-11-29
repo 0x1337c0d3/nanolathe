@@ -18,10 +18,15 @@ An art request does not itself require an engine change or release.
   locomotion, weapons, moving joints and details that can become texture paint.
   For unseen surfaces, make restrained art choices consistent with the concept;
   distinguish those choices from established engine behavior.
-- Locate the intended unit/worktree, existing `.blend`, export profile, FBI,
-  weapon definitions, COB/BOS, package/launcher and faction atlas. Honor a named
-  existing unit. Reuse its behavior and integration path unless changes are part
-  of the request; leave unrelated units and dirty concurrent work alone.
+- Locate the intended unit/worktree, existing `.blend`, export profile, unit
+  definition (`units/<unit>.lua` preferred for native authoring, or legacy
+  `.fbi`), weapon definitions (`weapons/<file>.lua` or `.tdf`), scripts
+  (`scripts/<unit>.bos` compiled in-engine on directory mounts, or `.cob`),
+  package/launcher and faction atlas. Honor a named existing unit. Reuse its
+  behavior and integration path unless changes are part of the request; leave
+  unrelated units and dirty concurrent work alone. For migrating legacy retail
+  `.tdf`/`.fbi`/`.cob` content to native Lua/BOS, use `tools/convert-content`
+  (`cmd/nanolathe-convert`).
 - Use the user's quad budget. If none is given, propose a modest budget from the
   unit's size, joints and silhouette; about 400 visible quads is a useful starting
   point for a tank of the current Human concept's complexity, **not an engine
@@ -81,10 +86,23 @@ blender --background --disable-autoexec /path/to/unit.blend --python-exit-code 1
 
 When native files or in-game testing are requested, follow
 [integration and verification](references/integration.md). Use the exporter to
-produce named 3DO pieces, palette-indexed GAF textures and compiled callbacks.
-Check native team-color swapping, hierarchy and animation in the engine, then
-exercise the ordinary build/move/aim/fire/save path appropriate to the unit.
-Keep visual screenshots and performance evidence separate from simulation proof.
+produce named 3DO pieces and palette-indexed GAF textures, alongside native
+`units/<unit>.lua` (`return unit { ... }` or `return { ... }`) + `scripts/<unit>.bos` (or exporter 0.1.2's
+`.fbi` + `.cob`). On directory mounts (such as `--root` or local mod folders),
+Nanolathe loads `.lua` before `.tdf`/`.fbi` and compiles `scripts/<unit>.bos`
+in-engine with built-in virtual `"sfxtype.h"`/`"exptype.h"` fallbacks across
+every gameplay mode including `Strict 3.1` (no external COB compiler needed
+unless packing `.hpi` archives where `.cob` takes precedence over `.bos` within
+the same archive, or targeting external legacy tools).
+
+Iterate rapidly in the offline Unit Viewer or Nanolathe Settings Content card
+using **Reload Content** (`Ctrl+R` / `F5`) to hot-reload `.lua` and `.bos` edits
+in place while keeping `--root` mounts intact; invalid edits roll back cleanly
+with a wrapped diagnostic modal showing logical path, providers searched, line,
+column, and source snippet. Check native team-color swapping, hierarchy and
+animation in the engine, then exercise the ordinary build/move/aim/fire/save
+path appropriate to the unit. Keep visual screenshots and performance evidence
+separate from simulation proof.
 
 Deliver the `.blend`, shared atlas and manifest, profile, applicable native
 outputs, review images, verified face count and a concise statement of what was

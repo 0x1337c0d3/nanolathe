@@ -172,6 +172,13 @@ func unitViewerWrapLines(text string, style screenkit.Style, display bool, width
 	return lines
 }
 
+func unitViewerWrapDiagnosticLines(text string, style screenkit.Style, display bool, width float64) []string {
+	style.Verbatim = true
+	return wrapDiagnosticLines(text, func(s string) float64 {
+		return unitViewerMeasure(s, style, display)
+	}, width)
+}
+
 func unitViewerFontText(text string) string {
 	// Match screenkit's readable substitutions in both measurement and paint.
 	text = strings.ReplaceAll(text, "·", "-")

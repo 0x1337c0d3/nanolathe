@@ -15,6 +15,7 @@ import (
 
 	"github.com/nanolathe-gg/nanolathe/internal/aikit/brains/tactics"
 	"github.com/nanolathe-gg/nanolathe/internal/aikit/brains/utility"
+	"github.com/nanolathe-gg/nanolathe/internal/content"
 )
 
 // splitPairs reads "key=value,key=value" test text into a set, failing on a
@@ -104,8 +105,8 @@ func TestTheVocabularyIsWhatTheLayersRead(t *testing.T) {
 		varietySample[k] = "40"
 	}
 	for _, k := range varietyKeys {
-		v, err := utility.VarietyFrom(map[string]string{k: varietySample[k]})
-		if err != nil || v == utility.DefaultVariety() {
+		v, err := utility.VarietyFromWithConfig(nil, map[string]string{k: varietySample[k]})
+		if err != nil || v == utility.DefaultVarietyWithConfig(nil) {
 			t.Fatalf("variety key %s=%s is not read (%v)", k, varietySample[k], err)
 		}
 	}
@@ -117,7 +118,7 @@ func TestTheVocabularyIsWhatTheLayersRead(t *testing.T) {
 		case k.knob:
 			value = "7"
 		}
-		if reflect.DeepEqual(tactics.ParamsFrom(map[string]string{k.name: value}), tactics.DefaultParams()) {
+		if reflect.DeepEqual(tactics.ParamsFrom(map[string]string{k.name: value}), tactics.DefaultParamsWithConfig(nil)) {
 			t.Fatalf("tactics key %s=%s is not read", k.name, value)
 		}
 	}
@@ -125,14 +126,14 @@ func TestTheVocabularyIsWhatTheLayersRead(t *testing.T) {
 	for _, k := range tacticsKeys {
 		listed = append(listed, k.name)
 	}
-	for _, found := range readerKeys(t, "utility", "VarietyFrom", "random") {
+	for _, found := range readerKeys(t, "utility", "VarietyFromWithConfig", "random") {
 		if !slices.Contains(listed, found) {
-			t.Errorf("utility.VarietyFrom reads %q, which ValidateParam does not name", found)
+			t.Errorf("utility.VarietyFromWithConfig reads %q, which ValidateParam does not name", found)
 		}
 	}
-	for _, found := range readerKeys(t, "tactics", "ParamsFrom", "false", "main") {
+	for _, found := range readerKeys(t, "tactics", "ParamsFromWithConfig", "false", "main") {
 		if !slices.Contains(listed, found) {
-			t.Errorf("tactics.ParamsFrom reads %q, which ValidateParam does not name", found)
+			t.Errorf("tactics.ParamsFromWithConfig reads %q, which ValidateParam does not name", found)
 		}
 	}
 }
@@ -330,4 +331,45 @@ func intLiteral(t *testing.T, expr ast.Expr) int64 {
 	}
 	t.Fatalf("unsupported constant expression %T", expr)
 	return 0
+}
+
+func TestModernAIValidateMatchesUtilTacOnSurvivalDefaults(t *testing.T) {
+	cfg := content.DefaultModernAIConfig()
+	if err := ValidateParamsWithConfig(cfg, survivalDefaultsToMap(cfg)); err != nil {
+		t.Fatalf("stock survival defaults failed utiltac: %v", err)
+	}
+	if err := cfg.Validate(); err != nil {
+		t.Fatalf("stock survival defaults failed Validate: %v", err)
+	}
+
+	// Valid custom key under widened bounds.
+	for i := range cfg.Utility.Params {
+		if cfg.Utility.Params[i].Name == "w_army" {
+			cfg.Utility.Params[i].Max = 600
+		}
+	}
+	cfg.Survival.Defaults = append(cfg.Survival.Defaults, content.ModernAIKV{Key: "w_army", Value: "500"})
+	if err := ValidateParamsWithConfig(cfg, survivalDefaultsToMap(cfg)); err != nil {
+		t.Fatalf("widened w_army failed utiltac: %v", err)
+	}
+	if err := cfg.Validate(); err != nil {
+		t.Fatalf("widened w_army failed Validate: %v", err)
+	}
+
+	// Out-of-range key must fail both.
+	cfg.Survival.Defaults[len(cfg.Survival.Defaults)-1].Value = "601"
+	if err := ValidateParamsWithConfig(cfg, survivalDefaultsToMap(cfg)); err == nil {
+		t.Fatal("utiltac accepted out-of-range survival default")
+	}
+	if err := cfg.Validate(); err == nil {
+		t.Fatal("Validate accepted out-of-range survival default")
+	}
+}
+
+func survivalDefaultsToMap(cfg *content.ModernAIConfig) map[string]string {
+	out := make(map[string]string, len(cfg.Survival.Defaults))
+	for _, kv := range cfg.Survival.Defaults {
+		out[kv.Key] = kv.Value
+	}
+	return out
 }

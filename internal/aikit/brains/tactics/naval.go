@@ -13,14 +13,6 @@ import (
 // walkers cannot reach the enemy base, hovercraft and amphibious units form
 // their own assault squad.
 
-// navalReach is how far from known water a land target still counts as
-// coastal: within the gun range of an ordinary warship.
-const navalReach = 520
-
-// waterSearch is the radius (sectors) searched for a water access point
-// around a naval target.
-const waterSearch = 6
-
 // markWater records that a sector holds water a ship can use.
 func (a *Army) markWater(m *aikit.MapInfo, x, z int32) {
 	a.water[m.Sector(x, z)] = 1
@@ -70,7 +62,7 @@ func (a *Army) navalHittable(m *aikit.MapInfo, r *aikit.Remembered) bool {
 		return true
 	}
 	d := int32(a.wdist[m.Sector(r.X, r.Z)])
-	return d*aikit.SectorWorld <= navalReach
+	return d*aikit.SectorWorld <= a.config().Tactics.Naval.NavalReach
 }
 
 // waterNear finds the known water sector nearest to (x, z) within
@@ -79,12 +71,13 @@ func (a *Army) waterNear(m *aikit.MapInfo, x, z int32) (int32, int32, bool) {
 	cx, cz := x/aikit.SectorWorld, z/aikit.SectorWorld
 	best := int32(-1)
 	var bestD int32
-	for dz := -int32(waterSearch); dz <= waterSearch; dz++ {
+	ws := a.config().Tactics.Naval.WaterSearch
+	for dz := -ws; dz <= ws; dz++ {
 		sz := cz + dz
 		if sz < 0 || sz >= m.SectorH {
 			continue
 		}
-		for dx := -int32(waterSearch); dx <= waterSearch; dx++ {
+		for dx := -ws; dx <= ws; dx++ {
 			sx := cx + dx
 			if sx < 0 || sx >= m.SectorW {
 				continue
@@ -153,14 +146,15 @@ func (a *Army) navalGather(b *core.Board) (int32, int32) {
 	// water and strikes without sailing across the map after each fight.
 	lim := int64(1500)
 	var keep int64 = -1
-	danger := int32(gatherDanger)
+	gd := a.config().Tactics.Army.GatherDanger
+	danger := gd
 	if a.reachReady && b.EnemyKnown {
 		lim = 1 << 20
 		keep = int64(aikit.Dist(hx, hz, ex, ez)) * 35 / 100
 		if keep < 1600 {
 			keep = 1600
 		}
-		danger = gatherDanger * 2
+		danger = gd * 2
 	}
 	for i := range a.water {
 		if a.water[i] == 0 {
@@ -200,7 +194,7 @@ func (a *Army) navalGather(b *core.Board) (int32, int32) {
 		}
 		d := aikit.Dist2(u.X, u.Z, bx, bz)
 		threatened := !a.reachReady || a.danger.At(u.X, u.Z) > 0
-		if threatened && d > far && aikit.Dist2(u.X, u.Z, b.HomeX, b.HomeZ) < 3000*3000 && a.danger.At(u.X, u.Z) <= gatherDanger*3 {
+		if threatened && d > far && aikit.Dist2(u.X, u.Z, b.HomeX, b.HomeZ) < 3000*3000 && a.danger.At(u.X, u.Z) <= gd*3 {
 			far = d
 			a.ngx, a.ngz = u.X, u.Z
 		}
@@ -281,7 +275,7 @@ func (a *Army) fleetPicture(b *core.Board) {
 			continue
 		}
 		f := freshness(r, b.Tick)
-		a.enemyFleet.addEnemy(r.Info, int64(r.Info.HP), f)
+		a.enemyFleet.addEnemyWith(&a.config().Tactics.Army, r.Info, int64(r.Info.HP), f)
 		x += int64(r.X) * f
 		z += int64(r.Z) * f
 		w += f
@@ -388,20 +382,12 @@ func (a *Army) fleetReserve(b *core.Board, x, z int32, en *force) {
 	en.rngW += f.rngW
 }
 
-// navalExploreValue is the fleet value that may sail to find the enemy
-// coast (two destroyers): scouting by fleet is a fight on the enemy's terms.
-const navalExploreValue = 1800
-
-// navalMargin is added to the engage margin at sea: submarines are unseen
-// without sonar and coastal guns outrange a ship's sight.
-const navalMargin = 250
-
 // navalExplore picks where a fleet with nothing it can engage sails: the
 // enemy base once buildings have shown where it is, otherwise the nearest
 // start position nobody has looked at lately. Air scouts and radar find
 // the rest.
 func (a *Army) navalExplore(b *core.Board, s *squad) (int32, int32, bool) {
-	if s.total.value < navalExploreValue {
+	if s.total.value < a.config().Tactics.Naval.NavalExploreValue {
 		return 0, 0, false
 	}
 	if b.EnemyKnown {
@@ -410,12 +396,13 @@ func (a *Army) navalExplore(b *core.Board, s *squad) (int32, int32, bool) {
 	m := b.K.Map
 	best := -1
 	var bestD int64
+	stale := uint32(a.config().Tactics.Squad.StartStale)
 	for i := range m.Starts {
 		st := &m.Starts[i]
 		if aikit.Dist2(st[0], st[1], b.HomeX, b.HomeZ) < 800*800 || !m.MaybeEnemyStart(i) {
 			continue
 		}
-		if a.startSeen[i] != 0 && b.Tick-a.startSeen[i] < startStale {
+		if a.startSeen[i] != 0 && b.Tick-a.startSeen[i] < stale {
 			continue
 		}
 		d := aikit.Dist2(st[0], st[1], s.cx, s.cz)

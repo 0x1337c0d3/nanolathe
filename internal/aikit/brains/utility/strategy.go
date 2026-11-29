@@ -22,6 +22,9 @@ type Strategy struct {
 // It runs once, on the first think's tick, before any think.
 func (st *Strategy) Init(b *core.Board) {
 	if !st.s.init {
+		if st.vr.cfg == nil {
+			st.vr.cfg = st.s.config()
+		}
 		st.vr.begin(b.K, &st.s.p)
 	}
 	st.s.setup(b.K)

@@ -295,6 +295,11 @@ type MatchConfigRequest struct {
 	// content identity's, but a build that cannot make the map again from it
 	// refuses the configuration rather than play another map of that name.
 	GeneratedMap []byte
+
+	// ModernAI is the typed value of required extension 21: the resolved
+	// ModernAIConfig when it differs from the embedded stock default; nil
+	// for stock default.
+	ModernAI *content.ModernAIConfig
 }
 
 // MatchAlliedSight is required extension 18: whether a skirmish's teams share sight and
@@ -439,8 +444,11 @@ func resolveMatchConfig(r MatchConfigRequest, version uint16) (EffectiveMatchCon
 	if err := c.consumeSetupExtensions(); err != nil {
 		return EffectiveMatchConfig{}, err
 	}
-	if version == 1 && (c.hasChosenStarts() || c.AlliedSight != MatchAlliedSightVersion1 || !c.Mutators.BuilderSpeed.IsIdentity() || len(c.GeneratedMap) != 0) {
-		return EffectiveMatchConfig{}, matchFieldError("configuration.version", "version 2 for chosen starts, allied sight, Builder speed or a generated map")
+	if c.ModernAI != nil && c.ModernAI.IsStockDefault() {
+		c.ModernAI = nil
+	}
+	if version == 1 && (c.hasChosenStarts() || c.AlliedSight != MatchAlliedSightVersion1 || !c.Mutators.BuilderSpeed.IsIdentity() || len(c.GeneratedMap) != 0 || c.ModernAI != nil) {
+		return EffectiveMatchConfig{}, matchFieldError("configuration.version", "version 2 for chosen starts, allied sight, Builder speed, a generated map or Modern AI configuration")
 	}
 	if _, err := c.validate(); err != nil {
 		return EffectiveMatchConfig{}, err
@@ -509,6 +517,9 @@ func (r MatchConfigRequest) clone() MatchConfigRequest {
 	out.Extensions = cloneMatchExtensions(r.Extensions)
 	if r.GeneratedMap != nil {
 		out.GeneratedMap = append([]byte(nil), r.GeneratedMap...)
+	}
+	if r.ModernAI != nil {
+		out.ModernAI = r.ModernAI.Clone()
 	}
 	return out
 }
@@ -636,6 +647,11 @@ func (r *MatchConfigRequest) validate() (RuleSet, error) {
 	if len(r.GeneratedMap) > matchConfigMaxExtensionLen {
 		return RuleSet{}, matchFieldError("generatedMap", fmt.Sprintf("at most %d bytes", matchConfigMaxExtensionLen))
 	}
+	if r.ModernAI != nil && !r.ModernAI.IsStockDefault() {
+		if len(content.EncodeModernAI(r.ModernAI)) > matchConfigMaxExtensionLen {
+			return RuleSet{}, matchFieldError("modernAI", fmt.Sprintf("at most %d encoded bytes", matchConfigMaxExtensionLen))
+		}
+	}
 	if err := validateMatchExtensions(r.Extensions); err != nil {
 		return RuleSet{}, err
 	}
@@ -707,7 +723,7 @@ func (r *MatchConfigRequest) validateSeats(set RuleSet) error {
 	for i := range r.Seats {
 		seat := &r.Seats[i]
 		path := fmt.Sprintf("seats[%d]", i)
-		if err := validateMatchSeat(path, seat); err != nil {
+		if err := validateMatchSeat(path, seat, r.ModernAI); err != nil {
 			return err
 		}
 		switch seat.Role {
@@ -840,7 +856,7 @@ func matchTeamOfTwo(seats []MatchSeat, i int) bool {
 }
 
 // validateMatchSeat checks one row's own fields.
-func validateMatchSeat(path string, seat *MatchSeat) error {
+func validateMatchSeat(path string, seat *MatchSeat, modernAI *content.ModernAIConfig) error {
 	switch seat.Role {
 	case MatchRoleHuman, MatchRoleComputer, MatchRoleWatcher, MatchRoleSurvivalAttacker:
 	default:
@@ -881,7 +897,7 @@ func validateMatchSeat(path string, seat *MatchSeat) error {
 		if seat.Difficulty > 2 {
 			return matchFieldError(path+".difficulty", "0 easy, 1 medium or 2 hard")
 		}
-		if err := validateMatchAIParams(path+".aiParams", seat.AIParams); err != nil {
+		if err := validateMatchAIParams(path+".aiParams", seat.AIParams, modernAI); err != nil {
 			return err
 		}
 	} else {
@@ -910,7 +926,7 @@ func validateMatchSeat(path string, seat *MatchSeat) error {
 // 128 pairs in strictly ascending key order, each key and value a canonical
 // token of at most 32 bytes that the controller's own vocabulary accepts,
 // and at most 8192 encoded bytes in all.
-func validateMatchAIParams(path string, params []AIParam) error {
+func validateMatchAIParams(path string, params []AIParam, modernAI *content.ModernAIConfig) error {
 	if len(params) > matchMaxAIParams {
 		return matchFieldError(path, fmt.Sprintf("at most %d pairs", matchMaxAIParams))
 	}
@@ -929,7 +945,7 @@ func validateMatchAIParams(path string, params []AIParam) error {
 		if i > 0 && params[i-1].Key >= p.Key {
 			return matchFieldError(at+".key", "keys in strictly ascending order")
 		}
-		if err := utiltac.ValidateParam(p.Key, p.Value); err != nil {
+		if err := utiltac.ValidateParamWithConfig(modernAI, p.Key, p.Value); err != nil {
 			return matchFieldError(at, "a parameter the Modern AI's vocabulary accepts: "+err.Error())
 		}
 		size += matchUvarintLen(uint64(len(p.Key))) + len(p.Key) + matchUvarintLen(uint64(len(p.Value))) + len(p.Value)

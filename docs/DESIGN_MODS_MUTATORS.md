@@ -523,6 +523,27 @@ A save whose
 sidecar names another mod switches the same way and then loads the save
 (§7.3).
 
+**Offline hot-reload (`Reload Content`).** When iterating on loose `.lua` or
+`.bos` files outside an active match, the author can reload the active mount in
+place without switching mods or restarting the process:
+- *Gating (`canReloadContent`).* Allowed on the frontend menus, Nanolathe
+  Settings Content card, retail Mods screen, and Unit Viewer — including
+  `--root` (`manualRoots`) development launches — and refused while a battle,
+  online session, replay, loading screen, or mod/map download is active.
+- *Triggers.* Unit Viewer header (`Reload Content`) and Nanolathe Settings
+  Content card (`Reload Content`) or compact retail Mods panel (`Reload`), plus
+  `Ctrl+R` / `Cmd+R` and `F5` (while leaving bare `R` as Unit Viewer's camera
+  reset and ignoring shortcuts during search typing or key-binding capture).
+- *Atomic pre-validation and rollback.* `shellHost.reload` (`reloadSame`)
+  preserves `manualRoots`, base roots, config path, generated maps, enabled
+  add-ons, mutators, and unit restrictions, remounts the VFS, and validates
+  `nlPreviewCatalog()` and `Catalog.Validate()` before committing the new
+  shell, GPU material table, or settings. If validation or `.lua`/`.bos`
+  compilation fails, it restores the previous mount and materials unchanged and
+  opens a wrapped, scrollable diagnostic modal showing the logical path,
+  providers searched, line/column, and source snippet without losing the
+  currently loaded units.
+
 ### 4.5 Manual installs
 
 Dropping a `.zip` or a folder onto the window (Ebitengine's dropped-files
@@ -546,6 +567,9 @@ dropped without metadata is not recognised as ProTA, and nothing detects its
 renamed trees. The same holds for a package whose metadata is schema 1.
 Copying a prepared directory into the data directory by hand also works; it
 needs a metadata file and a receipt, which the screen can write with *Adopt*.
+Both mod validation and base/headless probes accept either `.lua` or `.tdf`
+for required catalog tables (`gamedata/moveinfo.{lua,tdf}` and
+`gamedata/sidedata.{lua,tdf}`).
 
 Escalation Gold 10.2.0's package and tested capability boundaries are recorded
 in [Escalation support](ESCALATION_SUPPORT.md). Its catalog summary exposes the
@@ -705,7 +729,8 @@ release). Add `minimumEngine` once releases are stamped.
    `version` against the manifest; mount the base install plus the staged root in a scratch
    `vfs.FS`, apply the config's content section (the base game's profile
    without one), require every directory its `detect` list names, and
-   require the products `openContent` requires. A mod that would not start,
+   require the products `openContent` requires (accepting either `.lua` or `.tdf`
+   for `gamedata/moveinfo` and `gamedata/sidedata`). A mod that would not start,
    or whose config describes other content, is never installed.
 5. Write `install.json`, then publish the staged directory to `<id>/<version>/`.
    Manual duplicates remain refused. Only an explicitly opted-in catalogue
@@ -1174,12 +1199,12 @@ faction add-ons, so enabling one can never change another or the base game:
 
 | File | Read as | Composition |
 |---|---|---|
-| `sidedata.tdf` (required) | `SIDE0..N` to the first gap, and `[CANBUILD]` | Sides follow the base sides, taking the next ordinals and the base `[GENERAL]` interface height; builder pages join the base pages. At most 10 sides in all, as skirmish reserves ordinal 10. A unit pack declares no side. |
-| `moveinfo.tdf` | every top-level section with a `Name` | Classes join the base classes by name. A class is a named parameter record with no slot identity, so declarations are not held to `CLASS0..CLASS31`. |
-| `sound.tdf` | every top-level section | Categories follow the base categories. |
-| `weapons.tdf` | every top-level section | Weapons take allocated slots (rule 4). |
-| `damage.tdf` | a section per base weapon, named as the weapon is; each assignment `unit=damage`, read as a `DAMAGE` entry [02 "Weapon record"] | Each entry joins that weapon's damage table at its case-insensitive place [06 R-DMG-01 §1]. The unit must be the archive's own, the weapon the base's, and the table must not name the unit already. The weapon's `Hash` stays its authored record's, as under a mutator's damage rewrite; the catalog lists the entries (`Catalog.FactionDamage`) and hashes them. |
-| `download.tdf` | sections of `UNITMENU` (a builder) and `UNITNAME` (a unit the archive defines), no `MENU` or `BUTTON` | Each declaration's products for a builder fill new pages after every page the builder already has — its authored page windows and every placement before them — six to a page in entry order, and the next declaration starts on the page after, so two add-ons never claim a button. An entry naming a builder this content lacks places nothing. The entries are no download record, so retail's first-item `downloadable` enforcement [02 R-CAT-01 §8] does not read them. |
+| `sidedata.lua` or `sidedata.tdf` (required) | `SIDE0..N` to the first gap, and `[CANBUILD]` | Sides follow the base sides, taking the next ordinals and the base `[GENERAL]` interface height; builder pages join the base pages. At most 10 sides in all, as skirmish reserves ordinal 10. A unit pack declares no side. |
+| `moveinfo.lua` or `moveinfo.tdf` | every top-level section with a `Name` | Classes join the base classes by name. A class is a named parameter record with no slot identity, so declarations are not held to `CLASS0..CLASS31`. |
+| `sound.lua` or `sound.tdf` | every top-level section | Categories follow the base categories. |
+| `weapons.lua` or `weapons.tdf` | every top-level section | Weapons take allocated slots (rule 4). |
+| `damage.lua` or `damage.tdf` | a section per base weapon, named as the weapon is; each assignment `unit=damage`, read as a `DAMAGE` entry [02 "Weapon record"] | Each entry joins that weapon's damage table at its case-insensitive place [06 R-DMG-01 §1]. The unit must be the archive's own, the weapon the base's, and the table must not name the unit already. The weapon's `Hash` stays its authored record's, as under a mutator's damage rewrite; the catalog lists the entries (`Catalog.FactionDamage`) and hashes them. |
+| `download.lua` or `download.tdf` | sections of `UNITMENU` (a builder) and `UNITNAME` (a unit the archive defines), no `MENU` or `BUTTON` | Each declaration's products for a builder fill new pages after every page the builder already has — its authored page windows and every placement before them — six to a page in entry order, and the next declaration starts on the page after, so two add-ons never claim a button. An entry naming a builder this content lacks places nothing. The entries are no download record, so retail's first-item `downloadable` enforcement [02 R-CAT-01 §8] does not read them. |
 | `logos.gaf` | every entry, typed as the logo bank's | Team (10-frame) and other model textures beside the logo bank's, never replacing a bank name. |
 | `commongui.gaf` | every entry | The release's replacement of the shared interface support bank, layered over `anims/commongui.gaf` for the faction's own sides' interface only. |
 | `skirmish.gaf` | `SIDEx`, one frame per declared side | The skirmish menu's side button: the frames join the authored `SIDEx` after the base sides' frames, so frame n stays side n's. |
@@ -1858,7 +1883,8 @@ table, the complete value the battle ran under, and the battle restores
 exactly as saved (`main.TestSidecarRemovedTableUsesEntry`). `ai`, present when the battle had a computer
 player, is the Modern AI controllers' record (the battle seed, each
 controller's generator position, each computer player's configured brain
-parameters, `overrides`, and the computer players marked Modern, `modern`;
+parameters, `overrides`, the computer players marked Modern, `modern`, and
+any non-stock `modernAI` table snapshot;
 DESIGN_SESSIONS_AI_SAVE "Modern AI computer player"); the save package keeps
 it as raw JSON. Like the mutators, the
 recorded parameters replace the host's configuration on a load, and a
@@ -2050,9 +2076,13 @@ in two columns, so that no list competes with another for space (D14):
   cards scroll. The switches belong to the
   screen's *Apply*, and a *Get* that installs switches its add-on on. The
   Mods & Mutators window has no add-on rows.
+- *Reload Content* (and `Ctrl+R` / `F5`) remounts and revalidates the active
+  content in place (§4.4), including `--root` development launches, rolling
+  back atomically and opening a scrollable diagnostic modal on failure.
 - *Apply* writes the settings for both columns. When the mod or the add-ons
   changed it reloads (§4.4), and the settings are written only once the new
-  content is bound. *Cancel* discards both.
+  content is bound (surfacing full wrapped diagnostics on failure). *Cancel*
+  discards both.
 
 The screen and both dialogs are built on the map-select window (`SELMAP`)
 read from the **base install alone**, never through the running mod's

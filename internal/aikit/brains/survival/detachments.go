@@ -75,7 +75,7 @@ func (ds *detachments) init(b *core.Board, inner core.Policy) {
 	// Copy its resulting configuration rather than drawing a new personality.
 	ds.d[reserve].army = a
 	for i := 0; i < fronts; i++ {
-		ds.d[i].army = tactics.New(a.P)
+		ds.d[i].army = tactics.NewWithConfig(a.Config(), a.P)
 		ds.d[i].army.Init(b)
 	}
 	k := b.K
@@ -296,14 +296,17 @@ func (ds *detachments) stage(b *core.Board, st *state, o *aikit.Obs, id int) {
 		!ds.stageClear(st, o, d.homeX, d.homeZ, room) || !ds.stageGround(b, o, id, d.homeX, d.homeZ, room)) {
 		d.stageSet = false
 	}
+	c := &st.config().Survival.Constants
+	hRoom := c.HumanRoom
+	tRoom := int32(c.TowerRoom)
 	for _, off := range [...]int{0, -1, 1, -2, 2} {
 		s := (d.facing + off + numSectors) % numSectors
-		r := max(towerRoom, st.radius[s]-128)
+		r := max(tRoom, st.radius[s]-128)
 		if id == reserve {
-			r = max(humanRoom+room+32, r-256)
+			r = max(hRoom+room+32, r-256)
 		}
 		for _, dr := range [...]int32{0, 128, -128, 256, -256, 384} {
-			rr := clampI(int64(r+dr), int64(humanRoom+room+32), maxPerimeter)
+			rr := clampI(int64(r+dr), int64(hRoom+room+32), maxPerimeter)
 			x := clampWorld(int64(st.cx)+sectorDir[s][0]*rr/1000, b.K.Map.WorldW)
 			z := clampWorld(int64(st.cz)+sectorDir[s][1]*rr/1000, b.K.Map.WorldH)
 			if !ds.stageClear(st, o, x, z, room) || !ds.stageGround(b, o, id, x, z, room) {
@@ -337,10 +340,11 @@ func (ds *detachments) refuge(b *core.Board, st *state, o *aikit.Obs, id int, x,
 	vx, vz := int64(x-st.cx), int64(z-st.cz)
 	r := int32(aikit.ISqrt64(vx*vx + vz*vz))
 	s := sectorOf(vx, vz)
+	hRoom := st.config().Survival.Constants.HumanRoom
 	for _, off := range [...]int{0, -1, 1, -2, 2, -3, 3, -4, 4} {
 		bearing := (s + off + numSectors) % numSectors
 		for _, back := range [...]int32{512, 384, 256, 640} {
-			rr := max(humanRoom+room+32, r-back)
+			rr := max(hRoom+room+32, r-back)
 			if rr >= r {
 				continue
 			}
@@ -365,12 +369,13 @@ func refugeOutsideCore(st *state, x, z, hx, hz, room int32) bool {
 	u := clampI(int64(st.cx-x)*dx+int64(st.cz-z)*dz, 0, den)
 	px, pz := int64(x)+dx*u/den, int64(z)+dz*u/den
 	cx, cz := px-int64(st.cx), pz-int64(st.cz)
-	r := int64(humanRoom + room)
+	r := int64(st.config().Survival.Constants.HumanRoom + room)
 	return cx*cx+cz*cz >= r*r
 }
 
 func (ds *detachments) stageClear(st *state, o *aikit.Obs, x, z, room int32) bool {
-	if aikit.Dist2(x, z, st.cx, st.cz) < int64(humanRoom+room)*int64(humanRoom+room) {
+	hRoom := st.config().Survival.Constants.HumanRoom
+	if aikit.Dist2(x, z, st.cx, st.cz) < int64(hRoom+room)*int64(hRoom+room) {
 		return false
 	}
 	building := func(info *aikit.UnitInfo, bx, bz int32) bool {

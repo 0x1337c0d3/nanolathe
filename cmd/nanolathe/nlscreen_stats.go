@@ -110,12 +110,18 @@ var nlMutatorStats = map[string]nlStat{
 		}, format: formatInt},
 }
 
+type nlStatsResult struct {
+	cat *content.Catalog
+	err error
+}
+
 // nlStats holds the running content's catalog and the clones the cards have
 // asked for.
 type nlStats struct {
 	base    *content.Catalog
+	err     error
 	loading bool
-	result  chan *content.Catalog
+	result  chan nlStatsResult
 	mutated map[string]*content.Catalog
 	roster  *nlRoster
 }
@@ -123,26 +129,38 @@ type nlStats struct {
 // catalog returns the base catalog once it has compiled, starting the
 // compile on first use; nil until then.
 func (st *nlStats) catalog(cs *contentSet) *content.Catalog {
-	if st.base != nil {
+	if st.base != nil || st.err != nil {
 		return st.base
 	}
 	if !st.loading && cs != nil {
 		st.loading = true
-		st.result = make(chan *content.Catalog, 1)
-		go func(ch chan *content.Catalog) {
+		st.result = make(chan nlStatsResult, 1)
+		go func(ch chan nlStatsResult) {
 			c, err := cs.nlPreviewCatalog()
 			if err != nil {
 				c = nil
 			}
-			ch <- c
+			ch <- nlStatsResult{cat: c, err: err}
 		}(st.result)
 	}
 	select {
-	case c := <-st.result:
-		st.base = c
+	case res := <-st.result:
+		st.loading = false
+		st.base = res.cat
+		st.err = res.err
 	default:
 	}
 	return st.base
+}
+
+func (st *nlStats) wait() {
+	if st == nil || !st.loading || st.result == nil {
+		return
+	}
+	res := <-st.result
+	st.loading = false
+	st.base = res.cat
+	st.err = res.err
 }
 
 func (st *nlStats) contentRoster() *nlRoster {
@@ -213,6 +231,13 @@ func (s *nlScreen) heroMutatorStats(screen *ebiten.Image, key string, x, y, a fl
 	}
 	u := s.u()
 	base := s.stats.catalog(g.cs)
+	if base == nil && s.stats.err != nil {
+		s.fonts.Body.Draw(screen, "Catalog error: "+noticeReason(s.stats.err), x, y+14*u, screenkit.Style{Size: 11 * u, Top: alphaC(nlAmber, a), Verbatim: true})
+		s.buttonAuto(screen, "mut-cat-err", x, y+24*u, "View error", func() {
+			s.showErrorDialog("Catalog Error", formatDiagnostic(s.stats.err))
+		})
+		return y + 66*u
+	}
 	names := s.art.pictureNames()
 	if base == nil || names == nil {
 		s.fonts.Body.Draw(screen, "Reading this content's units…", x, y+14*u, screenkit.Style{Size: 11 * u, Top: alphaC(nlDim, a)})

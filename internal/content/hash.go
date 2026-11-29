@@ -199,6 +199,7 @@ func catalogHash(c *Catalog) string {
 	}
 	fmt.Fprintf(h, "counts u=%d w=%d f=%d m=%d sides=%d s=%d maps=%d ai=%d aliases=%d menus=%d downloads=%d models=%d categories=%d los=%d meteor=%d\n",
 		len(c.unitRecordView()), len(c.Weapons), len(c.Features), len(c.Movement), len(c.Sides), len(c.Sounds), len(c.Maps), len(c.AIProfiles), len(c.Aliases), len(c.BuildMenus), len(c.DownloadPlacements), len(c.sortedModels), categoryCount, lenTables(c.LOS), hasMeteor(c.Meteor))
+	writeModernAIHash(h, c.ModernAI)
 
 	sum := h.Sum(nil)
 	return hex.EncodeToString(sum)

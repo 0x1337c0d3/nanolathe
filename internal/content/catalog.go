@@ -13,7 +13,6 @@ import (
 	"strings"
 
 	"github.com/nanolathe-gg/nanolathe/formats"
-	"github.com/nanolathe-gg/nanolathe/internal/cob"
 	"github.com/nanolathe-gg/nanolathe/internal/model"
 	"github.com/nanolathe-gg/nanolathe/vfs"
 )
@@ -174,6 +173,11 @@ type Catalog struct {
 
 	Manifest string // vfs.ManifestHash() [PLAN 02]
 	Hash     string // sha256 over canonical definition bytes including defaults, stable across runs (I1) [02 §5] C12
+
+	// ModernAI holds the load-time Modern AI tuning tables, personas, parameters,
+	// and unit overrides compiled from gamedata/modern_ai.lua (or the embedded fallback).
+	ModernAI     *ModernAIConfig
+	modernAIDeps []string
 
 	// Model catalog for [03 §2.4] C13: distinct ObjectName values sorted case-insensitively
 	// before caching per-unit-type pointer. Load geometry in phase 6.
@@ -353,6 +357,24 @@ func CompileWithOptions(fs vfs.FSOps, opts Options) (*Catalog, error) {
 	if err != nil {
 		return nil, err
 	}
+	for _, u := range records {
+		if u == nil || u.DiscoveryOnly {
+			continue
+		}
+		if btns, ok := unitResult.canBuild[u.CanonicalKey]; ok {
+			page := &BuildMenuPage{
+				DefinitionHeader: DefinitionHeader{
+					CanonicalKey: u.CanonicalKey,
+					Provenance:   u.Provenance,
+				},
+				Builder:         u.UnitName,
+				Buttons:         append([]string(nil), btns...),
+				BaseButtonCount: len(btns),
+			}
+			hashBuildMenu(page)
+			buildMenus[u.CanonicalKey] = page
+		}
+	}
 	// The downloadable enforcement is NOT run over build-menu button names:
 	// retail compares only each download record's first product [02 §5]
 	// "downloadable enforcement", [02 R-CAT-01 §8] step 3. It runs below,
@@ -389,6 +411,10 @@ func CompileWithOptions(fs vfs.FSOps, opts Options) (*Catalog, error) {
 	if err != nil {
 		return nil, err
 	}
+	modernAI, modernAIDeps, err := compileModernAIWithDeps(fs)
+	if err != nil {
+		return nil, err
+	}
 
 	// Manifest: vfs.ManifestHash() for identity [PLAN 02].
 	manifest, _ := manifestHashFor(fs)
@@ -419,6 +445,8 @@ func CompileWithOptions(fs vfs.FSOps, opts Options) (*Catalog, error) {
 		SurvivalRoster:     survivalRoster,
 		Warnings:           warnings,
 		Manifest:           manifest,
+		ModernAI:           modernAI,
+		modernAIDeps:       modernAIDeps,
 		sortedModels:       sortedModels,
 		modelIndex:         modelIndex,
 	}
@@ -815,10 +843,12 @@ func (c *Catalog) Clone() *Catalog {
 		return nil
 	}
 	out := &Catalog{
-		Manifest: c.Manifest,
-		Hash:     c.Hash,
-		Limits:   c.Limits,
-		compiled: c.compiled,
+		Manifest:     c.Manifest,
+		Hash:         c.Hash,
+		Limits:       c.Limits,
+		compiled:     c.compiled,
+		ModernAI:     c.ModernAI.Clone(),
+		modernAIDeps: slices.Clone(c.modernAIDeps),
 	}
 	if c.SurvivalRoster != nil {
 		cp := *c.SurvivalRoster
@@ -1571,49 +1601,6 @@ func requiredModelPath(name string) string {
 		return ""
 	}
 	return "objects3d/" + name + ".3do"
-}
-
-// fillUnitRecordScripts retains unavailable programs as catalog warnings.
-// Unit creation refuses a required missing program; unrelated definitions
-// remain usable [04 R-COB-04 §8], DESIGN_CONTENT_VFS §3.4 C9.
-func fillUnitRecordScripts(fs vfs.FSOps, records []*UnitDef) []string {
-	if fs == nil || len(records) == 0 {
-		return nil
-	}
-	var warnings []string
-	for _, u := range records {
-		if u == nil {
-			continue
-		}
-		logical := vfs.ResourcePath("scripts", CanonicalKey(u.UnitName), "cob")
-		u.Script = nil
-		u.ScriptProvenance = vfs.Provenance{LogicalPath: logical}
-		info, statErr := fs.Stat(logical)
-		if statErr != nil || info.IsDir {
-			warnings = append(warnings, unitScriptMissingError(fs, logical).Error())
-			continue
-		}
-		u.ScriptProvenance = info.Source
-		u.ScriptProvenance.LogicalPath = logical
-		// Read the same winning logical path that was just inspected, retaining
-		// read failures instead of collapsing them into a missing-file result.
-		// Keep the COB loader's existing host byte bound [fmt cob].
-		data, err := fs.ReadFileLimit(logical, 4<<20)
-		var prog *cob.Program
-		if err == nil {
-			prog, err = cob.Load(data)
-		}
-		if err != nil || prog == nil || len(prog.Code) == 0 {
-			warning := unitScriptMissingError(fs, logical).Error()
-			if err != nil {
-				warning += ": " + err.Error()
-			}
-			warnings = append(warnings, warning)
-			continue
-		}
-		u.Script = prog
-	}
-	return warnings
 }
 
 // fillUnitRecordBuildPages compiles every definition's build-menu page-count byte from

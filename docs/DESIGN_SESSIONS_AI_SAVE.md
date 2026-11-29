@@ -2357,6 +2357,22 @@ without it ([utility README §13.15](../internal/aikit/brains/utility/README.md)
   `style=random,personality=off` plays the default from before the
   personality game for game (checked: identical arena result JSON).
 
+**Content-driven Modern AI tuning (`gamedata/modern_ai.lua`).** The Modern AI's
+tunable profile, tactical, construction, and unit-selection constants layer in
+four ordered steps (`Embedded -> Catalog.ModernAI -> settings.json -> --ai`):
+1. Embedded stock defaults matching the unconfigured baseline.
+2. `gamedata/modern_ai.lua` (with `require(...)` sub-modules resolved via the
+   mounted VFS and integer/bool validation narrowed via `formats/luadata`),
+   recorded into `Catalog.ModernAI`.
+3. Per-user settings overrides (`settings.json`).
+4. Explicit `--ai` command-line overrides.
+
+When `Catalog.ModernAI.IsStockDefault()` holds, `Catalog.Hash` and
+`SimulationInputs` omit the Modern AI config so stock retail content preserves
+its exact fingerprint; non-stock mods carry `modern_ai.lua` through `Catalog`
+and online `MatchConfigExtension` ID `21` so every lockstep peer runs identical
+constants.
+
 **Switching.** A player marked Modern keeps its controller and its full
 income across every rule-set switch; a Classic player takes each set's think
 step and income word. No switch starts or stops a Modern controller: only
@@ -2434,10 +2450,11 @@ ticks:
   a save without a sidecar takes no mutators). A record written before
   `overrides` existed restores no parameters, which is how its game played.
 - *Where it lives.* `session.SaveSidecar` writes the record as the
-  sidecar's `ai` value (`save.Sidecar.AI`, raw JSON), and the desktop load
-  path decodes it (`session.SidecarAIControllers`) into
-  `RetailLoadDeps.AIControllers`; a record that does not parse refuses the
-  load like any malformed sidecar value.
+  sidecar's `ai` value (`save.Sidecar.AI`, raw JSON), including any
+  non-stock `modernAI` snapshot (`session.AIControllers.ModernAI`, applied on
+  load/replay takeover via `cat.WithModernAI`), and the desktop load path
+  decodes it (`session.SidecarAIControllers`) into `RetailLoadDeps.AIControllers`;
+  a record that does not parse refuses the load like any malformed sidecar value.
 
 **Survival.** A [Survival](DESIGN_SURVIVAL.md) battle's Modern computer
 buddies — a buddy the Survival screen or `--ai-player` marks Modern, in any

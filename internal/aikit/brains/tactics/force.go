@@ -1,6 +1,9 @@
 package tactics
 
-import "github.com/nanolathe-gg/nanolathe/internal/aikit"
+import (
+	"github.com/nanolathe-gg/nanolathe/internal/aikit"
+	"github.com/nanolathe-gg/nanolathe/internal/content"
+)
 
 // force is an aggregate fighting summary of a group of units.
 //
@@ -40,23 +43,19 @@ func (f *force) addDPS(info *aikit.UnitInfo, hp, dps int64) {
 	f.n++
 }
 
-// addEnemy counts an enemy unit; the commander is valued as a target
-// rather than by its authored cost, and its manual super-weapon adds to its
-// sustained damage.
-func (f *force) addEnemy(info *aikit.UnitInfo, hp int64, w int64) {
+func (f *force) addEnemyWith(ta *content.ModernAITacticsArmyConfig, info *aikit.UnitInfo, hp int64, w int64) {
 	f.add(info, hp, w)
 	if info.Role.Has(aikit.RoleCommander) {
-		f.value += (commanderValue - int64(info.Value)) * w / 1000
-		f.dps += commanderDPSBonus * w / 1000
+		f.value += (ta.CommanderValue - int64(info.Value)) * w / 1000
+		f.dps += ta.CommanderDPSBonus * w / 1000
 	}
 }
 
-// addGeneric counts an unidentified radar contact as a modest ground unit.
-func (f *force) addGeneric(w int64) {
-	f.dps += blipDPS * w / 1000
-	f.hp += blipHP * w / 1000
-	f.rngW += blipRange * blipDPS * w / 1000
-	f.value += blipValue * w / 1000
+func (f *force) addGenericWith(ta *content.ModernAITacticsArmyConfig, w int64) {
+	f.dps += ta.BlipDPS * w / 1000
+	f.hp += ta.BlipHP * w / 1000
+	f.rngW += ta.BlipRange * ta.BlipDPS * w / 1000
+	f.value += ta.BlipValue * w / 1000
 	f.n++
 }
 
@@ -89,14 +88,6 @@ func (f *force) meanRange() int64 {
 
 // strength is the square-law fighting strength.
 func (f *force) strength() int64 { return f.dps * f.hp }
-
-// Radar blips of unknown type are counted as a mid-weight ground unit.
-const (
-	blipDPS   = 40
-	blipHP    = 600
-	blipRange = 250
-	blipValue = 120
-)
 
 // ratioCap bounds a ratio against a harmless opponent.
 const ratioCap = 100000

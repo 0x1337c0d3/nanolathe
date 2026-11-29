@@ -21,9 +21,12 @@
 package aikit
 
 import (
+	"fmt"
+
 	"github.com/nanolathe-gg/nanolathe/internal/ai"
 	"github.com/nanolathe-gg/nanolathe/internal/aikit"
 	"github.com/nanolathe-gg/nanolathe/internal/aikit/core"
+	"github.com/nanolathe-gg/nanolathe/internal/content"
 	"github.com/nanolathe-gg/nanolathe/internal/economy"
 	"github.com/nanolathe-gg/nanolathe/internal/gameplay"
 	"github.com/nanolathe-gg/nanolathe/internal/session"
@@ -84,25 +87,34 @@ func (utilTacPlanner) ControlsModernAI(*ai.Manager) bool { return true }
 // persona of the battle's difficulty. It parses the manager's canonical text
 // and reads no file or setting. A Survival battle's computer buddy plays the
 // survival brain instead (survival.go), unless configured survival=0.
+func catalogModernAI(m *ai.Manager) *content.ModernAIConfig {
+	if m != nil && m.Catalog != nil {
+		return m.Catalog.ModernAI
+	}
+	return nil
+}
+
 func newUtilTacHost(m *ai.Manager) *aikit.Host {
 	if kv, ok := survivalPlay(m); ok {
 		return newSurvivalHost(m, kv)
 	}
-	return aikit.NewHost(m, controllerBrain(m.ControllerParams), personaFor(m))
+	return aikit.NewHost(m, controllerBrainWithConfig(catalogModernAI(m), m.ControllerParams), personaFor(m))
 }
 
-// controllerBrain builds the brain for canonical parameter text. Every host
-// entry point — the settings file, the --ai flag, a save's record — has
-// validated the text before the battle began, so a failure here is a
-// manager composed around them (a test fixture); it plays the default brain
-// rather than stopping the battle.
-func controllerBrain(params string) *core.Brain {
-	if kv, err := ValidateParamsText(params); err == nil {
-		if b, err := NewUtilTac(kv); err == nil {
+// controllerBrainWithConfig builds the brain for canonical parameter text.
+func controllerBrainWithConfig(cfg *content.ModernAIConfig, params string) *core.Brain {
+	if kv, err := ValidateParamsTextWithConfig(cfg, params); err == nil {
+		if b, err := NewUtilTacWithConfig(cfg, kv); err == nil && b.Brain != nil {
 			return b.Brain
 		}
 	}
-	b, _ := NewUtilTac(nil)
+	if b, err := NewUtilTacWithConfig(cfg, nil); err == nil && b.Brain != nil {
+		return b.Brain
+	}
+	b, err := NewUtilTacWithConfig(nil, nil)
+	if err != nil || b.Brain == nil {
+		panic(fmt.Sprintf("aikit: stock util+tac brain construction failed: %v", err))
+	}
 	return b.Brain
 }
 
@@ -115,13 +127,19 @@ func controllerBrain(params string) *core.Brain {
 // think leaves the simulation thread, a third of the controllers' work there
 // on an eight-player match (docs/MODERN_AI_RESEARCH.md §5.1).
 func personaFor(m *ai.Manager) aikit.Persona {
-	var p aikit.Persona
-	switch session.ControllerDifficulty(m.Profile) {
+	var prof *ai.Profile
+	if m != nil {
+		prof = m.Profile
+	}
+	name := "medium"
+	switch session.ControllerDifficulty(prof) {
 	case ai.DifficultyEasy:
-		p = aikit.PersonaEasy
+		name = "easy"
 	case ai.DifficultyHard:
-		p = aikit.PersonaHard
-	default:
+		name = "hard"
+	}
+	p, ok := aikit.PersonaForDifficulty(catalogModernAI(m), name)
+	if !ok {
 		p = aikit.PersonaMed
 	}
 	p.Async = true

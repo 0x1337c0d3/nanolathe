@@ -39,3 +39,12 @@ func fillUnitScripts(fs vfs.FSOps, units map[string]*UnitDef) []string {
 func compileWeaponSection(section *formats.Section, sectionName string, prov Provenance) *WeaponDef {
 	return compileWeaponSectionWithPrior(section, sectionName, prov, nil)
 }
+
+func compileUnitSecondary(fs vfs.FSOps, discovery *UnitDef, language string) (string, error) {
+	_, _, warning, err := compileUnitSecondaryWithCanBuild(fs, discovery, language)
+	return warning, err
+}
+
+func unitSecondaryDiagnostic(fs vfs.FSOps, u *UnitDef, reason string) string {
+	return unitSecondaryDiagnosticAt(fs, u, "", reason)
+}

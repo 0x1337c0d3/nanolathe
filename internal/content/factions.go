@@ -10,6 +10,7 @@ import (
 	"strings"
 
 	"github.com/nanolathe-gg/nanolathe/formats"
+	"github.com/nanolathe-gg/nanolathe/formats/luadata"
 	"github.com/nanolathe-gg/nanolathe/vfs"
 )
 
@@ -32,21 +33,27 @@ type Faction struct {
 	Dir string
 }
 
-// The fragment files a declaration may hold. sidedata.tdf is what makes a
-// directory a declaration.
+// The fragment files a declaration may hold. sidedata.lua or sidedata.tdf is
+// what makes a directory a declaration.
 const (
-	factionSides     = "sidedata.tdf"
-	factionMovement  = "moveinfo.tdf"
-	factionSounds    = "sound.tdf"
-	factionWeapons   = "weapons.tdf"
-	factionDamage    = "damage.tdf"
-	factionDownloads = "download.tdf"
+	factionSides        = "sidedata.tdf"
+	factionSidesLua     = "sidedata.lua"
+	factionMovement     = "moveinfo.tdf"
+	factionMovementLua  = "moveinfo.lua"
+	factionSounds       = "sound.tdf"
+	factionSoundsLua    = "sound.lua"
+	factionWeapons      = "weapons.tdf"
+	factionWeaponsLua   = "weapons.lua"
+	factionDamage       = "damage.tdf"
+	factionDamageLua    = "damage.lua"
+	factionDownloads    = "download.tdf"
+	factionDownloadsLua = "download.lua"
 )
 
 // DiscoverFactions lists the faction declarations in fs: every factions/<id>
-// directory holding a sidedata.tdf, ordered by folded id so the composition
-// order never depends on mount order (I1). Content with no factions
-// directory has none.
+// directory holding a sidedata.lua or sidedata.tdf, ordered by folded id so
+// the composition order never depends on mount order (I1). Content with no
+// factions directory has none.
 func DiscoverFactions(fs vfs.FSOps) ([]Faction, error) {
 	if fs == nil {
 		return nil, nil
@@ -71,7 +78,7 @@ func DiscoverFactions(fs vfs.FSOps) ([]Faction, error) {
 			name = name[i+1:]
 		}
 		dir := FactionDir + "/" + strings.ToLower(name)
-		if info, err := fs.Stat(dir + "/" + factionSides); err != nil || info.IsDir {
+		if _, _, _, found := resolveDualFile(fs, dir+"/"+factionSidesLua, dir+"/"+factionSides); !found {
 			continue
 		}
 		out = append(out, Faction{ID: name, Dir: dir})
@@ -211,6 +218,53 @@ func composeFactionDamage(fs vfs.FSOps, weapons map[string]*WeaponDef, units map
 	}
 	var out []FactionDamage
 	for _, f := range factions {
+		chosenPath, info, isLua, found := resolveDualFile(fs, f.Dir+"/"+factionDamageLua, f.Dir+"/"+factionDamage)
+		if !found {
+			continue
+		}
+		if isLua {
+			prov := ProvenanceFrom(info)
+			root, err := evalLuaTable(fs, chosenPath, defaultLuaEvalOptions())
+			if err != nil {
+				return nil, err
+			}
+			sections, err := namedLuaSections(fs, root, chosenPath, "damage")
+			if err != nil {
+				return nil, err
+			}
+			for _, sec := range sections {
+				name := trimTDFSemantic(sec.name)
+				if name == "" {
+					continue
+				}
+				wd := weapons[CanonicalKey(name)]
+				if wd != nil && inFactionDeclaration(wd.Provenance) {
+					return nil, fmt.Errorf("nanolathe: faction damage names no base weapon: logical path %s, providers searched [%s], expected a base weapon name: %s", prov.LogicalPath, prov.ProviderID, name)
+				}
+				for _, e := range sec.table.Entries() {
+					if e.Value.IsNil() || e.Key.Kind() != luadata.KindString {
+						continue
+					}
+					unitKey := e.Key.String()
+					if sec.isArray && (asciiFoldContent(unitKey) == "key" || asciiFoldContent(unitKey) == "section") {
+						continue
+					}
+					if _, err := ownUnit(units, unitKey, prov); err != nil {
+						return nil, err
+					}
+					if wd == nil {
+						continue
+					}
+					if _, exists := wd.DamageOverride(unitKey); exists {
+						continue
+					}
+					damage := luaValueInt32(e.Value)
+					wd.addDamage(unitKey, damage)
+					out = append(out, FactionDamage{Weapon: wd.CanonicalKey, Unit: unitKey, Damage: damage, Provenance: prov})
+				}
+			}
+			continue
+		}
 		doc, prov, ok, err := factionFragment(fs, f, factionDamage, 1<<20)
 		if err != nil {
 			return nil, err
@@ -301,26 +355,21 @@ func composeFactionPlacements(fs vfs.FSOps, units map[string]*UnitDef, placement
 		}
 	}
 	for _, f := range factions {
-		doc, prov, ok, err := factionFragment(fs, f, factionDownloads, 1<<20)
-		if err != nil {
-			return nil, err
-		}
-		if !ok {
+		chosenPath, info, isLua, found := resolveDualFile(fs, f.Dir+"/"+factionDownloadsLua, f.Dir+"/"+factionDownloads)
+		if !found {
 			continue
 		}
 		first := map[string]int{} // builder key -> first MENU byte of this declaration
 		count := map[string]int{} // builder key -> products placed
 		seen := map[string]bool{}
-		for item, section := range doc.Root.Sections() {
-			builderName, _ := section.StringValue("UNITMENU", "")
-			productName, _ := section.StringValue("UNITNAME", "")
+		addPlacement := func(builderName, productName string, item int, prov Provenance) error {
 			product, err := ownUnit(units, productName, prov)
 			if err != nil {
-				return nil, err
+				return err
 			}
 			builder := units[CanonicalKey(trimTDFSemantic(builderName))]
 			if builder == nil || !builder.Builder || seen[builder.CanonicalKey+"|"+product.CanonicalKey] {
-				continue
+				return nil
 			}
 			seen[builder.CanonicalKey+"|"+product.CanonicalKey] = true
 			key := builder.CanonicalKey
@@ -330,7 +379,7 @@ func composeFactionPlacements(fs vfs.FSOps, units map[string]*UnitDef, placement
 			}
 			menu := first[key] + count[key]/factionPageButtons
 			if menu > 255 {
-				return nil, fmt.Errorf("nanolathe: faction menu entries exceed the page byte: logical path %s, providers searched [%s], expected at most page 254 of %s", prov.LogicalPath, prov.ProviderID, builder.UnitName)
+				return fmt.Errorf("nanolathe: faction menu entries exceed the page byte: logical path %s, providers searched [%s], expected at most page 254 of %s", prov.LogicalPath, prov.ProviderID, builder.UnitName)
 			}
 			placements = append(placements, DownloadMenuPlacement{
 				Builder:         builder.UnitName,
@@ -345,6 +394,75 @@ func composeFactionPlacements(fs vfs.FSOps, units map[string]*UnitDef, placement
 			})
 			count[key]++
 			used[key] = menu
+			return nil
+		}
+		if isLua {
+			prov := ProvenanceFrom(info)
+			root, err := evalLuaTable(fs, chosenPath, defaultLuaEvalOptions())
+			if err != nil {
+				return nil, err
+			}
+			menusTbl := root
+			if entry, ok := lookupLuaField(root, "menus"); ok {
+				if entry.Value.IsNil() {
+					menusTbl = nil
+				} else {
+					tbl, isTbl := entry.Value.AsTable()
+					if !isTbl {
+						return nil, luaTableContext(fs, root, &luadata.Error{
+							Kind:        luadata.ErrType,
+							LogicalPath: chosenPath,
+							Line:        entry.Line,
+							Column:      entry.Column,
+							Msg:         fmt.Sprintf("field %q must be a table, got %s", "menus", entry.Value.Kind()),
+						}, chosenPath)
+					}
+					menusTbl = tbl
+				}
+			} else if root.Len() == 0 {
+				menusTbl = nil
+			}
+			if menusTbl != nil {
+				for item, e := range menusTbl.IPairs() {
+					itemTbl, isTbl := e.Value.AsTable()
+					if !isTbl {
+						return nil, luaTableContext(fs, menusTbl, &luadata.Error{
+							Kind:        luadata.ErrType,
+							LogicalPath: chosenPath,
+							Line:        e.Line,
+							Column:      e.Column,
+							Msg:         fmt.Sprintf("download entry must be a table, got %s", e.Value.Kind()),
+						}, chosenPath)
+					}
+					builderName, ok := luaString(itemTbl, "builder", "")
+					if !ok {
+						builderName, _ = luaString(itemTbl, "unitmenu", "")
+					}
+					productName, ok := luaString(itemTbl, "unit", "")
+					if !ok {
+						productName, _ = luaString(itemTbl, "unitname", "")
+					}
+					if err := addPlacement(builderName, productName, item, prov); err != nil {
+						return nil, err
+					}
+				}
+			}
+			files++
+			continue
+		}
+		doc, prov, ok, err := factionFragment(fs, f, factionDownloads, 1<<20)
+		if err != nil {
+			return nil, err
+		}
+		if !ok {
+			continue
+		}
+		for item, section := range doc.Root.Sections() {
+			builderName, _ := section.StringValue("UNITMENU", "")
+			productName, _ := section.StringValue("UNITNAME", "")
+			if err := addPlacement(builderName, productName, item, prov); err != nil {
+				return nil, err
+			}
 		}
 		files++
 	}

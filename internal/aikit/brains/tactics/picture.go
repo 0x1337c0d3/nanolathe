@@ -3,6 +3,7 @@ package tactics
 import (
 	"github.com/nanolathe-gg/nanolathe/internal/aikit"
 	"github.com/nanolathe-gg/nanolathe/internal/aikit/core"
+	"github.com/nanolathe-gg/nanolathe/internal/content"
 )
 
 // zoneSectors is the edge of a target zone in sectors (4 × 128 = 512 wu):
@@ -75,12 +76,12 @@ func freshness(r *aikit.Remembered, tick uint32) int64 {
 // targetWeight is how much destroying a unit is worth to the army beyond
 // its cost: economy multiplies (it denies future income), defenses are
 // worth little by themselves (they are an obstacle, not a prize).
-func targetWeight(info *aikit.UnitInfo) (value, eco int64) {
+func targetWeightWith(ta *content.ModernAITacticsArmyConfig, info *aikit.UnitInfo) (value, eco int64) {
 	v := int64(info.Value)
 	r := info.Role
 	switch {
 	case r.Has(aikit.RoleCommander):
-		return commanderValue, 0
+		return ta.CommanderValue, 0
 	case r.Has(aikit.RoleExtractor):
 		return v * 3, v * 3
 	case r.Has(aikit.RoleBuilder):
@@ -96,15 +97,6 @@ func targetWeight(info *aikit.UnitInfo) (value, eco int64) {
 	}
 	return v, 0
 }
-
-// commanderValue is the target value of the enemy commander. Its authored
-// cost is enormous, but it is worth a decisive win only when it can
-// actually be killed, which the engagement prediction decides.
-const commanderValue = 8000
-
-// commanderDPSBonus stands in for the commander's manual super-weapon,
-// which the unit table leaves out of sustained damage.
-const commanderDPSBonus = 150
 
 // buildPicture rebuilds the influence grids, the target zones and the
 // global enemy force from the observation.
@@ -137,6 +129,7 @@ func (a *Army) buildPicture(b *core.Board) {
 	var mx, mz, mw int64
 	comSeen := false
 	m := b.K.Map
+	ta := &a.config().Tactics.Army
 	for i := range o.Memory {
 		r := &o.Memory[i]
 		info := r.Info
@@ -144,7 +137,7 @@ func (a *Army) buildPicture(b *core.Board) {
 		if info.DPS > 0 {
 			dps := int32(int64(info.DPS) * w / 1000)
 			if info.Role.Has(aikit.RoleCommander) {
-				dps += commanderDPSBonus
+				dps += int32(ta.CommanderDPSBonus)
 			}
 			if r.Building {
 				a.addDisc(a.static, r.X, r.Z, info.Range+aikit.SectorWorld/2, dps)
@@ -152,7 +145,7 @@ func (a *Army) buildPicture(b *core.Board) {
 			} else {
 				a.addDisc(a.danger, r.X, r.Z, info.Range+info.Speed*3, dps)
 				if !r.Building && info.Role.Any(aikit.RoleCombat|aikit.RoleCommander) {
-					a.enemyMob.addEnemy(info, int64(info.HP), w)
+					a.enemyMob.addEnemyWith(ta, info, int64(info.HP), w)
 					if !info.Role.Has(aikit.RoleCommander) {
 						mx += int64(r.X) * w
 						mz += int64(r.Z) * w
@@ -164,7 +157,7 @@ func (a *Army) buildPicture(b *core.Board) {
 		if info.AirDPS > 0 && !(a.P.Air && info.Role.Has(aikit.RoleAir)) {
 			a.addDisc(a.aa, r.X, r.Z, info.Range+aikit.SectorWorld/2, int32(int64(info.AirDPS)*w/1000))
 		}
-		v, eco := targetWeight(info)
+		v, eco := targetWeightWith(ta, info)
 		v = v * w / 1000
 		eco = eco * w / 1000
 		if v > 0 {
@@ -210,7 +203,7 @@ func (a *Army) buildPicture(b *core.Board) {
 		if c.Info != nil {
 			continue
 		}
-		a.addDisc(a.danger, c.X, c.Z, 2*aikit.SectorWorld, blipDPS)
+		a.addDisc(a.danger, c.X, c.Z, 2*aikit.SectorWorld, int32(ta.BlipDPS))
 	}
 	// Own side: known ground, assets and fresh damage.
 	a.seenNow = a.seenNow[:0]
@@ -288,7 +281,7 @@ func (a *Army) buildPicture(b *core.Board) {
 			}
 		}
 		if base >= 0 {
-			a.zones[base].value += commanderValue / 2
+			a.zones[base].value += ta.CommanderValue / 2
 			com = a.commanderOf(b.K.Table, a.zones[base].facSide)
 		}
 	}
@@ -303,20 +296,20 @@ func (a *Army) buildPicture(b *core.Board) {
 		z.x, z.z = int32(z.vx/z.value), int32(z.vz/z.value)
 		if int32(i) == base {
 			// The presumed commander's value has no position of its own.
-			z.x, z.z = int32(z.vx/(z.value-commanderValue/2)), int32(z.vz/(z.value-commanderValue/2))
+			z.x, z.z = int32(z.vx/(z.value-ta.CommanderValue/2)), int32(z.vz/(z.value-ta.CommanderValue/2))
 		}
 		a.enemyAt(b, z.x, z.z, &z.stat, &z.mob)
 		if int32(i) == base && com != nil {
-			z.mob.addEnemy(com, int64(com.HP), 500)
+			z.mob.addEnemyWith(ta, com, int64(com.HP), 500)
 		}
 		if int32(i) == base && a.P.Naval && a.reachReady && z.nval > 0 {
 			// The commander presumed at work among its factories is within
 			// the fleet's guns when that base is: count it for the fleet.
 			fake := aikit.Remembered{Info: com, X: z.x, Z: z.z, Building: true}
 			if com != nil && a.navalHittable(m, &fake) {
-				z.nval += commanderValue / 2
-				z.nvx += int64(z.x) * (commanderValue / 2)
-				z.nvz += int64(z.z) * (commanderValue / 2)
+				z.nval += ta.CommanderValue / 2
+				z.nvx += int64(z.x) * (ta.CommanderValue / 2)
+				z.nvz += int64(z.z) * (ta.CommanderValue / 2)
 			}
 		}
 		if z.nval > 0 {
@@ -426,14 +419,15 @@ func (a *Army) enemyAt(b *core.Board, x, z int32, stat, mob *force) {
 				default:
 					continue
 				}
-				mob.addEnemy(r.Info, int64(r.Info.HP), w)
+				mob.addEnemyWith(&a.config().Tactics.Army, r.Info, int64(r.Info.HP), w)
 			}
 		}
 	}
+	ta := &a.config().Tactics.Army
 	for _, i := range a.blips {
 		c := &o.Enemy[i]
 		if aikit.Dist2(c.X, c.Z, x, z) <= nearMobile*nearMobile {
-			mob.addGeneric(1000)
+			mob.addGenericWith(ta, 1000)
 		}
 	}
 }
@@ -443,6 +437,7 @@ func (a *Army) enemyAt(b *core.Board, x, z int32, stat, mob *force) {
 // weight, static defenses whose reach covers it, and radar contacts.
 func (a *Army) localEnemy(b *core.Board, x, z, radius int32, out *force, stat *force) {
 	*out, *stat = force{}, force{}
+	ta := &a.config().Tactics.Army
 	o := b.O
 	r2 := int64(radius) * int64(radius)
 	for i := range o.Enemy {
@@ -450,7 +445,7 @@ func (a *Army) localEnemy(b *core.Board, x, z, radius int32, out *force, stat *f
 		d2 := aikit.Dist2(c.X, c.Z, x, z)
 		if c.Info == nil {
 			if d2 <= r2 {
-				out.addGeneric(1000)
+				out.addGenericWith(ta, 1000)
 			}
 			continue
 		}
@@ -463,7 +458,7 @@ func (a *Army) localEnemy(b *core.Board, x, z, radius int32, out *force, stat *f
 		if d2 > r2 {
 			continue
 		}
-		out.addEnemy(c.Info, int64(c.Info.HP)*int64(c.HPPct)/100, 1000)
+		out.addEnemyWith(ta, c.Info, int64(c.Info.HP)*int64(c.HPPct)/100, 1000)
 	}
 	tick := b.Tick
 	for i := range o.Memory {
@@ -483,7 +478,7 @@ func (a *Army) localEnemy(b *core.Board, x, z, radius int32, out *force, stat *f
 		if r.LastSeen == tick || tick-r.LastSeen > 150 || d2 > r2 {
 			continue // visible ones were counted above; old ones are elsewhere
 		}
-		out.addEnemy(info, int64(info.HP), 500)
+		out.addEnemyWith(ta, info, int64(info.HP), 500)
 	}
 }
 
@@ -537,15 +532,16 @@ func (a *Army) findApproach(b *core.Board) {
 		in.sz += int64(z)
 		in.sw++
 	}
+	ta := &a.config().Tactics.Army
 	for i := range o.Enemy {
 		c := &o.Enemy[i]
 		if !closing(c.X, c.Z, c.Info) {
 			continue
 		}
 		if c.Info == nil {
-			in.enemy.addGeneric(1000)
+			in.enemy.addGenericWith(ta, 1000)
 		} else {
-			in.enemy.addEnemy(c.Info, int64(c.Info.HP)*int64(c.HPPct)/100, 1000)
+			in.enemy.addEnemyWith(ta, c.Info, int64(c.Info.HP)*int64(c.HPPct)/100, 1000)
 		}
 		add(c.X, c.Z)
 	}
@@ -554,7 +550,7 @@ func (a *Army) findApproach(b *core.Board) {
 		if r.Building || r.Info == nil || r.LastSeen == b.Tick || b.Tick-r.LastSeen > warnFresh || !closing(r.X, r.Z, r.Info) {
 			continue
 		}
-		in.enemy.addEnemy(r.Info, int64(r.Info.HP), 1000)
+		in.enemy.addEnemyWith(ta, r.Info, int64(r.Info.HP), 1000)
 		add(r.X, r.Z)
 	}
 	if in.sw == 0 || in.enemy.value < warnValue {
@@ -567,6 +563,7 @@ func (a *Army) findApproach(b *core.Board) {
 // findIncidents groups visible armed enemies that threaten own assets
 // (buildings, builders, the commander) into at most maxIncidents clusters.
 func (a *Army) findIncidents(b *core.Board) {
+	ta := &a.config().Tactics.Army
 	o := b.O
 	a.incidents = a.incidents[:0]
 	var comX, comZ int32
@@ -608,9 +605,9 @@ func (a *Army) findIncidents(b *core.Board) {
 			in.naval = false
 		}
 		if info == nil {
-			in.enemy.addGeneric(1000)
+			in.enemy.addGenericWith(ta, 1000)
 		} else {
-			in.enemy.addEnemy(info, int64(info.HP)*int64(c.HPPct)/100, 1000)
+			in.enemy.addEnemyWith(ta, info, int64(info.HP)*int64(c.HPPct)/100, 1000)
 		}
 		in.sx += int64(c.X)
 		in.sz += int64(c.Z)

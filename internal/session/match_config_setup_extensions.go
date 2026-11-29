@@ -21,10 +21,14 @@ const (
 	// reproducing the battle needs, which belongs in a required record
 	// (§10 "Header extensions"), with the same admission contract.
 	matchGeneratedMapExtension = 20
+	// matchModernAIExtension carries non-stock Modern AI tuning so online
+	// matches and replays reproduce identically regardless of later disk
+	// gamedata/modern_ai.lua or settings.json edits.
+	matchModernAIExtension = 21
 )
 
 func matchSetupExtension(id uint16) bool {
-	return id == matchChosenStartsExtension || id == matchAlliedSightExtension || id == matchBuilderSpeedExtension || id == matchGeneratedMapExtension
+	return id == matchChosenStartsExtension || id == matchAlliedSightExtension || id == matchBuilderSpeedExtension || id == matchGeneratedMapExtension || id == matchModernAIExtension
 }
 
 func (r *MatchConfigRequest) hasChosenStarts() bool {
@@ -112,6 +116,18 @@ func (r *MatchConfigRequest) consumeSetupExtensions() error {
 				return matchFieldError("generatedMap", "typed recipe equal to extension 20 when both are supplied")
 			}
 			r.GeneratedMap = append([]byte(nil), e.Data...)
+		case matchModernAIExtension:
+			cfg, err := content.DecodeModernAI(e.Data)
+			if err != nil {
+				return matchFieldError("modernAI", fmt.Sprintf("extension 21 valid Modern AI payload: %v", err))
+			}
+			if cfg.IsStockDefault() {
+				return matchFieldError("modernAI", "omit extension 21 when Modern AI matches the stock default")
+			}
+			if r.ModernAI != nil && !r.ModernAI.Equal(cfg) {
+				return matchFieldError("modernAI", "typed Modern AI equal to extension 21 when both are supplied")
+			}
+			r.ModernAI = cfg
 		default:
 			kept = append(kept, e)
 		}
@@ -147,6 +163,13 @@ func (r *MatchConfigRequest) setupExtensions() ([]MatchConfigExtension, error) {
 	}
 	if len(r.GeneratedMap) != 0 {
 		fields = append(fields, MatchConfigExtension{ID: matchGeneratedMapExtension, Required: true, Data: append([]byte(nil), r.GeneratedMap...)})
+	}
+	if r.ModernAI != nil && !r.ModernAI.IsStockDefault() {
+		data := content.EncodeModernAI(r.ModernAI)
+		if len(data) > matchConfigMaxExtensionLen {
+			return nil, matchFieldError("modernAI", fmt.Sprintf("at most %d encoded bytes", matchConfigMaxExtensionLen))
+		}
+		fields = append(fields, MatchConfigExtension{ID: matchModernAIExtension, Required: true, Data: data})
 	}
 	fields = append(fields, r.Extensions...)
 	if len(fields) > matchConfigMaxExtensions {
