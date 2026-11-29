@@ -1069,6 +1069,13 @@ func compileUnitLua(fs vfs.FSOps, tbl *luadata.Table, logicalPath, language stri
 		extensionKeys |= unitExtVeterancyThresholds
 		if vtTbl, isTbl := vtEntry.Value.AsTable(); isTbl {
 			for _, item := range vtTbl.IPairs() {
+				if item.Value.Kind() == luadata.KindString {
+					s, _ := item.Value.AsString()
+					if v, ok := parseUnsignedThreshold(strings.TrimSpace(s)); ok {
+						veterancyThresholds = append(veterancyThresholds, v)
+					}
+					continue
+				}
 				veterancyThresholds = append(veterancyThresholds, uint32(luaValueInt32(item.Value)))
 			}
 			if len(veterancyThresholds) == 0 {

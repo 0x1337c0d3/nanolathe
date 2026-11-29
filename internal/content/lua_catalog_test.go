@@ -450,34 +450,34 @@ func TestLuaSidesBuildMenusMovementSoundsDownloadsAndFactions(t *testing.T) {
 
 	// Download menus: page vs raw menu=0, downloadable warning, <=30 cutoff, and full Catalog with inline canbuild + Lua factions.
 	fullFS := mountFixtureArchives(t, map[string]string{
-		"gamedata/sidedata.lua":     sidedataLua,
-		"gamedata/moveinfo.lua":     `return { classes = { { name = "TANK2", footprintx = 2, footprintz = 2, maxslope = 20 } } }`,
-		"gamedata/sound.lua":        soundLua,
-		"gamedata/allsound.lua":     allSoundLua,
-		"units/armcom.lua":          `return unit { unitname = "ARMCOM", side = "ARM", builder = true, objectname = "ARMCOM", canbuild = { "ARMMEX" } }`,
-		"units/armmex.lua":          `return unit { unitname = "ARMMEX", side = "ARM", objectname = "ARMCOM" }`,
-		"units/armdl.lua":           `return unit { unitname = "ARMDL", side = "ARM", objectname = "ARMCOM" }`,
-		"units/packunit.lua":        `return unit { unitname = "PACKUNIT", side = "ARM", objectname = "ARMCOM" }`,
-		"weapons/base.lua":          `return { NOWEAPON = { id = 0 }, ARM_LASER = { id = 1, range = 200, damage = { default = 10 } } }`,
-		"features/rock/rock.lua":    `return { ROCK = { metal = 5 } }`,
-		"download/armdl.lua":        `return { menus = { { builder = "ARMCOM", page = 1, button = 0, unit = "ARMDL" }, { builder = "ARMCOM", menu = 0, button = 1, unit = "ARMMEX" } } }`,
-		"ai/default.lua":            `return { any = { weights = { ARMMEX = 0.5 } } }`,
+		"gamedata/sidedata.lua":      sidedataLua,
+		"gamedata/moveinfo.lua":      `return { classes = { { name = "TANK2", footprintx = 2, footprintz = 2, maxslope = 20 } } }`,
+		"gamedata/sound.lua":         soundLua,
+		"gamedata/allsound.lua":      allSoundLua,
+		"units/armcom.lua":           `return unit { unitname = "ARMCOM", side = "ARM", builder = true, objectname = "ARMCOM", canbuild = { "ARMMEX" } }`,
+		"units/armmex.lua":           `return unit { unitname = "ARMMEX", side = "ARM", objectname = "ARMCOM" }`,
+		"units/armdl.lua":            `return unit { unitname = "ARMDL", side = "ARM", objectname = "ARMCOM" }`,
+		"units/packunit.lua":         `return unit { unitname = "PACKUNIT", side = "ARM", objectname = "ARMCOM" }`,
+		"weapons/base.lua":           `return { NOWEAPON = { id = 0 }, ARM_LASER = { id = 1, range = 200, damage = { default = 10 } } }`,
+		"features/rock/rock.lua":     `return { ROCK = { metal = 5 } }`,
+		"download/armdl.lua":         `return { menus = { { builder = "ARMCOM", page = 1, button = 0, unit = "ARMDL" }, { builder = "ARMCOM", menu = 0, button = 1, unit = "ARMMEX" } } }`,
+		"ai/default.lua":             `return { any = { weights = { ARMMEX = 0.5 } } }`,
 		"factions/pack/sidedata.lua": `return { sides = {}, canbuild = {} }`,
 		"factions/pack/moveinfo.lua": `return { classes = { { name = "PACK_MOVE", footprintx = 3, footprintz = 3 } } }`,
 		"factions/pack/sound.lua":    `return { categories = { PACK_SND = { select1 = "psel" } } }`,
 		"factions/pack/weapons.lua":  `return { PACK_GUN = { id = 1, range = 300 } }`,
 		"factions/pack/damage.lua":   `return { ARM_LASER = { packunit = 77 } }`,
 		"factions/pack/download.lua": `return { menus = { { builder = "ARMCOM", unit = "PACKUNIT" } } }`,
-		"objects3d/armcom.3do":      string(frozenFixtureModel(t, 1, 8)),
-		"scripts/armcom.cob":        string(frozenFixtureCOB([]uint32{frozenFixtureCreate}, []string{"Create"}, []uint32{0}, []string{"base"})),
-		"scripts/armmex.cob":        string(frozenFixtureCOB([]uint32{frozenFixtureCreate}, []string{"Create"}, []uint32{0}, []string{"base"})),
-		"scripts/armdl.cob":         string(frozenFixtureCOB([]uint32{frozenFixtureCreate}, []string{"Create"}, []uint32{0}, []string{"base"})),
-		"scripts/packunit.cob":      string(frozenFixtureCOB([]uint32{frozenFixtureCreate}, []string{"Create"}, []uint32{0}, []string{"base"})),
-		"maps/test.ota":             "[GlobalHeader]{}",
-		"maps/test.tnt":             string(tntBytes),
-		"gamedata/los.tdf":          "[TABLEINFO]{numtables=1;}[TABLE1]{numlines=1;line1=1,1,1;}",
-		"gamedata/meteor.tdf":       "[DEFAULT]{}",
-		"anims/vismasks.gaf":        string(frozenFixtureGAF(t, "vismask", 1, 1, 1, 1, 1, 1, 1, 1, 1, 1)),
+		"objects3d/armcom.3do":       string(frozenFixtureModel(t, 1, 8)),
+		"scripts/armcom.cob":         string(frozenFixtureCOB([]uint32{frozenFixtureCreate}, []string{"Create"}, []uint32{0}, []string{"base"})),
+		"scripts/armmex.cob":         string(frozenFixtureCOB([]uint32{frozenFixtureCreate}, []string{"Create"}, []uint32{0}, []string{"base"})),
+		"scripts/armdl.cob":          string(frozenFixtureCOB([]uint32{frozenFixtureCreate}, []string{"Create"}, []uint32{0}, []string{"base"})),
+		"scripts/packunit.cob":       string(frozenFixtureCOB([]uint32{frozenFixtureCreate}, []string{"Create"}, []uint32{0}, []string{"base"})),
+		"maps/test.ota":              "[GlobalHeader]{}",
+		"maps/test.tnt":              string(tntBytes),
+		"gamedata/los.tdf":           "[TABLEINFO]{numtables=1;}[TABLE1]{numlines=1;line1=1,1,1;}",
+		"gamedata/meteor.tdf":        "[DEFAULT]{}",
+		"anims/vismasks.gaf":         string(frozenFixtureGAF(t, "vismask", 1, 1, 1, 1, 1, 1, 1, 1, 1, 1)),
 	})
 
 	cat, err := Compile(fullFS)
@@ -686,5 +686,52 @@ func TestLuaBoundaryRulesMovementAllSoundDownloadAndSideErrors(t *testing.T) {
 	if len(dlPlacements) != 2 || dlPlacements[0].Product != "ARMWAR" || dlPlacements[0].VisiblePage() != -1 ||
 		dlPlacements[1].Product != "ARMFLEA" || dlPlacements[1].VisiblePage() != 1 || dlPlacements[1].Provenance.LogicalPath != "download/a.lua" {
 		t.Fatalf("download placements = %+v", dlPlacements)
+	}
+}
+
+func TestLuaUnitVeterancyThresholdsUnsignedStringItems(t *testing.T) {
+	fbi := `[UNITINFO]
+{
+	UnitName=VETTEST;
+	VeterancyThresholds=5 3000000000 4000000000 invalid;
+}`
+	luaSrc := `return unit {
+	unitname = "VETTEST",
+	veterancy_thresholds = { "5", "3000000000", 4000000000, "invalid" },
+}`
+	resFBI, err := compileUnitsWithLanguage(newFixtureFS(t, fixtureFile{path: "units/vettest.fbi", data: fbi}), "")
+	if err != nil {
+		t.Fatalf("compile FBI unit: %v", err)
+	}
+	resLua, err := compileUnitsWithLanguage(newFixtureFS(t, fixtureFile{path: "units/vettest.lua", data: luaSrc}), "")
+	if err != nil {
+		t.Fatalf("compile Lua unit: %v", err)
+	}
+	uf, ul := resFBI.units["vettest"], resLua.units["vettest"]
+	if uf == nil || ul == nil {
+		t.Fatalf("missing compiled units: fbi=%v lua=%v", uf, ul)
+	}
+	want := []uint32{5, 3000000000, 4000000000}
+	if len(ul.VeterancyThresholds) != len(want) ||
+		ul.VeterancyThresholds[0] != want[0] ||
+		ul.VeterancyThresholds[1] != want[1] ||
+		ul.VeterancyThresholds[2] != want[2] {
+		t.Fatalf("VeterancyThresholds = %v, want %v", ul.VeterancyThresholds, want)
+	}
+	if uf.Hash != ul.Hash {
+		t.Fatalf("FBI vs Lua veterancy threshold hash mismatch: fbi=%s lua=%s", uf.Hash, ul.Hash)
+	}
+
+	// All-invalid string items in a Lua array fall back to defaults (5, 10, 15, 20, 25).
+	resFallback, err := compileUnitsWithLanguage(newFixtureFS(t, fixtureFile{
+		path: "units/vetdef.lua",
+		data: `return unit { unitname = "VETDEF", veterancy_thresholds = { "invalid", "" } }`,
+	}), "")
+	if err != nil {
+		t.Fatalf("compile Lua fallback unit: %v", err)
+	}
+	gotDef := resFallback.units["vetdef"].VeterancyThresholds
+	if len(gotDef) != 5 || gotDef[0] != 5 || gotDef[4] != 25 {
+		t.Fatalf("fallback VeterancyThresholds = %v, want [5 10 15 20 25]", gotDef)
 	}
 }
