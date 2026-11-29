@@ -146,8 +146,20 @@ func (m *maskedConvertibleFS) Sources(name string) []vfs.EntryInfo {
 
 // overlayFSOps layers top (the exported --out directory at priority 1000) above base.
 type overlayFSOps struct {
-	top  *vfs.FS
-	base vfs.FSOps
+	top              *vfs.FS
+	base             vfs.FSOps
+	archiveProviders map[string]string
+}
+
+func (o *overlayFSOps) applyArchiveProvider(info vfs.EntryInfo) vfs.EntryInfo {
+	if o.archiveProviders == nil || info.IsDir {
+		return info
+	}
+	if provID, ok := o.archiveProviders[cleanLogicalPath(info.Path)]; ok && provID != "" {
+		info.Source.MountRoot = ""
+		info.Source.SourcePath = provID
+	}
+	return info
 }
 
 func (o *overlayFSOps) Open(name string) (vfs.File, error) {
@@ -168,7 +180,10 @@ func (o *overlayFSOps) ReadFileLimit(name string, maxBytes int64) ([]byte, error
 
 func (o *overlayFSOps) Stat(name string) (vfs.EntryInfo, error) {
 	info, err := o.top.Stat(name)
-	if err == nil || !errors.Is(err, vfs.ErrNotFound) {
+	if err == nil {
+		return o.applyArchiveProvider(info), nil
+	}
+	if !errors.Is(err, vfs.ErrNotFound) {
 		return info, err
 	}
 	return o.base.Stat(name)
@@ -200,7 +215,7 @@ func (o *overlayFSOps) ReadDir(name string) ([]vfs.EntryInfo, error) {
 		k := cleanLogicalPath(e.Path)
 		if !seen[k] {
 			seen[k] = true
-			merged = append(merged, e)
+			merged = append(merged, o.applyArchiveProvider(e))
 		}
 	}
 	for _, e := range baseEntries {
@@ -240,7 +255,7 @@ func (o *overlayFSOps) RetailReadDir(name string) ([]vfs.EntryInfo, error) {
 		k := cleanLogicalPath(e.Path)
 		if !seen[k] {
 			seen[k] = true
-			merged = append(merged, e)
+			merged = append(merged, o.applyArchiveProvider(e))
 		}
 	}
 	for _, e := range baseEntries {
@@ -255,9 +270,42 @@ func (o *overlayFSOps) RetailReadDir(name string) ([]vfs.EntryInfo, error) {
 
 func (o *overlayFSOps) Sources(name string) []vfs.EntryInfo {
 	var out []vfs.EntryInfo
-	out = append(out, o.top.Sources(name)...)
+	for _, e := range o.top.Sources(name) {
+		out = append(out, o.applyArchiveProvider(e))
+	}
 	if s, ok := o.base.(interface{ Sources(string) []vfs.EntryInfo }); ok {
 		out = append(out, s.Sources(name)...)
+	}
+	return out
+}
+
+func buildArchiveProvidersFromSource(srcView vfs.FSOps) map[string]string {
+	out := make(map[string]string)
+	if rawEntries, err := srcView.ReadDir("units"); err == nil {
+		for _, e := range selectDualEntries(rawEntries, ".fbi") {
+			if isArchiveProvider(e.Source) {
+				stem := stripExt(path.Base(e.Path), ".fbi", ".lua")
+				out[cleanLogicalPath("units/"+strings.ToLower(stem)+".lua")] = e.Source.ProviderID()
+			}
+		}
+	}
+	if factions, err := content.DiscoverFactions(srcView); err == nil {
+		frags := [][2]string{
+			{"sidedata.lua", "sidedata.tdf"},
+			{"moveinfo.lua", "moveinfo.tdf"},
+			{"sound.lua", "sound.tdf"},
+			{"weapons.lua", "weapons.tdf"},
+			{"damage.lua", "damage.tdf"},
+			{"download.lua", "download.tdf"},
+		}
+		for _, f := range factions {
+			for _, fr := range frags {
+				_, chosenInfo, _, found := resolveDualFile(srcView, f.Dir+"/"+fr[0], f.Dir+"/"+fr[1])
+				if found && isArchiveProvider(chosenInfo.Source) {
+					out[cleanLogicalPath(f.Dir+"/"+fr[0])] = chosenInfo.Source.ProviderID()
+				}
+			}
+		}
 	}
 	return out
 }
@@ -279,7 +327,13 @@ func runVerify(srcView vfs.FSOps, outDir string, limits content.Limits, lang str
 	} else {
 		baseView = srcView
 	}
-	dstView := &overlayFSOps{top: outFS, base: baseView}
+	var archiveProviders map[string]string
+	if rep != nil && rep.ArchiveProviders != nil {
+		archiveProviders = rep.ArchiveProviders
+	} else {
+		archiveProviders = buildArchiveProvidersFromSource(srcView)
+	}
+	dstView := &overlayFSOps{top: outFS, base: baseView, archiveProviders: archiveProviders}
 
 	if rep.WroteModernAI {
 		info, err := dstView.Stat("gamedata/modern_ai.lua")
@@ -300,8 +354,9 @@ func runVerify(srcView vfs.FSOps, outDir string, limits content.Limits, lang str
 			if info.Source.Priority != outOverlayPriority {
 				return fmt.Errorf("nanolathe: verify: exported file %s was shadowed by priority %d (%s)", logical, info.Source.Priority, info.Source.ProviderID())
 			}
-			if strings.HasPrefix(logical, "scripts/") && strings.HasSuffix(logical, ".bos") && !strings.HasPrefix(logical, "scripts/headers/") {
-				unitKey := stripExt(path.Base(logical), ".bos")
+			lp := cleanLogicalPath(logical)
+			if strings.HasPrefix(lp, "scripts/") && strings.HasSuffix(lp, ".bos") && !strings.Contains(strings.TrimPrefix(lp, "scripts/"), "/") {
+				unitKey := stripExt(path.Base(lp), ".bos")
 				res := content.ResolveUnitScript(dstView, unitKey)
 				if !res.Found || !res.IsBOS || res.Info.Source.Priority != outOverlayPriority {
 					return fmt.Errorf("nanolathe: verify: exported script %s did not win script resolution (got path=%s isBOS=%v priority=%d)",
@@ -334,8 +389,42 @@ func runVerify(srcView vfs.FSOps, outDir string, limits content.Limits, lang str
 		}
 	}
 
-	if err := compareUnitsAndPrograms(srcCat, dstCat, lang); err != nil {
+	checkedScripts, err := compareUnitsAndPrograms(srcView, dstView, srcCat, dstCat, lang)
+	if err != nil {
 		return err
+	}
+	if rep != nil {
+		for _, logical := range rep.ExportedFiles {
+			lp := cleanLogicalPath(logical)
+			if !strings.HasPrefix(lp, "scripts/") || !strings.HasSuffix(lp, ".bos") {
+				continue
+			}
+			rel := strings.TrimPrefix(lp, "scripts/")
+			if strings.Contains(rel, "/") {
+				continue
+			}
+			unitKey := content.CanonicalKey(stripExt(rel, ".bos"))
+			if unitKey == "" || checkedScripts[unitKey] {
+				continue
+			}
+			checkedScripts[unitKey] = true
+			sProg, _, _, sFound, sErr := content.LoadUnitScript(srcView, unitKey)
+			if sFound && sErr != nil {
+				return sErr
+			}
+			dProg, _, _, dFound, dErr := content.LoadUnitScript(dstView, unitKey)
+			if dFound && dErr != nil {
+				return dErr
+			}
+			if (sProg == nil) != (dProg == nil) {
+				return fmt.Errorf("nanolathe: verify cob.Program %q: nilness mismatch (%v vs %v)", unitKey, sProg != nil, dProg != nil)
+			}
+			if sProg != nil {
+				if err := compareProgram(unitKey, sProg, dProg); err != nil {
+					return err
+				}
+			}
+		}
 	}
 	if err := compareWeapons(srcCat, dstCat); err != nil {
 		return err
@@ -377,26 +466,27 @@ func compareWeaponLink(field string, a, b *content.WeaponDef) error {
 	return nil
 }
 
-func compareUnitsAndPrograms(srcCat, dstCat *content.Catalog, lang string) error {
+func compareUnitsAndPrograms(srcView, dstView vfs.FSOps, srcCat, dstCat *content.Catalog, lang string) (map[string]bool, error) {
 	srcRecs := srcCat.UnitRecords()
 	dstRecs := dstCat.UnitRecords()
 	if len(srcRecs) != len(dstRecs) {
-		return fmt.Errorf("nanolathe: verify UnitDef: record count %d vs %d", len(srcRecs), len(dstRecs))
+		return nil, fmt.Errorf("nanolathe: verify UnitDef: record count %d vs %d", len(srcRecs), len(dstRecs))
 	}
 	if len(srcCat.Units) != len(dstCat.Units) {
-		return fmt.Errorf("nanolathe: verify UnitDef: map len %d vs %d", len(srcCat.Units), len(dstCat.Units))
+		return nil, fmt.Errorf("nanolathe: verify UnitDef: map len %d vs %d", len(srcCat.Units), len(dstCat.Units))
 	}
 	for k := range srcCat.Units {
 		su, du := srcCat.Units[k], dstCat.Units[k]
 		if du == nil || su.UnitDefID != du.UnitDefID {
-			return fmt.Errorf("nanolathe: verify UnitDef: map key %q mismatch (%v vs %v)", k, su, du)
+			return nil, fmt.Errorf("nanolathe: verify UnitDef: map key %q mismatch (%v vs %v)", k, su, du)
 		}
 	}
 
+	checkedScripts := make(map[string]bool, len(srcRecs))
 	for i := range srcRecs {
 		su, du := srcRecs[i], dstRecs[i]
 		if su.UnitDefID != du.UnitDefID || su.CanonicalKey != du.CanonicalKey || su.Hash != du.Hash {
-			return fmt.Errorf("nanolathe: verify UnitDef[%d] (%s): identity/hash mismatch (%s vs %s)", i, su.UnitName, su.Hash, du.Hash)
+			return nil, fmt.Errorf("nanolathe: verify UnitDef[%d] (%s): identity/hash mismatch (%s vs %s)", i, su.UnitName, su.Hash, du.Hash)
 		}
 		if su.Name != du.Name || su.Description != du.Description || su.Side != du.Side ||
 			su.ObjectName != du.ObjectName || su.Category != du.Category ||
@@ -407,16 +497,16 @@ func compareUnitsAndPrograms(srcCat, dstCat *content.Catalog, lang string) error
 			su.HasPageZeroGUI != du.HasPageZeroGUI || su.LimitEnabled != du.LimitEnabled ||
 			su.Limit != du.Limit || su.UnitLimit != du.UnitLimit || su.BuilderSpeed != du.BuilderSpeed ||
 			su.NanolatheInfector != du.NanolatheInfector {
-			return fmt.Errorf("nanolathe: verify UnitDef %q: field mismatch", su.UnitName)
+			return nil, fmt.Errorf("nanolathe: verify UnitDef %q: field mismatch", su.UnitName)
 		}
 		if !mapsEqualStr(su.Unknown, du.Unknown) {
-			return fmt.Errorf("nanolathe: verify UnitDef %q: Unknown mismatch:\n  src=%v\n  dst=%v", su.UnitName, su.Unknown, du.Unknown)
+			return nil, fmt.Errorf("nanolathe: verify UnitDef %q: Unknown mismatch:\n  src=%v\n  dst=%v", su.UnitName, su.Unknown, du.Unknown)
 		}
 		if lang != "" {
 			for _, suffix := range []string{"name", "description"} {
 				lk := strings.ToLower(lang + suffix)
 				if lookupFoldedMap(su.Unknown, lk) != lookupFoldedMap(du.Unknown, lk) {
-					return fmt.Errorf("nanolathe: verify UnitDef %q: %s mismatch", su.UnitName, lk)
+					return nil, fmt.Errorf("nanolathe: verify UnitDef %q: %s mismatch", su.UnitName, lk)
 				}
 			}
 		}
@@ -433,21 +523,30 @@ func compareUnitsAndPrograms(srcCat, dstCat *content.Catalog, lang string) error
 			{"TransportedSelfDestructAsDef", su.TransportedSelfDestructAsDef, du.TransportedSelfDestructAsDef},
 		} {
 			if err := compareWeaponLink(pair.name, pair.a, pair.b); err != nil {
-				return fmt.Errorf("nanolathe: verify UnitDef %q: %w", su.UnitName, err)
+				return nil, fmt.Errorf("nanolathe: verify UnitDef %q: %w", su.UnitName, err)
 			}
 		}
 
 		// Type 10: cob.Program parity.
+		if su.Script == nil || du.Script == nil {
+			if _, _, _, srcFound, srcErr := content.LoadUnitScript(srcView, su.UnitName); srcFound && srcErr != nil {
+				return nil, srcErr
+			}
+			if _, _, _, dstFound, dstErr := content.LoadUnitScript(dstView, du.UnitName); dstFound && dstErr != nil {
+				return nil, dstErr
+			}
+		}
 		if (su.Script == nil) != (du.Script == nil) {
-			return fmt.Errorf("nanolathe: verify cob.Program %q: nilness mismatch (%v vs %v)", su.UnitName, su.Script != nil, du.Script != nil)
+			return nil, fmt.Errorf("nanolathe: verify cob.Program %q: nilness mismatch (%v vs %v)", su.UnitName, su.Script != nil, du.Script != nil)
 		}
 		if su.Script != nil {
 			if err := compareProgram(su.UnitName, su.Script, du.Script); err != nil {
-				return err
+				return nil, err
 			}
 		}
+		checkedScripts[content.CanonicalKey(su.UnitName)] = true
 	}
-	return nil
+	return checkedScripts, nil
 }
 
 func lookupFoldedMap(m map[string]string, foldedKey string) string {
@@ -811,9 +910,10 @@ func compareProgram(unitName string, sp, dp *cob.Program) error {
 		}
 	}
 	// Verify buildAnimation call-graph classification equivalence.
-	if !slices.Equal(buildAnimFunctionIDs(sp), buildAnimFunctionIDs(dp)) {
+	sAnim, dAnim := buildAnimFunctionIDs(sp), buildAnimFunctionIDs(dp)
+	if !slices.Equal(sAnim, dAnim) {
 		return fmt.Errorf("nanolathe: verify cob.Program %q: buildAnimation function IDs %v vs %v",
-			unitName, buildAnimFunctionIDs(sp), buildAnimFunctionIDs(dp))
+			unitName, sAnim, dAnim)
 	}
 	// Verify cob.Encode -> cob.Load canonical round-trip on exported program.
 	encoded, err := cob.Encode(dp)
@@ -952,15 +1052,42 @@ func buildAnimFunctionIDs(p *cob.Program) []int {
 	if p == nil || len(p.Code) == 0 {
 		return nil
 	}
-	edges := make([][]int, len(p.ScriptsByID))
-	for id, start := range p.ScriptsByID {
-		end := len(p.Code)
-		for _, other := range p.ScriptsByID {
-			if other > start && other < end {
-				end = other
-			}
+	type codeRange struct{ start, end int }
+	starts := make([]int, 0, len(p.ScriptsByID))
+	for _, start := range p.ScriptsByID {
+		if start >= 0 && start < len(p.Code) {
+			starts = append(starts, start)
 		}
-		for pc := start; pc < end; {
+	}
+	sort.Ints(starts)
+	fns := make([]codeRange, 0, len(starts))
+	for i, start := range starts {
+		if i > 0 && start == starts[i-1] {
+			continue
+		}
+		fns = append(fns, codeRange{start: start})
+	}
+	if len(fns) == 0 {
+		return nil
+	}
+	for i := range fns {
+		if i+1 < len(fns) {
+			fns[i].end = fns[i+1].start
+		} else {
+			fns[i].end = len(p.Code)
+		}
+	}
+	funcAt := func(pc int) int {
+		i := sort.Search(len(fns), func(i int) bool { return fns[i].end > pc })
+		if i < len(fns) && fns[i].start <= pc {
+			return i
+		}
+		return -1
+	}
+
+	edges := make([][]int, len(fns))
+	for f, fn := range fns {
+		for pc := fn.start; pc < fn.end; {
 			op := p.Code[pc] & 0x100FF000
 			n, ok := vmOpLengths[op]
 			if !ok {
@@ -970,32 +1097,39 @@ func buildAnimFunctionIDs(p *cob.Program) []int {
 			if (op == 0x10061000 || op == 0x10062000) && pc+1 < len(p.Code) {
 				targetID := int(p.Code[pc+1])
 				if targetID >= 0 && targetID < len(p.ScriptsByID) {
-					edges[id] = append(edges[id], targetID)
+					target := p.ScriptsByID[targetID]
+					if g := funcAt(target); g >= 0 && fns[g].start == target {
+						edges[f] = append(edges[f], g)
+					}
 				}
 			}
 			pc += n
 		}
 	}
-	buildRoots := map[string]bool{"StartBuilding": true, "StopBuilding": true, "Activate": true, "Deactivate": true}
-	otherRoots := map[string]bool{
-		"AimFromPrimary": true, "AimFromSecondary": true, "AimFromTertiary": true,
-		"AimPrimary": true, "AimSecondary": true, "AimTertiary": true, "BeginTransport": true, "Create": true,
-		"EndTransport": true, "FirePrimary": true, "FireSecondary": true, "FireTertiary": true,
-		"HitByWeapon": true, "Killed": true, "MoveRate1": true, "MoveRate2": true, "MoveRate3": true,
-		"QueryBuildInfo": true, "QueryLandingPad": true, "QueryNanoPiece": true, "QueryPrimary": true,
-		"QuerySecondary": true, "QueryTertiary": true, "QueryTransport": true, "RockUnit": true,
-		"SetDirection": true, "SetMaxReloadTime": true, "SetSpeed": true, "SweetSpot": true,
-		"StartMoving": true, "StopMoving": true, "TakeDamage": true, "TargetCleared": true,
-		"TransportDrop": true, "TransportPickup": true, "setSFXoccupy": true,
+
+	buildRoots := []string{"StartBuilding", "StopBuilding", "Activate", "Deactivate"}
+	otherRoots := []string{
+		"AimFromPrimary", "AimFromSecondary", "AimFromTertiary",
+		"AimPrimary", "AimSecondary", "AimTertiary", "BeginTransport", "Create",
+		"EndTransport", "FirePrimary", "FireSecondary", "FireTertiary",
+		"HitByWeapon", "Killed", "MoveRate1", "MoveRate2", "MoveRate3",
+		"QueryBuildInfo", "QueryLandingPad", "QueryNanoPiece", "QueryPrimary",
+		"QuerySecondary", "QueryTertiary", "QueryTransport", "RockUnit",
+		"SetDirection", "SetMaxReloadTime", "SetSpeed", "SweetSpot",
+		"StartMoving", "StopMoving", "TakeDamage", "TargetCleared",
+		"TransportDrop", "TransportPickup", "setSFXoccupy",
 	}
-	walk := func(roots map[string]bool) []bool {
-		seen := make([]bool, len(p.ScriptsByID))
+	walk := func(roots []string) []bool {
+		seen := make([]bool, len(fns))
 		var stack []int
-		names := p.ScriptNames()
-		for id, name := range names {
-			if roots[name] && !seen[id] {
-				seen[id] = true
-				stack = append(stack, id)
+		for _, name := range roots {
+			start, ok := p.Scripts[name]
+			if !ok {
+				continue
+			}
+			if f := funcAt(start); f >= 0 && fns[f].start == start && !seen[f] {
+				seen[f] = true
+				stack = append(stack, f)
 			}
 		}
 		for len(stack) > 0 {
@@ -1010,11 +1144,12 @@ func buildAnimFunctionIDs(p *cob.Program) []int {
 		}
 		return seen
 	}
+
 	buildReach := walk(buildRoots)
 	otherReach := walk(otherRoots)
 	var ids []int
-	for id := range p.ScriptsByID {
-		if buildReach[id] && !otherReach[id] {
+	for id, start := range p.ScriptsByID {
+		if f := funcAt(start); f >= 0 && fns[f].start == start && buildReach[f] && !otherReach[f] {
 			ids = append(ids, id)
 		}
 	}

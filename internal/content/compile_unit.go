@@ -509,8 +509,32 @@ func extractLuaCanBuild(fs vfs.FSOps, tbl *luadata.Table, logicalPath string) ([
 	if !ok || e.Value.IsNil() {
 		return nil, false, nil
 	}
-	cbTbl, isTbl := e.Value.AsTable()
-	if !isTbl {
+	switch e.Value.Kind() {
+	case luadata.KindTable:
+		cbTbl, _ := e.Value.AsTable()
+		var buttons []string
+		for _, item := range cbTbl.IPairs() {
+			btn, isStr := item.Value.AsString()
+			if !isStr {
+				return nil, false, luadata.WithContext(fs, &luadata.Error{
+					Kind:        luadata.ErrType,
+					LogicalPath: logicalPath,
+					Line:        item.Line,
+					Column:      item.Column,
+					Msg:         fmt.Sprintf("canbuild entry #%s must be a string, got %s", item.Key.String(), item.Value.Kind()),
+				}, logicalPath)
+			}
+			if trimTDFSemantic(btn) == "" {
+				continue
+			}
+			buttons = append(buttons, btn)
+		}
+		return buttons, true, nil
+	case luadata.KindString, luadata.KindInt, luadata.KindFloat, luadata.KindBool:
+		// Scalar canbuild (e.g., converted from legacy .fbi unknown keys) stays
+		// inert metadata in UnitDef.Unknown rather than inline build buttons.
+		return nil, false, nil
+	default:
 		return nil, false, luadata.WithContext(fs, &luadata.Error{
 			Kind:        luadata.ErrType,
 			LogicalPath: logicalPath,
@@ -519,24 +543,6 @@ func extractLuaCanBuild(fs vfs.FSOps, tbl *luadata.Table, logicalPath string) ([
 			Msg:         fmt.Sprintf("field %q must be a table, got %s", "canbuild", e.Value.Kind()),
 		}, logicalPath)
 	}
-	var buttons []string
-	for _, item := range cbTbl.IPairs() {
-		btn, isStr := item.Value.AsString()
-		if !isStr {
-			return nil, false, luadata.WithContext(fs, &luadata.Error{
-				Kind:        luadata.ErrType,
-				LogicalPath: logicalPath,
-				Line:        item.Line,
-				Column:      item.Column,
-				Msg:         fmt.Sprintf("canbuild entry #%s must be a string, got %s", item.Key.String(), item.Value.Kind()),
-			}, logicalPath)
-		}
-		if trimTDFSemantic(btn) == "" {
-			continue
-		}
-		buttons = append(buttons, btn)
-	}
-	return buttons, true, nil
 }
 
 func compileFacingMask(raw string) FacingMask {
@@ -1053,9 +1059,14 @@ func unitSourceUnknown(section *formats.Section, language string) map[string]str
 	return unknown
 }
 
-func unitLuaUnknown(tbl *luadata.Table, language string) map[string]string {
+func unitLuaUnknown(tbl *luadata.Table, language string, excludeID, excludeCanBuild bool) map[string]string {
 	var excludes []string
-	excludes = append(excludes, "id", "canbuild")
+	if excludeID {
+		excludes = append(excludes, "id")
+	}
+	if excludeCanBuild {
+		excludes = append(excludes, "canbuild")
+	}
 	if language != "" {
 		excludes = append(excludes, language+"name", language+"description")
 	}
@@ -1270,7 +1281,7 @@ func compileUnitLua(fs vfs.FSOps, tbl *luadata.Table, logicalPath, language stri
 
 	selfDestructCountdown, selfDestructCountdownPresent := luaRawString(tbl, "selfdestructcountdown")
 	mobilityDomain := deriveMobilityDomain(bmcode != 0, canFly, movementClass)
-	unknown := unitLuaUnknown(tbl, language)
+	unknown := unitLuaUnknown(tbl, language, !hasUnitName, hasCanBuild)
 	canonical := CanonicalKey(unitName)
 
 	u := &UnitDef{

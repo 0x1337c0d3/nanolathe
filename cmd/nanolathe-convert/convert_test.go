@@ -3,12 +3,15 @@ package main
 import (
 	"encoding/binary"
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
 	"github.com/nanolathe-gg/nanolathe/formats"
+	"github.com/nanolathe-gg/nanolathe/internal/cob"
 	"github.com/nanolathe-gg/nanolathe/internal/cob/bos"
 	"github.com/nanolathe-gg/nanolathe/internal/content"
 	"github.com/nanolathe-gg/nanolathe/internal/modlibrary"
@@ -184,10 +187,10 @@ QueryPrimary(piecenum) {
 		"download/armmex.tdf":       "[MENU0]{UNITMENU=ARMCOM;MENU=3;BUTTON=0;UNITNAME=ARMMEX;}",
 		"ai/default.txt":            "plan any\nweight ARMFLASH 0.5\nweight ARMFLASH 0.5\nlimit ARMMEX 4\nplan hard\n",
 		"ai/Hover.txt":              "plan any\nweight ARMFLASH 0.7\nplan easy medium\nweight ARMMEX 0.5\nplan any\nweight ARMFLASH 0.5\n",
-		"objects3d/armcom.3do":       string(synthModelBytes(t)),
-		"maps/test.ota":              "[GlobalHeader]{}",
-		"maps/test.tnt":              string(synthTNTBytes()),
-		"anims/vismasks.gaf":         string(synthGAFBytes(t)),
+		"objects3d/armcom.3do":      string(synthModelBytes(t)),
+		"maps/test.ota":             "[GlobalHeader]{}",
+		"maps/test.tnt":             string(synthTNTBytes()),
+		"anims/vismasks.gaf":        string(synthGAFBytes(t)),
 	}
 
 	writeUfo := func(name string, files map[string]string) {
@@ -289,8 +292,8 @@ func TestSyntheticFullExportAndVerifyParity(t *testing.T) {
 		t.Fatal("exported scripts/armflash.bos took broken HPI .bos instead of .cob")
 	}
 
-	// Verify scripts/headers/custom.h + virtual sfxtype.h/exptype.h were exported.
-	for _, h := range []string{"scripts/headers/custom.h", "scripts/headers/sfxtype.h", "scripts/headers/exptype.h"} {
+	// Verify scripts/custom.h + virtual sfxtype.h/exptype.h were exported at exact paths.
+	for _, h := range []string{"scripts/custom.h", "scripts/headers/sfxtype.h", "scripts/headers/exptype.h"} {
 		if _, err := os.Stat(filepath.Join(outDir, h)); err != nil {
 			t.Fatalf("missing header %s: %v", h, err)
 		}
@@ -512,3 +515,350 @@ func TestSelectiveSelectorsAllFamiliesAndArchiveModFlag(t *testing.T) {
 	}
 }
 
+func TestBrokenBOSAndUnscriptedUnits(t *testing.T) {
+	root := writeSyntheticRoot(t, false)
+	brokenMod := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(brokenMod, "scripts"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(brokenMod, "scripts/armcom.bos"), []byte("piece base;\nCreate() { bad_token ???; }\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	// 1. CLI selective export of broken .bos must exit 1 (and not silently pass --verify).
+	outBroken := filepath.Join(t.TempDir(), "out_broken_script")
+	if code := runCLI([]string{"--root", root, "--mod", brokenMod, "--only", "scripts/armcom", "--out", outBroken, "--verify"}); code == 0 {
+		t.Fatal("expected non-zero exit on broken .bos during --only scripts/armcom --verify")
+	}
+
+	// 2. Export + verify directly to assert structured *bos.Error fields.
+	srcFS, err := mountSources(root, []string{brokenMod})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer srcFS.Close()
+
+	selScript, _ := parseSelectors("scripts/armcom")
+	if _, err := runExport(srcFS, srcFS.ProviderIDs(), exportOptions{
+		OutDir:    filepath.Join(t.TempDir(), "exp"),
+		Selectors: selScript,
+		Limits:    content.RetailLimits(),
+	}); err == nil {
+		t.Fatal("runExport succeeded on broken .bos, expected *bos.Error")
+	} else {
+		var bosErr *bos.Error
+		if !errors.As(err, &bosErr) {
+			t.Fatalf("expected *bos.Error, got %T: %v", err, err)
+		}
+		msg := err.Error()
+		if !strings.Contains(msg, "logical path scripts/armcom.bos") || !strings.Contains(msg, "providers searched") || !strings.Contains(msg, "line 2:") || !strings.Contains(msg, "bad_token") {
+			t.Fatalf("unexpected *bos.Error diagnostic:\n%s", msg)
+		}
+	}
+
+	// 3. --only units/armcom --verify (without exporting scripts/armcom) still catches broken source .bos.
+	selUnit, _ := parseSelectors("units/armcom")
+	outUnitOnly := filepath.Join(t.TempDir(), "out_unit_only")
+	repUnitOnly, err := runExport(srcFS, srcFS.ProviderIDs(), exportOptions{
+		OutDir:    outUnitOnly,
+		Selectors: selUnit,
+		Limits:    content.RetailLimits(),
+	})
+	if err != nil {
+		t.Fatalf("runExport units/armcom unexpected error: %v", err)
+	}
+	if err := runVerify(srcFS, outUnitOnly, content.RetailLimits(), "", selUnit, repUnitOnly); err == nil {
+		t.Fatal("runVerify succeeded when source scripts/armcom.bos was broken")
+	} else {
+		var bosErr *bos.Error
+		if !errors.As(err, &bosErr) {
+			t.Fatalf("expected *bos.Error from runVerify, got %T: %v", err, err)
+		}
+	}
+
+	// 4. Tampering exported scripts/armcom.bos triggers *bos.Error in runVerify.
+	validOut := filepath.Join(t.TempDir(), "valid_out")
+	if code := runCLI([]string{"--root", root, "--out", validOut}); code != 0 {
+		t.Fatalf("valid export failed: %d", code)
+	}
+	if err := os.WriteFile(filepath.Join(validOut, "scripts/armcom.bos"), []byte("piece base;\nCreate() { broken ???; }\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	cleanFS, err := mountSources(root, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer cleanFS.Close()
+	selFull, _ := parseSelectors("")
+	repFull := &exportReport{WroteModernAI: true, UsedLimits: content.RetailLimits()}
+	if err := runVerify(cleanFS, validOut, content.RetailLimits(), "", selFull, repFull); err == nil {
+		t.Fatal("runVerify succeeded on tampered scripts/armcom.bos")
+	} else {
+		var bosErr *bos.Error
+		if !errors.As(err, &bosErr) {
+			t.Fatalf("expected *bos.Error on tampered .bos, got %T: %v", err, err)
+		}
+	}
+
+	// 5. Genuinely unscripted unit (no .cob/.bos) exports and passes --verify cleanly.
+	unscriptedMod := filepath.Join(t.TempDir(), "unscripted.ufo")
+	f, err := os.Create(unscriptedMod)
+	if err != nil {
+		t.Fatal(err)
+	}
+	err = vfs.WriteArchive(f, []vfs.ArchiveFile{
+		{Path: "units/noscript.fbi", Data: []byte("[UNITINFO]{\nUnitName=NOSCRIPT;\nName=NoScript;\nSide=ARM;\nObjectName=ARMCOM;\nCategory=ARM;\nMaxDamage=100;\n}")},
+	}, vfs.ArchiveWriteOptions{})
+	f.Close()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if code := runCLI([]string{"--root", root, "--mod", unscriptedMod, "--out", filepath.Join(t.TempDir(), "unscripted_out"), "--verify"}); code != 0 {
+		t.Fatalf("unscripted unit export + verify exited %d, want 0", code)
+	}
+}
+
+func TestArchiveFactionDamageAndDownloadVerify(t *testing.T) {
+	root := writeSyntheticRoot(t, false)
+	scriptBytes := synthCOBBytes(t, "piece base;\nCreate() { return (0); }\n")
+
+	packPath := filepath.Join(t.TempDir(), "faction_full.ufo")
+	f, err := os.Create(packPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	err = vfs.WriteArchive(f, []vfs.ArchiveFile{
+		{Path: "units/packtank.fbi", Data: []byte("[UNITINFO]{\nUnitName=PACKTANK;\nName=PackTank;\nSide=ARM;\nObjectName=ARMCOM;\nCategory=ARM;\nMaxDamage=400;\n}")},
+		{Path: "scripts/packtank.cob", Data: scriptBytes},
+		{Path: "factions/packfull/sidedata.tdf", Data: []byte("[GENERAL]{}\n")},
+		{Path: "factions/packfull/damage.tdf", Data: []byte("[ARM_LASER]{PACKTANK=77;}\n")},
+		{Path: "factions/packfull/download.tdf", Data: []byte("[MENU0]{UNITMENU=ARMCOM;MENU=2;BUTTON=3;UNITNAME=PACKTANK;}\n")},
+	}, vfs.ArchiveWriteOptions{})
+	f.Close()
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Full export + --verify passes with FactionDamage & DownloadMenuPlacement parity.
+	outFull := filepath.Join(t.TempDir(), "faction_full_out")
+	if code := runCLI([]string{"--root", root, "--mod", packPath, "--out", outFull, "--verify"}); code != 0 {
+		t.Fatalf("faction damage/download full --verify exited %d, want 0", code)
+	}
+	// Selective --only factions/packfull --verify also passes.
+	outSel := filepath.Join(t.TempDir(), "faction_sel_out")
+	if code := runCLI([]string{"--root", root, "--mod", packPath, "--only", "factions/packfull", "--out", outSel, "--verify"}); code != 0 {
+		t.Fatalf("faction damage/download selective --verify exited %d, want 0", code)
+	}
+
+	// Cross-archive isolation must still fail when faction damage names a unit from another archive.
+	badPackPath := filepath.Join(t.TempDir(), "faction_bad.ufo")
+	bf, err := os.Create(badPackPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	err = vfs.WriteArchive(bf, []vfs.ArchiveFile{
+		{Path: "factions/packbad/sidedata.tdf", Data: []byte("[GENERAL]{}\n")},
+		{Path: "factions/packbad/damage.tdf", Data: []byte("[ARM_LASER]{ARMCOM=55;}\n")},
+	}, vfs.ArchiveWriteOptions{})
+	bf.Close()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if code := runCLI([]string{"--root", root, "--mod", badPackPath, "--out", filepath.Join(t.TempDir(), "faction_bad_out"), "--verify"}); code == 0 {
+		t.Fatal("expected cross-archive faction damage referencing ARMCOM to fail")
+	}
+}
+
+func TestHeaderPrecedenceSubdirsAndRecordDedup(t *testing.T) {
+	root := writeSyntheticRoot(t, false)
+	modDir := t.TempDir()
+	for rel, body := range map[string]string{
+		"scripts/headers/custom.h": "#define CUSTOM_SPEED 99\n",
+		"scripts/sub/bar.h":        "#define BAR_VAL 7\n",
+		"scripts/sub/foo.h":        "#include \"bar.h\"\n#define FOO_VAL (BAR_VAL + 1)\n",
+		"scripts/armcom.bos": "#include \"sfxtype.h\"\n#include \"exptype.h\"\n#include \"custom.h\"\n#include \"headers/custom.h\"\n#include \"sub/foo.h\"\n" +
+			"piece base, turret;\nstatic-var a, b, c;\nCreate() {\n\ta = CUSTOM_SPEED;\n\tb = FOO_VAL;\n\tturn turret to y-axis <45> now;\n}\n",
+		"units/helpers/shared.lua": "return { maxdamage = 777 }\n",
+		"units/lua_a.lua":          "local h = require(\"units/helpers/shared\")\nreturn unit { unitname = \"LUA_A\", name = \"LuaA\", side = \"ARM\", objectname = \"ARMCOM\", maxdamage = h.maxdamage }\n",
+		"units/lua_b.lua":          "local h = require(\"units/helpers/shared\")\nreturn unit { unitname = \"LUA_B\", name = \"LuaB\", side = \"ARM\", objectname = \"ARMCOM\", maxdamage = h.maxdamage }\n",
+	} {
+		full := filepath.Join(modDir, filepath.FromSlash(rel))
+		if err := os.MkdirAll(filepath.Dir(full), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(full, []byte(body), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	outDir := filepath.Join(t.TempDir(), "hdr_out")
+	srcFS, err := mountSources(root, []string{modDir})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer srcFS.Close()
+
+	sel, _ := parseSelectors("")
+	rep, err := runExport(srcFS, srcFS.ProviderIDs(), exportOptions{
+		OutDir:    outDir,
+		Selectors: sel,
+		Limits:    content.RetailLimits(),
+	})
+	if err != nil {
+		t.Fatalf("runExport failed: %v", err)
+	}
+	if err := runVerify(srcFS, outDir, content.RetailLimits(), "", sel, rep); err != nil {
+		t.Fatalf("runVerify failed: %v", err)
+	}
+
+	// Verify both scripts/custom.h and scripts/headers/custom.h plus scripts/sub/{foo,bar}.h exist cleanly.
+	for _, rel := range []string{"scripts/custom.h", "scripts/headers/custom.h", "scripts/sub/foo.h", "scripts/sub/bar.h"} {
+		if _, err := os.Stat(filepath.Join(outDir, filepath.FromSlash(rel))); err != nil {
+			t.Fatalf("missing exported header %s: %v", rel, err)
+		}
+	}
+
+	// Verify rep.ExportedFiles contains shared require() dependency exactly once.
+	count := 0
+	for _, p := range rep.ExportedFiles {
+		if p == "units/helpers/shared.lua" {
+			count++
+		}
+	}
+	if count != 1 {
+		t.Fatalf("units/helpers/shared.lua recorded %d times in rep.ExportedFiles, want 1", count)
+	}
+}
+
+func TestFBIUnknownIDAndCanBuildParity(t *testing.T) {
+	root := writeSyntheticRoot(t, false)
+	modUfo := filepath.Join(t.TempDir(), "fbi_unknowns.ufo")
+	f, err := os.Create(modUfo)
+	if err != nil {
+		t.Fatal(err)
+	}
+	err = vfs.WriteArchive(f, []vfs.ArchiveFile{
+		{Path: "units/idunit.fbi", Data: []byte("[UNITINFO]{\nUnitName=IDUNIT;\nid=99;\ncanbuild=foo;\nName=ID Unit;\nSide=ARM;\nObjectName=ARMCOM;\nCategory=ARM;\nMaxDamage=350;\n}")},
+		{Path: "units/nonameid.fbi", Data: []byte("[UNITINFO]{\nid=77;\nName=NoNameID;\nObjectName=ARMCOM;\nMaxDamage=100;\n}")},
+	}, vfs.ArchiveWriteOptions{})
+	f.Close()
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	outDir := filepath.Join(t.TempDir(), "fbi_unknowns_out")
+	if code := runCLI([]string{"--root", root, "--mod", modUfo, "--out", outDir, "--verify"}); code != 0 {
+		t.Fatalf("fbi unknown id/canbuild export + verify exited %d, want 0", code)
+	}
+}
+
+func TestBuildAnimFunctionIDsSharedEntry(t *testing.T) {
+	// Construct a program where Create and Activate share code entry 0, while
+	// StartBuilding has its own separate entry point 1.
+	shared := &cob.Program{
+		Scripts: map[string]int{
+			"Create":        0,
+			"Activate":      0,
+			"StartBuilding": 1,
+		},
+		ScriptsByID: []int{0, 0, 1},
+		Code:        []uint32{0x10065000, 0x10065000}, // return, return
+	}
+	// Since Create shares entry 0 with Activate, Activate must be excluded just like
+	// internal/cob/build_animation.go, leaving only StartBuilding (script ID 2).
+	if got := buildAnimFunctionIDs(shared); !slices.Equal(got, []int{2}) {
+		t.Fatalf("buildAnimFunctionIDs(shared) = %v, want [2]", got)
+	}
+}
+
+func TestModConfigLayoutRemappingAndVerify(t *testing.T) {
+	root := t.TempDir()
+	scriptBytes := synthCOBBytes(t, "#include \"sfxtype.h\"\n#include \"exptype.h\"\npiece base;\nCreate() { return (0); }\n")
+	writeRemappedUfo := func(name string, files map[string]string) {
+		var list []vfs.ArchiveFile
+		for p, body := range files {
+			list = append(list, vfs.ArchiveFile{Path: p, Data: []byte(body)})
+		}
+		f, err := os.Create(filepath.Join(root, name))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := vfs.WriteArchive(f, list, vfs.ArchiveWriteOptions{}); err != nil {
+			f.Close()
+			t.Fatal(err)
+		}
+		f.Close()
+	}
+	writeRemappedUfo("layout_base.ufo", map[string]string{
+		"gamedatE/sidedata.tdf":  "[GENERAL]{baseheight=480;}\n" + synthSideSection(0, "ARM", "ARMCOM"),
+		"gamedatE/moveinfo.tdf":  "[CLASS0]{Name=TANK2;FootPrintX=2;FootPrintZ=2;MaxSlope=20;}",
+		"gamedatE/sound.tdf":     "[ARM_COM]{select1=COMSEL1;}",
+		"gamedatE/allsound.tdf":  "[COMSEL1]{sound=sounds/comsel.wav;}",
+		"gamedatE/los.tdf":       "[TABLEINFO]{numtables=1;}[TABLE1]{numlines=1;line1=1,1,1;}",
+		"unitsE/armcom.fbi":      "[UNITINFO]{\nUnitName=ARMCOM;\nName=Commander;\nSide=ARM;\nObjectName=ARMCOM;\nCategory=ARM;\nSoundCategory=ARM_COM;\nMovementClass=TANK2;\nWeapon1=ARM_LASER;\nBuilder=1;\nMaxDamage=2500;\n}",
+		"weaponE/base.tdf":       "[NOWEAPON]{ID=0;}\n[ARM_LASER]{ID=1;name=Laser;range=250;weaponvelocity=400;reloadtime=1.0;[DAMAGE]{default=40;}}",
+		"featE/corpses/dead.tdf": "[armcom_dead]{Description=Wreck;FootPrintX=2;FootPrintZ=2;Metal=50;}",
+		"scriptE/armcom.cob":     string(scriptBytes),
+		"aiE/default.txt":        "plan any\nweight ARMCOM 0.5\n",
+		"downE/armcom.tdf":       "[MENU0]{UNITMENU=ARMCOM;MENU=2;BUTTON=0;UNITNAME=ARMCOM;}",
+		"modelsE/armcom.3do":     string(synthModelBytes(t)),
+		"maps/test.ota":          "[GlobalHeader]{}",
+		"maps/test.tnt":          string(synthTNTBytes()),
+		"anims/vismasks.gaf":     string(synthGAFBytes(t)),
+	})
+
+	cfgPath := filepath.Join(t.TempDir(), "layout-mod.json")
+	cfgDoc := map[string]any{
+		"schema":  2,
+		"id":      "remapped-layout",
+		"name":    "Remapped Layout",
+		"version": "1.0",
+		"content": map[string]any{
+			"layout": map[string]string{
+				"units":     "unitsE",
+				"weapons":   "weaponE",
+				"features":  "featE",
+				"gamedata":  "gamedatE",
+				"scripts":   "scriptE",
+				"ai":        "aiE",
+				"download":  "downE",
+				"objects3d": "modelsE",
+			},
+		},
+	}
+	rawCfg, _ := json.Marshal(cfgDoc)
+	if err := os.WriteFile(cfgPath, rawCfg, 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	outDir := filepath.Join(t.TempDir(), "layout_out")
+	if code := runCLI([]string{"--root", root, "--mod-config", cfgPath, "--out", outDir, "--verify"}); code != 0 {
+		t.Fatalf("layout remapped export + verify exited %d, want 0", code)
+	}
+
+	// Verify output uses standard retail directory names and omits content.layout from manifest.
+	for _, rel := range []string{
+		"units/armcom.lua",
+		"weapons/base.lua",
+		"features/corpses/dead.lua",
+		"gamedata/sidedata.lua",
+		"scripts/armcom.bos",
+		"ai/default.lua",
+		"download/armcom.lua",
+	} {
+		if _, err := os.Stat(filepath.Join(outDir, filepath.FromSlash(rel))); err != nil {
+			t.Fatalf("missing normalized exported file %s: %v", rel, err)
+		}
+	}
+	metaRaw, err := os.ReadFile(filepath.Join(outDir, modlibrary.MetadataFile))
+	if err != nil {
+		t.Fatal(err)
+	}
+	meta, err := modlibrary.ParseMetadata(metaRaw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(meta.Content().Directories) != 0 {
+		t.Fatalf("exported manifest should omit content.layout, got %v", meta.Content().Directories)
+	}
+}

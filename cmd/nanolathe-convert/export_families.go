@@ -195,6 +195,12 @@ func formatUnitLua(sec *formats.Section) []byte {
 		}
 	}
 
+	_, hasUnitName := sec.RawValue("unitname")
+	_, hasID := sec.RawValue("id")
+	if !hasUnitName && hasID {
+		groups["identity"] = append([]luaKV{{key: "unitname", valExpr: `""`}}, groups["identity"]...)
+	}
+
 	unitName, _ := sec.StringValue("unitname", "")
 	displayName, _ := sec.StringValue("name", "")
 	var b strings.Builder
@@ -264,6 +270,9 @@ func exportUnitsAndScripts(fs vfs.FSOps, opts exportOptions, rep *exportReport) 
 				if err := copyLuaWithDeps(fs, opts.OutDir, e.Path, unitLuaEvalOpts(), rep); err != nil {
 					return err
 				}
+				if isArchiveProvider(e.Source) {
+					rep.recordArchiveProvider(e.Path, e.Source.ProviderID())
+				}
 			}
 			scriptKey := content.CanonicalKey(unitName)
 			if scriptKey == "" {
@@ -304,6 +313,9 @@ func exportUnitsAndScripts(fs vfs.FSOps, opts exportOptions, rep *exportReport) 
 				return err
 			}
 			rep.record(outLogical)
+			if isArchiveProvider(e.Source) {
+				rep.recordArchiveProvider(outLogical, e.Source.ProviderID())
+			}
 		}
 
 		scriptKey := content.CanonicalKey(unitName)
@@ -358,6 +370,9 @@ func exportOneUnitScript(fs vfs.FSOps, outDir, unitKey string, required bool, re
 	}
 	outLogical := "scripts/" + unitKey + ".bos"
 	if res.IsBOS {
+		if _, _, _, err := bos.CompileWithDeps(data, res.LogicalPath, fs); err != nil {
+			return err
+		}
 		if err := writeExportFile(outDir, outLogical, data); err != nil {
 			return err
 		}
@@ -381,27 +396,6 @@ func exportOneUnitScript(fs vfs.FSOps, outDir, unitKey string, required bool, re
 
 func exportHeaders(fs vfs.FSOps, outDir string, rep *exportReport) error {
 	exported := make(map[string]bool)
-	if entries, err := fs.ReadDir("scripts"); err == nil {
-		for _, e := range entries {
-			if e.IsDir {
-				continue
-			}
-			lower := strings.ToLower(e.Name)
-			if !strings.HasSuffix(lower, ".h") {
-				continue
-			}
-			data, rerr := fs.ReadFileLimit(e.Path, 1<<20)
-			if rerr != nil {
-				return fmt.Errorf("nanolathe: reading header %s: %w", e.Path, rerr)
-			}
-			outLogical := "scripts/headers/" + lower
-			if err := writeExportFile(outDir, outLogical, data); err != nil {
-				return err
-			}
-			rep.record(outLogical)
-			exported[lower] = true
-		}
-	}
 	var walkHeaders func(dir string) error
 	walkHeaders = func(dir string) error {
 		entries, err := fs.ReadDir(dir)
@@ -426,28 +420,24 @@ func exportHeaders(fs vfs.FSOps, outDir string, rep *exportReport) error {
 			if rerr != nil {
 				return fmt.Errorf("nanolathe: reading header %s: %w", e.Path, rerr)
 			}
-			rel := strings.TrimPrefix(lower, "scripts/headers/")
-			outLogical := "scripts/headers/" + rel
-			if !exported[rel] {
-				if err := writeExportFile(outDir, outLogical, data); err != nil {
-					return err
-				}
-				rep.record(outLogical)
-				exported[rel] = true
+			if err := writeExportFile(outDir, lower, data); err != nil {
+				return err
 			}
+			rep.record(lower)
+			exported[lower] = true
 		}
 		return nil
 	}
-	if err := walkHeaders("scripts/headers"); err != nil {
+	if err := walkHeaders("scripts"); err != nil {
 		return err
 	}
-	if !exported["sfxtype.h"] {
+	if !exported["scripts/sfxtype.h"] && !exported["scripts/headers/sfxtype.h"] {
 		if err := writeExportFile(outDir, "scripts/headers/sfxtype.h", []byte(canonicalSFXTypeH)); err != nil {
 			return err
 		}
 		rep.record("scripts/headers/sfxtype.h")
 	}
-	if !exported["exptype.h"] {
+	if !exported["scripts/exptype.h"] && !exported["scripts/headers/exptype.h"] {
 		if err := writeExportFile(outDir, "scripts/headers/exptype.h", []byte(canonicalExpTypeH)); err != nil {
 			return err
 		}
@@ -1344,13 +1334,16 @@ func exportFactions(fs vfs.FSOps, opts exportOptions, rep *exportReport) error {
 			{"download.lua", "download.tdf", func(d *formats.Document) []byte { return formatDownloadLua(d, true) }},
 		}
 		for _, fr := range frags {
-			chosen, _, isLua, found := resolveDualFile(fs, f.Dir+"/"+fr.luaName, f.Dir+"/"+fr.tdfName)
+			chosen, chosenInfo, isLua, found := resolveDualFile(fs, f.Dir+"/"+fr.luaName, f.Dir+"/"+fr.tdfName)
 			if !found {
 				continue
 			}
 			if isLua {
 				if err := copyLuaWithDeps(fs, opts.OutDir, chosen, luadata.EvalOptions{Limits: luadata.DefaultLimits()}, rep); err != nil {
 					return err
+				}
+				if isArchiveProvider(chosenInfo.Source) {
+					rep.recordArchiveProvider(chosen, chosenInfo.Source.ProviderID())
 				}
 				continue
 			}
@@ -1367,6 +1360,9 @@ func exportFactions(fs vfs.FSOps, opts exportOptions, rep *exportReport) error {
 				return err
 			}
 			rep.record(outLogical)
+			if isArchiveProvider(chosenInfo.Source) {
+				rep.recordArchiveProvider(outLogical, chosenInfo.Source.ProviderID())
+			}
 		}
 	}
 	return nil

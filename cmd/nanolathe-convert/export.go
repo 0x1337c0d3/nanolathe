@@ -27,14 +27,33 @@ type exportOptions struct {
 }
 
 type exportReport struct {
-	ExportedFiles []string // relative logical paths written under OutDir (sorted, excluding nanolathe-mod.json)
-	WroteManifest bool
-	WroteModernAI bool
-	UsedLimits    content.Limits
+	ExportedFiles    []string // relative logical paths written under OutDir (sorted, excluding nanolathe-mod.json)
+	ArchiveProviders map[string]string
+	WroteManifest    bool
+	WroteModernAI    bool
+	UsedLimits       content.Limits
+	recorded         map[string]bool
 }
 
 func (r *exportReport) record(logical string) {
+	if r.recorded == nil {
+		r.recorded = make(map[string]bool)
+	}
+	if r.recorded[logical] {
+		return
+	}
+	r.recorded[logical] = true
 	r.ExportedFiles = append(r.ExportedFiles, logical)
+}
+
+func (r *exportReport) recordArchiveProvider(logical, provID string) {
+	if provID == "" {
+		return
+	}
+	if r.ArchiveProviders == nil {
+		r.ArchiveProviders = make(map[string]string)
+	}
+	r.ArchiveProviders[cleanLogicalPath(logical)] = provID
 }
 
 func writeExportFile(outDir, logical string, data []byte) error {
@@ -52,7 +71,11 @@ func runExport(fs vfs.FSOps, providers []string, opts exportOptions) (*exportRep
 	if err := os.MkdirAll(opts.OutDir, 0o755); err != nil {
 		return nil, fmt.Errorf("nanolathe: creating output directory %s: %w", opts.OutDir, err)
 	}
-	rep := &exportReport{UsedLimits: opts.Limits}
+	rep := &exportReport{
+		ArchiveProviders: make(map[string]string),
+		UsedLimits:       opts.Limits,
+		recorded:         make(map[string]bool),
+	}
 	sel := opts.Selectors
 
 	if sel.wantsModernAI() {
@@ -254,7 +277,7 @@ func copyLuaWithDeps(fs vfs.FSOps, outDir, logicalPath string, evalOpts luadata.
 	}
 	rep.record(logicalPath)
 	for _, dep := range deps {
-		if dep == logicalPath {
+		if dep == logicalPath || (rep != nil && rep.recorded[dep]) {
 			continue
 		}
 		depData, err := fs.ReadFileLimit(dep, int64(evalOpts.Limits.MaxBytes))

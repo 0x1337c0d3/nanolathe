@@ -39,7 +39,8 @@ func compileUnitDiscovery(section *formats.Section, language string, prov Proven
 }
 
 func compileUnitLuaDiscovery(fs vfs.FSOps, tbl *luadata.Table, logicalPath, language string, prov Provenance) (*UnitDef, error) {
-	if _, _, err := extractLuaCanBuild(fs, tbl, logicalPath); err != nil {
+	_, hasCanBuild, err := extractLuaCanBuild(fs, tbl, logicalPath)
+	if err != nil {
 		return nil, err
 	}
 	name, hasUnitName := luaString(tbl, "unitname", "")
@@ -67,7 +68,7 @@ func compileUnitLuaDiscovery(fs vfs.FSOps, tbl *luadata.Table, logicalPath, lang
 		BuildCostMetal:      float32(luaInt32(tbl, "buildcostmetal", 0)),
 		NoRestrict:          luaFlag(tbl, "norestrict", false),
 		Wacky:               luaFlag(tbl, "wacky", false),
-		Unknown:             unitLuaUnknown(tbl, language),
+		Unknown:             unitLuaUnknown(tbl, language, !hasUnitName, hasCanBuild),
 	}, nil
 }
 
