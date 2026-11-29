@@ -497,7 +497,11 @@ func (l *lexer) readNumber(startLine, startCol int) (token, error) {
 		return token{kind: tokFloat, fVal: f, line: startLine, col: startCol}, nil
 	}
 
-	f, err := strconv.ParseFloat(raw, 64)
+	parseSrc := raw
+	if isHex && !strings.ContainsAny(raw, "pP") {
+		parseSrc += "p0"
+	}
+	f, err := strconv.ParseFloat(parseSrc, 64)
 	if err != nil && !isRangeErr(err) {
 		return token{}, l.syntaxErr(startLine, startCol, "malformed number")
 	}

@@ -31,10 +31,9 @@ type tableKey struct {
 // Table is an insertion-ordered Lua table supporting deterministic pairs(),
 // ipairs(), O(1) lookup, and O(log N) #t sequence length.
 type Table struct {
-	entries    []tableEntry
-	byKey      map[tableKey]int
-	deadCount  int
-	activeIter int
+	entries   []tableEntry
+	byKey     map[tableKey]int
+	deadCount int
 }
 
 // NewTable allocates an empty ordered Lua table.
@@ -180,9 +179,6 @@ func (t *Table) SetAt(key, val Value, line, col int) error {
 			t.entries[idx].Alive = false
 			t.entries[idx].Val = Nil()
 			t.deadCount++
-			if t.activeIter == 0 && t.deadCount > len(t.entries)/2 {
-				t.compact()
-			}
 		}
 		return nil
 	}
@@ -197,8 +193,8 @@ func (t *Table) SetAt(key, val Value, line, col int) error {
 			return nil
 		}
 		// Previously deleted key re-inserted: append at the tail to preserve
-		// insertion order for newly added keys while keeping old slot tombstoned
-		// only if an active iterator may reference it.
+		// insertion order for newly added keys while keeping the old tombstoned
+		// slot intact so active next()/pairs() traversals remain valid.
 		t.entries = append(t.entries, tableEntry{
 			Key:    normKey,
 			Val:    val,
@@ -234,26 +230,6 @@ func (t *Table) SetInt(idx int64, val Value) {
 // Append inserts val at t.Len() + 1.
 func (t *Table) Append(val Value) {
 	_ = t.Set(Int64(t.Len()+1), val)
-}
-
-func (t *Table) compact() {
-	live := make([]tableEntry, 0, len(t.entries)-t.deadCount)
-	newIndex := make(map[tableKey]int, len(t.entries)-t.deadCount)
-	for i := 0; i < len(t.entries); i++ {
-		e := t.entries[i]
-		if !e.Alive {
-			continue
-		}
-		tk, _, ok := makeTableKey(e.Key)
-		if !ok {
-			continue
-		}
-		newIndex[tk] = len(live)
-		live = append(live, e)
-	}
-	t.entries = live
-	t.byKey = newIndex
-	t.deadCount = 0
 }
 
 // Len returns a Lua 5.4 border #t for the integer sequence starting at 1.

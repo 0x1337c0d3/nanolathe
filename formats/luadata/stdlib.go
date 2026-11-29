@@ -583,6 +583,9 @@ func (st *evalState) fnTableConcat(args []Value) ([]Value, error) {
 		if b.Len() > st.limits.MaxBytes {
 			return nil, st.limitErr(0, 0, "table.concat result exceeds MaxBytes")
 		}
+		if k == j {
+			break
+		}
 	}
 	if err := st.chargeAlloc(1+(b.Len()/64), 0, 0); err != nil {
 		return nil, err
@@ -671,13 +674,24 @@ func (st *evalState) fnTableUnpack(args []Value) ([]Value, error) {
 	if i > j {
 		return nil, nil
 	}
-	count := j - i + 1
-	if count > int64(st.limits.MaxAllocCells) || count > 65536 {
+	span := uint64(j) - uint64(i)
+	maxResults := uint64(65536)
+	if uint64(st.limits.MaxAllocCells) < maxResults {
+		maxResults = uint64(st.limits.MaxAllocCells)
+	}
+	if span >= maxResults {
 		return nil, st.limitErr(0, 0, "too many results to unpack")
 	}
-	out := make([]Value, 0, count)
-	for k := i; k <= j; k++ {
-		out = append(out, tbl.Get(Int64(k)))
+	count := int(span + 1)
+	if err := st.chargeAlloc(count, 0, 0); err != nil {
+		return nil, err
+	}
+	out := make([]Value, count)
+	for offset := 0; offset < count; offset++ {
+		if err := st.chargeStep(0, 0); err != nil {
+			return nil, err
+		}
+		out[offset] = tbl.Get(Int64(i + int64(offset)))
 	}
 	return out, nil
 }
@@ -720,20 +734,30 @@ func (st *evalState) fnTableMove(args []Value) ([]Value, error) {
 		dst = d
 	}
 	if e >= f {
-		n := e - f + 1
+		span := uint64(e) - uint64(f)
+		if span >= uint64(st.limits.MaxAllocCells) || span >= 1<<30 {
+			return nil, st.limitErr(0, 0, "too many elements to move")
+		}
+		if span > uint64(math.MaxInt64)-uint64(t) {
+			return nil, &Error{Kind: ErrRuntime, Msg: "destination wrap around in 'table.move'"}
+		}
+		count := int(span + 1)
+		if err := st.chargeAlloc(count, 0, 0); err != nil {
+			return nil, err
+		}
 		if t > f && dst == src {
-			for i := n - 1; i >= 0; i-- {
+			for offset := count - 1; offset >= 0; offset-- {
 				if err := st.chargeStep(0, 0); err != nil {
 					return nil, err
 				}
-				dst.SetInt(t+i, src.Get(Int64(f+i)))
+				dst.SetInt(t+int64(offset), src.Get(Int64(f+int64(offset))))
 			}
 		} else {
-			for i := int64(0); i < n; i++ {
+			for offset := 0; offset < count; offset++ {
 				if err := st.chargeStep(0, 0); err != nil {
 					return nil, err
 				}
-				dst.SetInt(t+i, src.Get(Int64(f+i)))
+				dst.SetInt(t+int64(offset), src.Get(Int64(f+int64(offset))))
 			}
 		}
 	}
@@ -847,27 +871,45 @@ func (st *evalState) fnStringRep(args []Value) ([]Value, error) {
 		}
 		sep = sp
 	}
-	if n <= 0 {
+	if n <= 0 || (s == "" && sep == "") {
 		return []Value{String("")}, nil
 	}
-	// Guard against overflow / excessive allocation before building string.
-	if s != "" || sep != "" {
-		maxBytes := int64(st.limits.MaxBytes)
-		unit := int64(len(s)) + int64(len(sep))
-		if unit > 0 && n > (maxBytes+int64(len(sep)))/unit {
+	if n == 1 {
+		if len(s) > st.limits.MaxBytes {
 			return nil, st.limitErr(0, 0, "resulting string too large in 'string.rep'")
 		}
-		total := n*int64(len(s)) + (n-1)*int64(len(sep))
-		if total > maxBytes {
-			return nil, st.limitErr(0, 0, "resulting string too large in 'string.rep'")
-		}
-		if err := st.chargeAlloc(1+int(total/64), 0, 0); err != nil {
+		if err := st.chargeAlloc(1+(len(s)/64), 0, 0); err != nil {
 			return nil, err
 		}
+		return []Value{String(s)}, nil
+	}
+	// Guard against overflow / excessive allocation before building string.
+	maxBytes := uint64(st.limits.MaxBytes)
+	sLen := uint64(len(s))
+	sepLen := uint64(len(sep))
+	unit := sLen + sepLen
+	if uint64(n) > (maxBytes+sepLen)/unit {
+		return nil, st.limitErr(0, 0, "resulting string too large in 'string.rep'")
+	}
+	total := uint64(n)*sLen + uint64(n-1)*sepLen
+	if total > maxBytes {
+		return nil, st.limitErr(0, 0, "resulting string too large in 'string.rep'")
+	}
+	if err := st.chargeAlloc(1+int(total/64), 0, 0); err != nil {
+		return nil, err
+	}
+	if sep == "" {
+		return []Value{String(strings.Repeat(s, int(n)))}, nil
 	}
 	var b strings.Builder
+	b.Grow(int(total))
 	for i := int64(0); i < n; i++ {
 		if i > 0 {
+			if i&4095 == 0 {
+				if err := st.chargeStep(0, 0); err != nil {
+					return nil, err
+				}
+			}
 			b.WriteString(sep)
 		}
 		b.WriteString(s)
@@ -951,6 +993,9 @@ func (st *evalState) fnStringFormat(args []Value) ([]Value, error) {
 	var out strings.Builder
 	for i := 0; i < len(fmtStr); i++ {
 		if fmtStr[i] != '%' {
+			if out.Len()+1 > st.limits.MaxBytes {
+				return nil, st.limitErr(0, 0, "string.format result exceeds MaxBytes")
+			}
 			out.WriteByte(fmtStr[i])
 			continue
 		}
@@ -959,19 +1004,40 @@ func (st *evalState) fnStringFormat(args []Value) ([]Value, error) {
 			return nil, &Error{Kind: ErrRuntime, Msg: "invalid format (ends with '%')"}
 		}
 		if fmtStr[i] == '%' {
+			if out.Len()+1 > st.limits.MaxBytes {
+				return nil, st.limitErr(0, 0, "string.format result exceeds MaxBytes")
+			}
 			out.WriteByte('%')
 			continue
 		}
 		specStart := i - 1
+		hasNonMinusFlag := false
 		for i < len(fmtStr) && strings.ContainsRune("-+ #0", rune(fmtStr[i])) {
+			if fmtStr[i] != '-' {
+				hasNonMinusFlag = true
+			}
 			i++
 		}
+		width := 0
 		for i < len(fmtStr) && fmtStr[i] >= '0' && fmtStr[i] <= '9' {
+			d := int(fmtStr[i] - '0')
+			if width > (st.limits.MaxBytes-d)/10 {
+				return nil, st.limitErr(0, 0, "format width exceeds MaxBytes")
+			}
+			width = width*10 + d
 			i++
 		}
+		hasDot := false
+		prec := 0
 		if i < len(fmtStr) && fmtStr[i] == '.' {
+			hasDot = true
 			i++
 			for i < len(fmtStr) && fmtStr[i] >= '0' && fmtStr[i] <= '9' {
+				d := int(fmtStr[i] - '0')
+				if prec > (st.limits.MaxBytes-d)/10 {
+					return nil, st.limitErr(0, 0, "format precision exceeds MaxBytes")
+				}
+				prec = prec*10 + d
 				i++
 			}
 		}
@@ -980,12 +1046,30 @@ func (st *evalState) fnStringFormat(args []Value) ([]Value, error) {
 		}
 		conv := fmtStr[i]
 		spec := fmtStr[specStart : i+1]
+		if out.Len()+width > st.limits.MaxBytes {
+			return nil, st.limitErr(0, 0, "string.format result exceeds MaxBytes")
+		}
+		if st.allocCells+1+(out.Len()+width)/64 > st.limits.MaxAllocCells {
+			return nil, st.limitErr(0, 0, "string.format exceeds MaxAllocCells")
+		}
+		if conv != 'f' && conv != 'e' && conv != 'E' && conv != 'g' && conv != 'G' && conv != 's' {
+			if prec > st.limits.MaxBytes {
+				return nil, st.limitErr(0, 0, "format precision exceeds MaxBytes")
+			}
+		} else if conv != 's' && out.Len()+prec > st.limits.MaxBytes {
+			return nil, st.limitErr(0, 0, "string.format result exceeds MaxBytes")
+		}
+		if conv != 's' && conv != 'q' && conv != 'c' && st.allocCells+1+(out.Len()+prec)/64 > st.limits.MaxAllocCells {
+			return nil, st.limitErr(0, 0, "string.format exceeds MaxAllocCells")
+		}
+
 		if argIdx >= len(args) {
 			return nil, &Error{Kind: ErrRuntime, Msg: fmt.Sprintf("bad argument #%d to 'string.format' (no value)", argIdx+1)}
 		}
 		val := args[argIdx]
 		argIdx++
 
+		var piece string
 		switch conv {
 		case 'd', 'i':
 			n, ok := toIntOperand(val)
@@ -993,7 +1077,7 @@ func (st *evalState) fnStringFormat(args []Value) ([]Value, error) {
 				return nil, &Error{Kind: ErrRuntime, Msg: "bad argument to 'string.format' (integer expected)"}
 			}
 			goSpec := strings.ReplaceAll(spec, "i", "d")
-			out.WriteString(fmt.Sprintf(goSpec, n))
+			piece = fmt.Sprintf(goSpec, n)
 		case 'u', 'o', 'x', 'X':
 			n, ok := toIntOperand(val)
 			if !ok {
@@ -1001,52 +1085,79 @@ func (st *evalState) fnStringFormat(args []Value) ([]Value, error) {
 			}
 			if conv == 'u' {
 				goSpec := strings.ReplaceAll(spec, "u", "d")
-				out.WriteString(fmt.Sprintf(goSpec, uint64(n)))
+				piece = fmt.Sprintf(goSpec, uint64(n))
 			} else {
-				out.WriteString(fmt.Sprintf(spec, uint64(n)))
+				useSpec := spec
+				if n == 0 && (conv == 'x' || conv == 'X') && strings.ContainsRune(useSpec, '#') {
+					useSpec = strings.ReplaceAll(useSpec, "#", "")
+				}
+				piece = fmt.Sprintf(useSpec, uint64(n))
 			}
 		case 'f', 'e', 'E', 'g', 'G':
 			f, ok := toFloatOperand(val)
 			if !ok {
 				return nil, &Error{Kind: ErrRuntime, Msg: "bad argument to 'string.format' (number expected)"}
 			}
-			out.WriteString(fmt.Sprintf(spec, f))
+			piece = fmt.Sprintf(spec, f)
 		case 'c':
+			if hasNonMinusFlag || hasDot {
+				return nil, &Error{Kind: ErrRuntime, Msg: fmt.Sprintf("invalid conversion '%s' to 'format'", spec)}
+			}
 			n, ok := toIntOperand(val)
 			if !ok {
 				return nil, &Error{Kind: ErrRuntime, Msg: "bad argument to 'string.format' (integer expected)"}
 			}
-			out.WriteByte(byte(n))
+			ch := string([]byte{byte(n)})
+			if width > 0 {
+				cSpec := spec[:len(spec)-1] + "s"
+				piece = fmt.Sprintf(cSpec, ch)
+			} else {
+				piece = ch
+			}
 		case 's':
-			out.WriteString(fmt.Sprintf(spec, val.String()))
+			piece = fmt.Sprintf(spec, val.String())
 		case 'q':
-			out.WriteString(quoteLuaValue(val))
+			if spec != "%q" {
+				return nil, &Error{Kind: ErrRuntime, Msg: "specifier '%q' cannot have modifiers"}
+			}
+			q, err := quoteLuaValue(val)
+			if err != nil {
+				return nil, err
+			}
+			piece = q
 		default:
 			return nil, &Error{Kind: ErrRuntime, Msg: fmt.Sprintf("invalid conversion '%%%c' to 'format'", conv)}
 		}
+		if out.Len()+len(piece) > st.limits.MaxBytes {
+			return nil, st.limitErr(0, 0, "string.format result exceeds MaxBytes")
+		}
+		out.WriteString(piece)
+	}
+	if err := st.chargeAlloc(1+(out.Len()/64), 0, 0); err != nil {
+		return nil, err
 	}
 	return []Value{String(out.String())}, nil
 }
 
-func quoteLuaValue(v Value) string {
+func quoteLuaValue(v Value) (string, error) {
 	switch v.kind {
 	case KindNil:
-		return "nil"
+		return "nil", nil
 	case KindBool:
-		return v.String()
+		return v.String(), nil
 	case KindInt:
-		return strconv.FormatInt(v.i, 10)
+		return strconv.FormatInt(v.i, 10), nil
 	case KindFloat:
 		if math.IsNaN(v.f) {
-			return "(0/0)"
+			return "(0/0)", nil
 		}
 		if math.IsInf(v.f, 1) {
-			return "1e9999"
+			return "1e9999", nil
 		}
 		if math.IsInf(v.f, -1) {
-			return "-1e9999"
+			return "-1e9999", nil
 		}
-		return strconv.FormatFloat(v.f, 'x', -1, 64)
+		return strconv.FormatFloat(v.f, 'x', -1, 64), nil
 	case KindString:
 		var b strings.Builder
 		b.WriteByte('"')
@@ -1071,9 +1182,9 @@ func quoteLuaValue(v Value) string {
 			}
 		}
 		b.WriteByte('"')
-		return b.String()
+		return b.String(), nil
 	default:
-		return strconv.Quote(v.String())
+		return "", &Error{Kind: ErrRuntime, Msg: "bad argument to 'string.format' (value has no literal form)"}
 	}
 }
 

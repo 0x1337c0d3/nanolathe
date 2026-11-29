@@ -94,6 +94,95 @@ return t
 	if !isLimitError(err) {
 		t.Fatalf("expected ErrLimit for string.rep MaxBytes, got %v", err)
 	}
+
+	// Empty string.rep("", huge) must return "" immediately without hanging.
+	tightSteps := Limits{MaxBytes: 4096, MaxSteps: 50, MaxAllocCells: 200, MaxCallDepth: 16}
+	for _, repCase := range []string{
+		`return string.rep("", 500000000)`,
+		`return string.rep("", math.maxinteger)`,
+		`return string.rep("x", 1, ",")`,
+	} {
+		v, err := Eval([]byte(repCase), "rep_empty.lua", nil, tightSteps)
+		if err != nil {
+			t.Fatalf("%s unexpected error: %v", repCase, err)
+		}
+		if repCase == `return string.rep("x", 1, ",")` {
+			if s, _ := v.AsString(); s != "x" {
+				t.Fatalf("string.rep('x', 1, ',') = %q", s)
+			}
+		} else if s, _ := v.AsString(); s != "" {
+			t.Fatalf("%s = %q, want empty", repCase, s)
+		}
+	}
+	if _, err := Eval([]byte(`return string.rep("", 1000, ",")`), "rep_sep.lua", nil, smallBytes); !isLimitError(err) {
+		t.Fatalf("expected ErrLimit for string.rep('', 1000, ','), got %v", err)
+	}
+
+	// table.unpack overflow & infinite loop guards.
+	sandboxLim := Limits{MaxBytes: 4096, MaxSteps: 5000, MaxAllocCells: 200, MaxCallDepth: 16}
+	for _, unpackCase := range []string{
+		`return table.unpack({}, 0, math.maxinteger)`,
+		`return table.unpack({}, -10, math.maxinteger)`,
+		`return table.unpack({}, math.mininteger, math.maxinteger)`,
+	} {
+		if _, err := Eval([]byte(unpackCase), "unpack_ovf.lua", nil, sandboxLim); !isLimitError(err) {
+			t.Fatalf("expected ErrLimit for %s, got %v", unpackCase, err)
+		}
+	}
+	if v, err := Eval([]byte(`return table.unpack({[math.maxinteger]=42}, math.maxinteger, math.maxinteger)`), "unpack_max.lua", nil, sandboxLim); err != nil {
+		t.Fatalf("single maxinteger unpack failed: %v", err)
+	} else if n, ok := v.AsInt64(); !ok || n != 42 {
+		t.Fatalf("single maxinteger unpack = %v, want 42", v)
+	}
+
+	// table.move MaxAllocCells & int64 overflow guards.
+	for _, moveCase := range []string{
+		`local dst = {}; return table.move({1}, 1, 1000, 1, dst)`,
+		`return table.move({1}, 1, math.maxinteger, 1, {})`,
+		`return table.move({1}, math.mininteger, math.maxinteger, 1, {})`,
+	} {
+		if _, err := Eval([]byte(moveCase), "move_lim.lua", nil, sandboxLim); !isLimitError(err) {
+			t.Fatalf("expected ErrLimit for %s, got %v", moveCase, err)
+		}
+	}
+	if _, err := Eval([]byte(`return table.move({1, 2}, 1, 2, math.maxinteger, {})`), "move_wrap.lua", nil, sandboxLim); err == nil || isLimitError(err) {
+		t.Fatalf("expected ErrRuntime destination wrap around, got %v", err)
+	}
+	if v, err := Eval([]byte(`local d = table.move({[math.maxinteger]=99}, math.maxinteger, math.maxinteger, 1, {}); return d[1]`), "move_max.lua", nil, sandboxLim); err != nil {
+		t.Fatalf("single maxinteger move failed: %v", err)
+	} else if n, ok := v.AsInt64(); !ok || n != 99 {
+		t.Fatalf("single maxinteger move = %v, want 99", v)
+	}
+
+	// string.format width/precision MaxBytes and MaxAllocCells guards.
+	for _, fmtCase := range []string{
+		`return string.format("%5000000s", "x")`,
+		`return string.format("%100000s", "a")`,
+		`return string.format("%.5000000f", 1.0)`,
+		`return string.format("%3000s%3000s", "x", "y")`,
+	} {
+		if _, err := Eval([]byte(fmtCase), "fmt_lim.lua", nil, sandboxLim); !isLimitError(err) {
+			t.Fatalf("expected ErrLimit for %s, got %v", fmtCase, err)
+		}
+	}
+	bigBytesSmallAlloc := Limits{MaxBytes: 1 << 20, MaxSteps: 5000, MaxAllocCells: 200, MaxCallDepth: 16}
+	if _, err := Eval([]byte(`return string.format("%16000s", "x")`), "fmt_alloc.lua", nil, bigBytesSmallAlloc); !isLimitError(err) {
+		t.Fatalf("expected ErrLimit for string.format MaxAllocCells, got %v", err)
+	}
+
+	// Parser depth limit on chained unary 'not' and right-associative '^' / '..'.
+	notChain := "return " + strings.Repeat("not ", 100) + "true"
+	if _, err := Eval([]byte(notChain), "not_depth.lua", nil, sandboxLim); !isLimitError(err) {
+		t.Fatalf("expected ErrLimit for chained unary 'not', got %v", err)
+	}
+	powChain := "return " + strings.Repeat("1^", 100) + "1"
+	if _, err := Eval([]byte(powChain), "pow_depth.lua", nil, sandboxLim); !isLimitError(err) {
+		t.Fatalf("expected ErrLimit for chained '^', got %v", err)
+	}
+	concatChain := "return " + strings.Repeat(`"a"..`, 100) + `"b"`
+	if _, err := Eval([]byte(concatChain), "concat_depth.lua", nil, sandboxLim); !isLimitError(err) {
+		t.Fatalf("expected ErrLimit for chained '..', got %v", err)
+	}
 }
 
 func TestSandboxedRequireCachingCyclesAndDiagnostics(t *testing.T) {
@@ -196,5 +285,28 @@ return { slope = c1.slope, count = c2.count }
 	}
 	if WithContext(fs, nil, "x.lua") != nil {
 		t.Fatal("WithContext(nil) must return nil")
+	}
+
+	// EvalFS exact MaxBytes boundary: N bytes succeeds, N+1 bytes fails with ErrLimit.
+	exactSrc := "return 123456"
+	boundDir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(boundDir, "exact.lua"), []byte(exactSrc), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(boundDir, "over.lua"), []byte(exactSrc+"7"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	boundFS := vfs.New()
+	if err := boundFS.MountDirectory(boundDir, 10); err != nil {
+		t.Fatal(err)
+	}
+	exactLim := Limits{MaxBytes: len(exactSrc), MaxSteps: 1000, MaxAllocCells: 1000, MaxCallDepth: 16}
+	if v, err := EvalFS(boundFS, "exact.lua", exactLim); err != nil {
+		t.Fatalf("EvalFS exact MaxBytes (%d) failed: %v", len(exactSrc), err)
+	} else if n, ok := v.AsInt64(); !ok || n != 123456 {
+		t.Fatalf("EvalFS exact = %v", v)
+	}
+	if _, err := EvalFS(boundFS, "over.lua", exactLim); !isLimitError(err) {
+		t.Fatalf("EvalFS MaxBytes+1 expected ErrLimit, got %v", err)
 	}
 }

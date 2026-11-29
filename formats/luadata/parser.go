@@ -195,6 +195,7 @@ type parser struct {
 	peekTok   token
 	hasPeek   bool
 	loopDepth int
+	isVararg  bool
 	depth     int
 	maxDepth  int
 }
@@ -205,6 +206,7 @@ func parseChunk(src []byte, path string, maxDepth int) (*block, error) {
 	}
 	p := &parser{
 		lex:      newLexer(src, path),
+		isVararg: true,
 		maxDepth: maxDepth,
 	}
 	if err := p.advance(); err != nil {
@@ -738,9 +740,12 @@ func (p *parser) parseFuncBody(name string, implicitSelf bool, line, col int) (*
 		return nil, err
 	}
 	savedLoop := p.loopDepth
+	savedVararg := p.isVararg
 	p.loopDepth = 0
+	p.isVararg = hasVararg
 	body, err := p.parseBlock()
 	p.loopDepth = savedLoop
+	p.isVararg = savedVararg
 	if err != nil {
 		return nil, err
 	}
@@ -822,10 +827,6 @@ func (p *parser) parseExprList() ([]expr, error) {
 }
 
 func (p *parser) parseExpr() (expr, error) {
-	if err := p.enterDepth(); err != nil {
-		return nil, err
-	}
-	defer p.leaveDepth()
 	return p.parseSubExpr(0)
 }
 
@@ -868,6 +869,10 @@ func isUnaryOp(k tokenKind) bool {
 }
 
 func (p *parser) parseSubExpr(minPrec int) (expr, error) {
+	if err := p.enterDepth(); err != nil {
+		return nil, err
+	}
+	defer p.leaveDepth()
 	var lhs expr
 	var err error
 	if isUnaryOp(p.cur.kind) {
@@ -939,6 +944,9 @@ func (p *parser) parseSimpleExpr() (expr, error) {
 		}
 		return &exprString{line: tok.line, col: tok.col, val: tok.str}, nil
 	case tokVararg:
+		if !p.isVararg {
+			return nil, p.syntaxErr(tok.line, tok.col, "cannot use '...' outside a vararg function")
+		}
 		if err := p.advance(); err != nil {
 			return nil, err
 		}

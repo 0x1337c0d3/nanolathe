@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"math"
 	"strconv"
-	"strings"
 
 	"github.com/nanolathe-gg/nanolathe/internal/sim/numeric"
 	"github.com/nanolathe-gg/nanolathe/vfs"
@@ -29,26 +28,27 @@ type upvalueCell struct {
 
 type envFrame struct {
 	parent *envFrame
-	vars   []localVar
+	lv     localVar
 }
 
 func (f *envFrame) lookup(name string) (*localVar, bool) {
 	for cur := f; cur != nil; cur = cur.parent {
-		for i := len(cur.vars) - 1; i >= 0; i-- {
-			if cur.vars[i].name == name {
-				return &cur.vars[i], true
-			}
+		if cur.lv.cell != nil && cur.lv.name == name {
+			return &cur.lv, true
 		}
 	}
 	return nil, false
 }
 
-func (f *envFrame) declare(name string, val Value, isConst bool) {
-	f.vars = append(f.vars, localVar{
-		name:    name,
-		cell:    &upvalueCell{val: val},
-		isConst: isConst,
-	})
+func (f *envFrame) declare(name string, val Value, isConst bool) *envFrame {
+	return &envFrame{
+		parent: f,
+		lv: localVar{
+			name:    name,
+			cell:    &upvalueCell{val: val},
+			isConst: isConst,
+		},
+	}
 }
 
 type flowKind uint8
@@ -222,49 +222,52 @@ func (st *evalState) leaveCall() {
 	st.callDepth--
 }
 
-func (st *evalState) evalBlock(b *block, env *envFrame, varargs []Value) (flowKind, []Value, error) {
+func (st *evalState) evalBlock(b *block, env *envFrame, varargs []Value) (flowKind, []Value, *envFrame, error) {
 	if b == nil {
-		return flowNone, nil, nil
+		return flowNone, nil, env, nil
 	}
+	curEnv := env
 	for _, s := range b.stmts {
 		line, col := s.stmtPos()
 		if err := st.chargeStep(line, col); err != nil {
-			return flowNone, nil, err
+			return flowNone, nil, curEnv, err
 		}
-		fk, rets, err := st.evalStmt(s, env, varargs)
+		fk, rets, nextEnv, err := st.evalStmt(s, curEnv, varargs)
 		if err != nil {
-			return flowNone, nil, err
+			return flowNone, nil, curEnv, err
 		}
+		curEnv = nextEnv
 		if fk != flowNone {
-			return fk, rets, nil
+			return fk, rets, curEnv, nil
 		}
 	}
-	return flowNone, nil, nil
+	return flowNone, nil, curEnv, nil
 }
 
-func (st *evalState) evalStmt(s stmt, env *envFrame, varargs []Value) (flowKind, []Value, error) {
+func (st *evalState) evalStmt(s stmt, env *envFrame, varargs []Value) (flowKind, []Value, *envFrame, error) {
 	switch node := s.(type) {
 	case *stmtEmpty:
-		return flowNone, nil, nil
+		return flowNone, nil, env, nil
 	case *stmtDo:
-		inner := &envFrame{parent: env}
-		return st.evalBlock(node.body, inner, varargs)
+		fk, rets, _, err := st.evalBlock(node.body, env, varargs)
+		return fk, rets, env, err
 	case *stmtBreak:
-		return flowBreak, nil, nil
+		return flowBreak, nil, env, nil
 	case *stmtReturn:
 		vals, err := st.evalExprList(node.values, -1, env, varargs)
 		if err != nil {
-			return flowNone, nil, err
+			return flowNone, nil, env, err
 		}
-		return flowReturn, vals, nil
+		return flowReturn, vals, env, nil
 	case *stmtCall:
 		_, err := st.evalCall(node.call, env, varargs)
-		return flowNone, nil, err
+		return flowNone, nil, env, err
 	case *stmtLocal:
 		vals, err := st.evalExprList(node.values, len(node.decls), env, varargs)
 		if err != nil {
-			return flowNone, nil, err
+			return flowNone, nil, env, err
 		}
+		curEnv := env
 		for i, decl := range node.decls {
 			var v Value
 			if i < len(vals) {
@@ -273,88 +276,89 @@ func (st *evalState) evalStmt(s stmt, env *envFrame, varargs []Value) (flowKind,
 				v = Nil()
 			}
 			if err := st.chargeAlloc(1, node.line, node.col); err != nil {
-				return flowNone, nil, err
+				return flowNone, nil, curEnv, err
 			}
-			env.declare(decl.name, v, decl.isConst)
+			curEnv = curEnv.declare(decl.name, v, decl.isConst)
 		}
-		return flowNone, nil, nil
+		return flowNone, nil, curEnv, nil
 	case *stmtAssign:
-		return flowNone, nil, st.evalAssign(node, env, varargs)
+		return flowNone, nil, env, st.evalAssign(node, env, varargs)
 	case *stmtIf:
 		for _, br := range node.branches {
 			cond, err := st.evalSingle(br.cond, env, varargs)
 			if err != nil {
-				return flowNone, nil, err
+				return flowNone, nil, env, err
 			}
 			if cond.Truthy() {
-				inner := &envFrame{parent: env}
-				return st.evalBlock(br.body, inner, varargs)
+				fk, rets, _, err := st.evalBlock(br.body, env, varargs)
+				return fk, rets, env, err
 			}
 		}
 		if node.elseBody != nil {
-			inner := &envFrame{parent: env}
-			return st.evalBlock(node.elseBody, inner, varargs)
+			fk, rets, _, err := st.evalBlock(node.elseBody, env, varargs)
+			return fk, rets, env, err
 		}
-		return flowNone, nil, nil
+		return flowNone, nil, env, nil
 	case *stmtWhile:
 		for {
 			if err := st.chargeStep(node.line, node.col); err != nil {
-				return flowNone, nil, err
+				return flowNone, nil, env, err
 			}
 			cond, err := st.evalSingle(node.cond, env, varargs)
 			if err != nil {
-				return flowNone, nil, err
+				return flowNone, nil, env, err
 			}
 			if !cond.Truthy() {
 				break
 			}
-			inner := &envFrame{parent: env}
-			fk, rets, err := st.evalBlock(node.body, inner, varargs)
+			fk, rets, _, err := st.evalBlock(node.body, env, varargs)
 			if err != nil {
-				return flowNone, nil, err
+				return flowNone, nil, env, err
 			}
 			if fk == flowBreak {
 				break
 			}
 			if fk == flowReturn {
-				return flowReturn, rets, nil
+				return flowReturn, rets, env, nil
 			}
 		}
-		return flowNone, nil, nil
+		return flowNone, nil, env, nil
 	case *stmtRepeat:
 		for {
 			if err := st.chargeStep(node.line, node.col); err != nil {
-				return flowNone, nil, err
+				return flowNone, nil, env, err
 			}
-			inner := &envFrame{parent: env}
-			fk, rets, err := st.evalBlock(node.body, inner, varargs)
+			fk, rets, bodyEnv, err := st.evalBlock(node.body, env, varargs)
 			if err != nil {
-				return flowNone, nil, err
+				return flowNone, nil, env, err
 			}
 			if fk == flowBreak {
 				break
 			}
 			if fk == flowReturn {
-				return flowReturn, rets, nil
+				return flowReturn, rets, env, nil
 			}
-			cond, err := st.evalSingle(node.cond, inner, varargs)
+			cond, err := st.evalSingle(node.cond, bodyEnv, varargs)
 			if err != nil {
-				return flowNone, nil, err
+				return flowNone, nil, env, err
 			}
 			if cond.Truthy() {
 				break
 			}
 		}
-		return flowNone, nil, nil
+		return flowNone, nil, env, nil
 	case *stmtForNum:
-		return st.evalForNum(node, env, varargs)
+		fk, rets, err := st.evalForNum(node, env, varargs)
+		return fk, rets, env, err
 	case *stmtForIn:
-		return st.evalForIn(node, env, varargs)
+		fk, rets, err := st.evalForIn(node, env, varargs)
+		return fk, rets, env, err
 	case *stmtFuncDecl:
-		return flowNone, nil, st.evalFuncDecl(node, env)
+		nextEnv, err := st.evalFuncDecl(node, env)
+		return flowNone, nil, nextEnv, err
 	default:
 		line, col := s.stmtPos()
-		return flowNone, nil, st.runtimeErr(line, col, "unsupported statement")
+		return flowNone, nil, env, st.runtimeErr(line, col, "unsupported statement")
 	}
 }
 
@@ -426,14 +430,13 @@ func (st *evalState) evalAssign(node *stmtAssign, env *envFrame, varargs []Value
 	return nil
 }
 
-func (st *evalState) evalFuncDecl(node *stmtFuncDecl, env *envFrame) error {
+func (st *evalState) evalFuncDecl(node *stmtFuncDecl, env *envFrame) (*envFrame, error) {
 	if err := st.chargeAlloc(1, node.line, node.col); err != nil {
-		return err
+		return env, err
 	}
 	if node.isLocal {
 		name := node.target[0]
-		env.declare(name, Nil(), false)
-		lv, _ := env.lookup(name)
+		nextEnv := env.declare(name, Nil(), false)
 		fnVal := Value{
 			kind: KindFunction,
 			fn: &luaFunc{
@@ -441,13 +444,13 @@ func (st *evalState) evalFuncDecl(node *stmtFuncDecl, env *envFrame) error {
 				params: node.fn.params,
 				vararg: node.fn.hasVararg,
 				body:   node.fn.body,
-				env:    env,
+				env:    nextEnv,
 				path:   st.curPath,
 				src:    st.curSrc,
 			},
 		}
-		lv.cell.val = fnVal
-		return nil
+		nextEnv.lv.cell.val = fnVal
+		return nextEnv, nil
 	}
 
 	fnVal := Value{
@@ -467,12 +470,12 @@ func (st *evalState) evalFuncDecl(node *stmtFuncDecl, env *envFrame) error {
 		name := node.target[0]
 		if lv, ok := env.lookup(name); ok {
 			if lv.isConst {
-				return st.runtimeErr(node.line, node.col, fmt.Sprintf("attempt to assign to const variable '%s'", name))
+				return env, st.runtimeErr(node.line, node.col, fmt.Sprintf("attempt to assign to const variable '%s'", name))
 			}
 			lv.cell.val = fnVal
-			return nil
+			return env, nil
 		}
-		return st.globals.SetAt(String(name), fnVal, node.line, node.col)
+		return env, st.globals.SetAt(String(name), fnVal, node.line, node.col)
 	}
 
 	var curVal Value
@@ -483,22 +486,22 @@ func (st *evalState) evalFuncDecl(node *stmtFuncDecl, env *envFrame) error {
 		curVal = st.globals.Get(String(rootName))
 	}
 
-	steps := node.target[1:]
+	steps := node.target[1:len(node.target):len(node.target)]
 	if node.isMethod {
 		steps = append(steps, node.methodName)
 	}
 	for i := 0; i < len(steps)-1; i++ {
 		tbl, ok := curVal.AsTable()
 		if !ok {
-			return st.runtimeErr(node.line, node.col, fmt.Sprintf("attempt to index a %s value", curVal.Kind()))
+			return env, st.runtimeErr(node.line, node.col, fmt.Sprintf("attempt to index a %s value", curVal.Kind()))
 		}
 		curVal = tbl.Get(String(steps[i]))
 	}
 	tbl, ok := curVal.AsTable()
 	if !ok {
-		return st.runtimeErr(node.line, node.col, fmt.Sprintf("attempt to index a %s value", curVal.Kind()))
+		return env, st.runtimeErr(node.line, node.col, fmt.Sprintf("attempt to index a %s value", curVal.Kind()))
 	}
-	return tbl.SetAt(String(steps[len(steps)-1]), fnVal, node.line, node.col)
+	return env, tbl.SetAt(String(steps[len(steps)-1]), fnVal, node.line, node.col)
 }
 
 func (st *evalState) evalForNum(node *stmtForNum, env *envFrame, varargs []Value) (flowKind, []Value, error) {
@@ -586,9 +589,8 @@ func (st *evalState) evalForNum(node *stmtForNum, env *envFrame, varargs []Value
 			if err := st.chargeStep(node.line, node.col); err != nil {
 				return flowNone, nil, err
 			}
-			inner := &envFrame{parent: env}
-			inner.declare(node.varName, Int64(cur), true)
-			fk, rets, err := st.evalBlock(node.body, inner, varargs)
+			inner := env.declare(node.varName, Int64(cur), true)
+			fk, rets, _, err := st.evalBlock(node.body, inner, varargs)
 			if err != nil {
 				return flowNone, nil, err
 			}
@@ -619,9 +621,8 @@ func (st *evalState) evalForNum(node *stmtForNum, env *envFrame, varargs []Value
 		if err := st.chargeStep(node.line, node.col); err != nil {
 			return flowNone, nil, err
 		}
-		inner := &envFrame{parent: env}
-		inner.declare(node.varName, Float64(cur), true)
-		fk, rets, err := st.evalBlock(node.body, inner, varargs)
+		inner := env.declare(node.varName, Float64(cur), true)
+		fk, rets, _, err := st.evalBlock(node.body, inner, varargs)
 		if err != nil {
 			return flowNone, nil, err
 		}
@@ -667,15 +668,15 @@ func (st *evalState) evalForIn(node *stmtForIn, env *envFrame, varargs []Value) 
 			break
 		}
 		ctrl = rets[0]
-		inner := &envFrame{parent: env}
+		inner := env
 		for i, name := range node.names {
 			v := Nil()
 			if i < len(rets) {
 				v = rets[i]
 			}
-			inner.declare(name, v, false)
+			inner = inner.declare(name, v, false)
 		}
-		fk, bodyRets, err := st.evalBlock(node.body, inner, varargs)
+		fk, bodyRets, _, err := st.evalBlock(node.body, inner, varargs)
 		if err != nil {
 			return flowNone, nil, err
 		}
@@ -945,20 +946,20 @@ func (st *evalState) callLuaFunc(fn *luaFunc, args []Value, line, col int) ([]Va
 		st.curPath, st.curSrc = prevPath, prevSrc
 	}()
 
-	frame := &envFrame{parent: fn.env}
+	frame := fn.env
 	for i, name := range fn.params {
 		v := Nil()
 		if i < len(args) {
 			v = args[i]
 		}
-		frame.declare(name, v, false)
+		frame = frame.declare(name, v, false)
 	}
 	var varargs []Value
 	if fn.vararg && len(args) > len(fn.params) {
 		varargs = args[len(fn.params):]
 	}
 
-	fk, rets, err := st.evalBlock(fn.body, frame, varargs)
+	fk, rets, _, err := st.evalBlock(fn.body, frame, varargs)
 	if err != nil {
 		return nil, err
 	}
@@ -1288,8 +1289,20 @@ func (st *evalState) wrapErrPos(err error, line, col int) error {
 	}
 }
 
+func trimLuaSpace(s string) string {
+	start := 0
+	for start < len(s) && isLuaSpace(s[start]) {
+		start++
+	}
+	end := len(s)
+	for end > start && isLuaSpace(s[end-1]) {
+		end--
+	}
+	return s[start:end]
+}
+
 func parseLuaNumber(s string) (Value, bool) {
-	trimmed := strings.TrimSpace(s)
+	trimmed := trimLuaSpace(s)
 	if trimmed == "" {
 		return Nil(), false
 	}
@@ -1304,8 +1317,47 @@ func parseLuaNumber(s string) (Value, bool) {
 	if body == "" {
 		return Nil(), false
 	}
-	if strings.HasPrefix(body, "0x") || strings.HasPrefix(body, "0X") {
-		if !strings.ContainsAny(body, ".pP") {
+
+	// Hexadecimal numeral: 0[xX] hexDigits [. hexDigits] ([pP] [+-]? decDigits)?
+	if len(body) >= 2 && body[0] == '0' && (body[1] == 'x' || body[1] == 'X') {
+		i := 2
+		hasDigits := false
+		for i < len(body) && isHexDigit(body[i]) {
+			i++
+			hasDigits = true
+		}
+		hasDot := false
+		if i < len(body) && body[i] == '.' {
+			hasDot = true
+			i++
+			for i < len(body) && isHexDigit(body[i]) {
+				i++
+				hasDigits = true
+			}
+		}
+		if !hasDigits {
+			return Nil(), false
+		}
+		hasExp := false
+		if i < len(body) && (body[i] == 'p' || body[i] == 'P') {
+			hasExp = true
+			i++
+			if i < len(body) && (body[i] == '+' || body[i] == '-') {
+				i++
+			}
+			expDigits := false
+			for i < len(body) && isDigit(body[i]) {
+				i++
+				expDigits = true
+			}
+			if !expDigits {
+				return Nil(), false
+			}
+		}
+		if i != len(body) {
+			return Nil(), false
+		}
+		if !hasDot && !hasExp {
 			u, err := strconv.ParseUint(body[2:], 16, 64)
 			if err == nil {
 				val := int64(u)
@@ -1315,7 +1367,11 @@ func parseLuaNumber(s string) (Value, bool) {
 				return Int64(val), true
 			}
 		}
-		f, err := strconv.ParseFloat(trimmed, 64)
+		parseSrc := trimmed
+		if !hasExp {
+			parseSrc += "p0"
+		}
+		f, err := strconv.ParseFloat(parseSrc, 64)
 		if err != nil && !isRangeErr(err) {
 			return Nil(), false
 		}
@@ -1324,9 +1380,48 @@ func parseLuaNumber(s string) (Value, bool) {
 		}
 		return Float64(f), true
 	}
-	if !strings.ContainsAny(body, ".eE") {
-		if i, err := strconv.ParseInt(trimmed, 10, 64); err == nil {
-			return Int64(i), true
+
+	// Decimal numeral: decDigits [. decDigits] ([eE] [+-]? decDigits)?
+	i := 0
+	hasDigits := false
+	for i < len(body) && isDigit(body[i]) {
+		i++
+		hasDigits = true
+	}
+	hasDot := false
+	if i < len(body) && body[i] == '.' {
+		hasDot = true
+		i++
+		for i < len(body) && isDigit(body[i]) {
+			i++
+			hasDigits = true
+		}
+	}
+	if !hasDigits {
+		return Nil(), false
+	}
+	hasExp := false
+	if i < len(body) && (body[i] == 'e' || body[i] == 'E') {
+		hasExp = true
+		i++
+		if i < len(body) && (body[i] == '+' || body[i] == '-') {
+			i++
+		}
+		expDigits := false
+		for i < len(body) && isDigit(body[i]) {
+			i++
+			expDigits = true
+		}
+		if !expDigits {
+			return Nil(), false
+		}
+	}
+	if i != len(body) {
+		return Nil(), false
+	}
+	if !hasDot && !hasExp {
+		if iv, err := strconv.ParseInt(trimmed, 10, 64); err == nil {
+			return Int64(iv), true
 		}
 	}
 	f, err := strconv.ParseFloat(trimmed, 64)

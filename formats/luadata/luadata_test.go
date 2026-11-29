@@ -460,6 +460,69 @@ return {
 	if err := tbl.Set(Float64(math.NaN()), Int64(1)); err == nil {
 		t.Fatal("expected error setting NaN key")
 	}
+
+	// Deleting >50% and 100% of keys during pairs(t) and manual next(t, k) loops.
+	delSrc := `
+local t1 = { a = 1, b = 2, c = 3, d = 4 }
+local seen1 = {}
+for k, v in pairs(t1) do
+	seen1[#seen1 + 1] = k .. "=" .. tostring(v)
+	t1[k] = nil
+end
+
+local t2 = { w = 10, x = 20, y = 30, z = 40 }
+local seen2 = {}
+local k = next(t2)
+while k ~= nil do
+	local nk = next(t2, k)
+	seen2[#seen2 + 1] = k .. "=" .. tostring(t2[k])
+	t2[k] = nil
+	-- Re-test next(t2, k) AFTER deleting k as Lua loops do:
+	k = nk
+end
+
+-- Also delete current key before calling next(t, k):
+local t3 = { p = 100, q = 200, r = 300, s = 400 }
+local seen3 = {}
+local cur = next(t3)
+while cur ~= nil do
+	seen3[#seen3 + 1] = cur .. "=" .. tostring(t3[cur])
+	t3[cur] = nil
+	cur = next(t3, cur)
+end
+t3.p = 101
+t3.r = 301
+local re3 = {}
+for rk, rv in pairs(t3) do
+	re3[#re3 + 1] = rk .. "=" .. tostring(rv)
+end
+
+return {
+	s1 = table.concat(seen1, ","),
+	s2 = table.concat(seen2, ","),
+	s3 = table.concat(seen3, ","),
+	re3 = table.concat(re3, ","),
+	rem1 = next(t1),
+	rem3 = #t3,
+}
+`
+	dv := mustEval(t, delSrc)
+	dtbl, _ := dv.AsTable()
+	if got, _ := StringOr(dtbl, "s1", ""); got != "a=1,b=2,c=3,d=4" {
+		t.Fatalf("pairs delete-all = %q", got)
+	}
+	if got, _ := StringOr(dtbl, "s2", ""); got != "w=10,x=20,y=30,z=40" {
+		t.Fatalf("next pre-advance delete-all = %q", got)
+	}
+	if got, _ := StringOr(dtbl, "s3", ""); got != "p=100,q=200,r=300,s=400" {
+		t.Fatalf("next post-delete delete-all = %q", got)
+	}
+	if got, _ := StringOr(dtbl, "re3", ""); got != "p=101,r=301" {
+		t.Fatalf("re-insert after delete = %q", got)
+	}
+	if !dtbl.Get(String("rem1")).IsNil() {
+		t.Fatal("expected nil next(t1) after deleting all keys")
+	}
 }
 
 func TestStdlibAndUnitGlobalSugar(t *testing.T) {
@@ -719,5 +782,310 @@ func TestSyntaxErrorsRejectGoto(t *testing.T) {
 	}
 	if !strings.Contains(luaErr.Error(), "logical path bad.lua") {
 		t.Fatalf("unexpected error formatting: %v", luaErr)
+	}
+}
+
+func TestLexicalClosureShadowingAndConstUpvalues(t *testing.T) {
+	src := `
+local x = 1
+local function getx() return x end
+local x = 2
+
+g_y = 100
+local function gety() return g_y end
+local g_y = 200
+
+-- Nested block closure must not see later outer shadowed local.
+local outer = 10
+local innerFn
+do
+	local inner = 5
+	innerFn = function() return outer + inner end
+end
+local outer = 999
+
+-- Mutual recursion of pre-declared locals works.
+local even, odd
+function even(n)
+	if n == 0 then return true end
+	return odd(n - 1)
+end
+function odd(n)
+	if n == 0 then return false end
+	return even(n - 1)
+end
+
+-- Upvalue mutation still updates shared cell.
+local mut = 1
+local function incMut() mut = mut + 1 end
+local function getMut() return mut end
+incMut()
+
+-- <const> inside closure upvalue can be read, and reassigning it errors.
+local cVal <const> = 77
+local function readConst() return cVal end
+local function writeConst() cVal = 88 end
+local okWrite, writeErr = pcall(writeConst)
+
+-- Multi-level method declaration without AST slice corruption.
+local root = { sub = { leaf = { base = 10 } } }
+function root.sub.leaf:bump(v)
+	return self.base + v
+end
+
+return {
+	getx = getx(),
+	x = x,
+	gety = gety(),
+	g_y = g_y,
+	innerRes = innerFn(),
+	even4 = even(4),
+	odd4 = odd(4),
+	mut = getMut(),
+	readConst = readConst(),
+	okWrite = okWrite,
+	writeErr = writeErr,
+	bump = root.sub.leaf:bump(5),
+}
+`
+	v := mustEval(t, src)
+	tbl, _ := v.AsTable()
+	if got, _ := Int64Or(tbl, "getx", 0); got != 1 {
+		t.Fatalf("getx() = %d, want 1", got)
+	}
+	if got, _ := Int64Or(tbl, "x", 0); got != 2 {
+		t.Fatalf("x = %d, want 2", got)
+	}
+	if got, _ := Int64Or(tbl, "gety", 0); got != 100 {
+		t.Fatalf("gety() = %d, want 100", got)
+	}
+	if got, _ := Int64Or(tbl, "g_y", 0); got != 200 {
+		t.Fatalf("g_y = %d, want 200", got)
+	}
+	if got, _ := Int64Or(tbl, "innerRes", 0); got != 15 {
+		t.Fatalf("innerFn() = %d, want 15", got)
+	}
+	if got, _ := BoolOr(tbl, "even4", false); !got {
+		t.Fatal("even(4) should be true")
+	}
+	if got, _ := BoolOr(tbl, "odd4", true); got {
+		t.Fatal("odd(4) should be false")
+	}
+	if got, _ := Int64Or(tbl, "mut", 0); got != 2 {
+		t.Fatalf("getMut() = %d, want 2", got)
+	}
+	if got, _ := Int64Or(tbl, "readConst", 0); got != 77 {
+		t.Fatalf("readConst() = %d, want 77", got)
+	}
+	if ok, _ := BoolOr(tbl, "okWrite", true); ok {
+		t.Fatal("writeConst() should have failed on <const> upvalue")
+	}
+	if errMsg, _ := StringOr(tbl, "writeErr", ""); !strings.Contains(errMsg, "const") {
+		t.Fatalf("unexpected const upvalue error: %q", errMsg)
+	}
+	if got, _ := Int64Or(tbl, "bump", 0); got != 15 {
+		t.Fatalf("bump = %d, want 15", got)
+	}
+}
+
+func TestHexFloatsTonumberAndVarargSyntax(t *testing.T) {
+	src := `
+return {
+	lit1 = 0x1.8,
+	lit2 = 0x.8,
+	lit3 = 0x1.,
+	tonumHex = tonumber("0x1.8"),
+	tonumHexNeg = tonumber(" -0x1.8 "),
+	tonumHexPos = tonumber("+0x1.8"),
+	tonumInf = tonumber("inf"),
+	tonumInfinity = tonumber("Infinity"),
+	tonumNaN = tonumber("nan"),
+	tonumUnderDec = tonumber("1_000"),
+	tonumUnderHex = tonumber("0x1_0p0"),
+	tonumDotOnly = tonumber("."),
+	tonumHexDotOnly = tonumber("0x."),
+	coerceInfOk = pcall(function() return "inf" + 1 end),
+	topVararg = select("#", ...),
+	varargFn = (function(...) return select("#", ...), ... end)(7, 8),
+}
+`
+	v := mustEval(t, src)
+	tbl, _ := v.AsTable()
+	if got, _ := Float64Or(tbl, "lit1", 0); got != 1.5 {
+		t.Fatalf("0x1.8 = %v, want 1.5", got)
+	}
+	if got, _ := Float64Or(tbl, "lit2", 0); got != 0.5 {
+		t.Fatalf("0x.8 = %v, want 0.5", got)
+	}
+	if got, _ := Float64Or(tbl, "lit3", 0); got != 1.0 {
+		t.Fatalf("0x1. = %v, want 1.0", got)
+	}
+	if got, _ := Float64Or(tbl, "tonumHex", 0); got != 1.5 {
+		t.Fatalf("tonumber('0x1.8') = %v", got)
+	}
+	if got, _ := Float64Or(tbl, "tonumHexNeg", 0); got != -1.5 {
+		t.Fatalf("tonumber('-0x1.8') = %v", got)
+	}
+	if got, _ := Float64Or(tbl, "tonumHexPos", 0); got != 1.5 {
+		t.Fatalf("tonumber('+0x1.8') = %v", got)
+	}
+	for _, nilKey := range []string{"tonumInf", "tonumInfinity", "tonumNaN", "tonumUnderDec", "tonumUnderHex", "tonumDotOnly", "tonumHexDotOnly"} {
+		if !tbl.Get(String(nilKey)).IsNil() {
+			t.Fatalf("%s = %v, want nil", nilKey, tbl.Get(String(nilKey)))
+		}
+	}
+	if ok, _ := BoolOr(tbl, "coerceInfOk", true); ok {
+		t.Fatal("'inf' + 1 should fail")
+	}
+	if n, _ := Int64Or(tbl, "topVararg", -1); n != 0 {
+		t.Fatalf("topVararg = %d", n)
+	}
+	if n, _ := Int64Or(tbl, "varargFn", 0); n != 2 {
+		t.Fatalf("varargFn = %d", n)
+	}
+
+	// Non-vararg functions must reject '...' at parse time.
+	for _, bad := range []string{
+		`local function f() return ... end`,
+		`local function f(...) return function() return ... end end`,
+	} {
+		_, err := Eval([]byte(bad), "vararg_err.lua", nil, DefaultLimits())
+		var luaErr *Error
+		if !errors.As(err, &luaErr) || luaErr.Kind != ErrSyntax {
+			t.Fatalf("expected ErrSyntax for %q, got %v", bad, err)
+		}
+	}
+}
+
+func TestStringFormatAndTableSortEdgeCases(t *testing.T) {
+	src := `
+local tMut = { 3, 1, 2 }
+table.sort(tMut, function(a, b)
+	tMut[4] = 99
+	return a < b
+end)
+
+local tNonWeak = { 5, 2, 8, 1, 4 }
+table.sort(tNonWeak, function(a, b) return a <= b end)
+
+local okQTbl = pcall(string.format, "%q", {})
+local okQFn = pcall(string.format, "%q", function() end)
+local okQMod = pcall(string.format, "%10q", "hi")
+local okCBad = pcall(string.format, "%05c", 65)
+local okCDot = pcall(string.format, "%.2c", 65)
+
+return {
+	cPadR = string.format("[%5c]", 65),
+	cPadL = string.format("[%-5c]", 65),
+	cNeg = string.byte(string.format("%c", -1)),
+	cWrap = string.byte(string.format("%c", 256)),
+	hexNeg = string.format("%x|%.4x|%#x|%#o|%u", -1, 15, 0, 8, -1),
+	qCtrl = string.format("%q", "\0012"),
+	qNan = string.format("%q", 0/0),
+	qInf = string.format("%q", 1/0),
+	qNInf = string.format("%q", -1/0),
+	qBoolNil = string.format("%q,%q", true, nil),
+	okQTbl = okQTbl,
+	okQFn = okQFn,
+	okQMod = okQMod,
+	okCBad = okCBad,
+	okCDot = okCDot,
+	tMut4 = tMut[4],
+	tNonWeakLen = #tNonWeak,
+}
+`
+	v := mustEval(t, src)
+	tbl, _ := v.AsTable()
+	if s, _ := StringOr(tbl, "cPadR", ""); s != "[    A]" {
+		t.Fatalf("cPadR = %q", s)
+	}
+	if s, _ := StringOr(tbl, "cPadL", ""); s != "[A    ]" {
+		t.Fatalf("cPadL = %q", s)
+	}
+	if b, _ := Int64Or(tbl, "cNeg", 0); b != 255 {
+		t.Fatalf("cNeg = %d", b)
+	}
+	if b, _ := Int64Or(tbl, "cWrap", -1); b != 0 {
+		t.Fatalf("cWrap = %d", b)
+	}
+	if s, _ := StringOr(tbl, "hexNeg", ""); s != "ffffffffffffffff|000f|0|010|18446744073709551615" {
+		t.Fatalf("hexNeg = %q", s)
+	}
+	if s, _ := StringOr(tbl, "qCtrl", ""); s != `"\0012"` {
+		t.Fatalf("qCtrl = %q", s)
+	}
+	if s, _ := StringOr(tbl, "qNan", ""); s != "(0/0)" {
+		t.Fatalf("qNan = %q", s)
+	}
+	if s, _ := StringOr(tbl, "qInf", ""); s != "1e9999" {
+		t.Fatalf("qInf = %q", s)
+	}
+	if s, _ := StringOr(tbl, "qNInf", ""); s != "-1e9999" {
+		t.Fatalf("qNInf = %q", s)
+	}
+	if s, _ := StringOr(tbl, "qBoolNil", ""); s != "true,nil" {
+		t.Fatalf("qBoolNil = %q", s)
+	}
+	for _, failKey := range []string{"okQTbl", "okQFn", "okQMod", "okCBad", "okCDot"} {
+		if ok, _ := BoolOr(tbl, failKey, true); ok {
+			t.Fatalf("%s should have failed", failKey)
+		}
+	}
+	if n, _ := Int64Or(tbl, "tNonWeakLen", 0); n != 5 {
+		t.Fatalf("tNonWeakLen = %d", n)
+	}
+}
+
+func TestDecodeAllHelpersAndErrorPaths(t *testing.T) {
+	tbl := mustEval(t, `return { s = "hi", i32 = 42, big = 1 << 40, bad = true, sub = { k = 1 } }`)
+	root, _ := tbl.AsTable()
+
+	if s, err := RequireString(root, "s"); err != nil || s != "hi" {
+		t.Fatalf("RequireString: %q, %v", s, err)
+	}
+	if _, err := RequireString(root, "missing"); err == nil {
+		t.Fatal("RequireString missing should fail")
+	}
+	if _, err := RequireString(root, "i32"); err == nil {
+		t.Fatal("RequireString wrong type should fail")
+	}
+	if _, err := RequireString(nil, "s"); err == nil {
+		t.Fatal("RequireString nil parent should fail")
+	}
+
+	if n, err := RequireInt32(root, "i32"); err != nil || n != 42 {
+		t.Fatalf("RequireInt32: %d, %v", n, err)
+	}
+	if _, err := RequireInt32(root, "missing"); err == nil {
+		t.Fatal("RequireInt32 missing should fail")
+	}
+	if _, err := RequireInt32(root, "big"); err == nil {
+		t.Fatal("RequireInt32 overflow should fail")
+	}
+	if _, err := RequireInt32(nil, "i32"); err == nil {
+		t.Fatal("RequireInt32 nil parent should fail")
+	}
+
+	if n, err := RequireInt64(root, "big"); err != nil || n != (int64(1)<<40) {
+		t.Fatalf("RequireInt64: %d, %v", n, err)
+	}
+	if _, err := RequireInt64(root, "missing"); err == nil {
+		t.Fatal("RequireInt64 missing should fail")
+	}
+	if _, err := RequireInt64(root, "s"); err == nil {
+		t.Fatal("RequireInt64 wrong type should fail")
+	}
+	if _, err := RequireInt64(nil, "big"); err == nil {
+		t.Fatal("RequireInt64 nil parent should fail")
+	}
+
+	if sub, err := TableOr(root, "sub", nil); err != nil || sub == nil {
+		t.Fatalf("TableOr present: %v, %v", sub, err)
+	}
+	if sub, err := TableOr(nil, "sub", nil); err != nil || sub != nil {
+		t.Fatalf("TableOr nil parent: %v, %v", sub, err)
+	}
+	if n, err := Int32Or(nil, "i32", 9); err != nil || n != 9 {
+		t.Fatalf("Int32Or nil parent: %d, %v", n, err)
 	}
 }
