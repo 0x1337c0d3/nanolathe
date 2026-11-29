@@ -1,9 +1,7 @@
 package ai
 
 import (
-	"errors"
 	"fmt"
-	"path"
 	"sort"
 	"strings"
 
@@ -636,67 +634,27 @@ func (p *Profile) Name() string {
 	return p.name
 }
 
-// LoadProfile loads ai/<name>.txt with fallback ai/default.txt [08 "Established AI-facing data and rooted planner"] [PLAN 11 WU-11-1].
+// LoadProfile loads ai/<name>.lua or ai/<name>.txt with fallback to ai/default.lua
+// or ai/default.txt [08 "Established AI-facing data and rooted planner"] [PLAN 11 WU-11-1].
 // It reuses phase 2's parser (internal/content ai_profile.go) so the plan gate,
 // clamp, and unknown-plan reset are identical [PLAN 11 C4].
 func LoadProfile(fs vfs.FSOps, name string) (*Profile, error) {
 	if fs == nil {
 		return nil, fmt.Errorf("ai: nil VFS")
 	}
-	clean := strings.TrimSpace(name)
-	if clean == "" {
-		clean = "default"
-	}
-	// Strip extension if caller passed "default.txt".
-	if strings.HasSuffix(strings.ToLower(clean), ".txt") {
-		clean = strings.TrimSuffix(clean, clean[len(clean)-4:])
-		// Re-trim after stripping extension
-		clean = strings.TrimSpace(clean)
-		if clean == "" {
-			clean = "default"
-		}
-	}
-	primary := path.Join("ai", clean+".txt")
-	fallback := path.Join("ai", "default.txt")
-
-	data, err := fs.ReadFileLimit(primary, 1<<20)
-	usedName := clean
-	usedPath := primary
+	loaded, err := content.LoadAIProfileFromFS(fs, name)
 	if err != nil {
-		if !isNotFound(err) || strings.EqualFold(primary, fallback) {
-			return nil, fmt.Errorf("ai: %s: %w", primary, err)
-		}
-		data2, err2 := fs.ReadFileLimit(fallback, 1<<20)
-		if err2 != nil {
-			return nil, fmt.Errorf("ai: %s: %w (fallback %s: %v)", primary, err, fallback, err2)
-		}
-		data = data2
-		usedName = "default"
-		usedPath = fallback
+		return nil, fmt.Errorf("ai: %w", err)
 	}
-
-	// Provenance is not critical for AI planner but preserve logical path for diagnostics.
-	prov := content.Provenance{LogicalPath: usedPath}
-	if info, serr := fs.Stat(usedPath); serr == nil {
-		prov = content.Provenance{LogicalPath: info.Path, MountOrder: info.Source.MountOrder, ProviderID: info.Source.SourcePath}
-		if prov.ProviderID == "" {
-			prov.ProviderID = info.Source.ProviderType
-		}
-	}
-
-	cprof, err := content.ParseAIProfile(data, usedName, prov)
-	if err != nil {
-		return nil, fmt.Errorf("ai: %s: %w", usedPath, err)
-	}
-
+	cprof := loaded.Profile
 	prof := &Profile{
-		name:       usedName,
+		name:       loaded.UsedName,
 		allWeights: make(map[Difficulty]map[string]int32),
 		allLimits:  make(map[Difficulty]map[string]int32),
 		// The authored directive stream is retained because the grammar's name
 		// matcher and lock vectors need the definition catalog, which arrives
 		// later than the parse [08 R-AI-01 §12].
-		directives: content.ParseAIDirectives(data),
+		directives: loaded.Directives,
 		textLoaded: true,
 	}
 
@@ -717,8 +675,16 @@ func LoadProfile(fs vfs.FSOps, name string) (*Profile, error) {
 		prof.allLimits[d] = lm
 	}
 
-	// Determine active plan: last valid plan in raw text, else priority fallback.
-	active := lastValidPlan(data)
+	// Determine active plan: last valid plan in authored profile, else priority fallback.
+	var active Difficulty
+	if loaded.IsLua {
+		cand := Difficulty(strings.ToLower(loaded.LastPlan))
+		if isValidDifficulty(cand) {
+			active = cand
+		}
+	} else {
+		active = lastValidPlan(loaded.RawBytes)
+	}
 	if _, ok := prof.allWeights[active]; !ok {
 		if _, ok2 := prof.allLimits[active]; !ok2 {
 			active = ""
@@ -805,12 +771,4 @@ func lastValidPlan(data []byte) Difficulty {
 		// tables did the file ever open", not "is the gate open now".
 	}
 	return last
-}
-
-func isNotFound(err error) bool {
-	if err == nil {
-		return false
-	}
-	// vfs.ErrNotFound is the canonical not-found sentinel.
-	return errors.Is(err, vfs.ErrNotFound)
 }

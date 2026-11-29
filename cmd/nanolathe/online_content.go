@@ -669,7 +669,7 @@ func roomDifferentText(different []session.MatchContentEntry) string {
 
 // looseSimulationDirs are the install folder directories whose loose files
 // an online battle leaves out (§16.8), for the lobby's notice only.
-var looseSimulationDirs = []string{"units", "weapons", "features", "gamedata", "scripts", "objects3d", "anims", "maps", "download", "ai"}
+var looseSimulationDirs = []string{"units", "weapons", "features", "gamedata", "scripts", "objects3d", "anims", "maps", "download", "ai", "factions"}
 
 // looseSimulationFiles reports whether an install folder holds a loose file
 // in a simulation directory, which an online battle does not use.

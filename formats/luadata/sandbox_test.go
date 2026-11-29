@@ -319,6 +319,79 @@ return { slope = c1.slope, count = c2.count }
 	}
 }
 
+func TestEvalFSWithOptionsAndDeps(t *testing.T) {
+	dir := t.TempDir()
+	for rel, body := range map[string]string{
+		"mods/base.lua": `return { factor = 2, speed = 3.5 }`,
+		"mods/mid.lua":  `local b = require("mods/base"); return { factor = b.factor + 1, speed = b.speed }`,
+		"units/hero.lua": `
+local b = require("mods/base")
+local m = require("mods.mid")
+local b2 = require("mods/base")
+return unit {
+	unitname = "HERO",
+	factor = m.factor + b2.factor,
+}
+`,
+		"units/huge.lua": `return { x = 123456789 }`,
+	} {
+		full := filepath.Join(dir, filepath.FromSlash(rel))
+		if err := os.MkdirAll(filepath.Dir(full), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(full, []byte(body), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	fs := vfs.New()
+	defer fs.Close()
+	if err := fs.MountDirectory(dir, 10); err != nil {
+		t.Fatal(err)
+	}
+
+	g := NewTable()
+	g.SetString("unit", GoFunc(func(args []Value) ([]Value, error) {
+		if len(args) != 1 || args[0].Kind() != KindTable {
+			return nil, errors.New("unit expects table")
+		}
+		return []Value{args[0]}, nil
+	}))
+	opts := EvalOptions{Limits: DefaultLimits(), Globals: g}
+
+	val, err := EvalFSWithOptions(fs, "units/hero.lua", opts)
+	if err != nil {
+		t.Fatalf("EvalFSWithOptions: %v", err)
+	}
+	tbl, ok := val.AsTable()
+	if !ok {
+		t.Fatalf("expected table, got %s", val.Kind())
+	}
+	if got := FoldedInt32(tbl, "factor", 0); got != 5 {
+		t.Fatalf("factor = %d, want 5", got)
+	}
+
+	val2, deps, err := EvalFSWithDeps(fs, "units/hero.lua", opts)
+	if err != nil {
+		t.Fatalf("EvalFSWithDeps: %v", err)
+	}
+	tbl2, _ := val2.AsTable()
+	if got := FoldedInt32(tbl2, "factor", 0); got != 5 {
+		t.Fatalf("factor = %d, want 5", got)
+	}
+	wantDeps := []string{"mods/base.lua", "mods/mid.lua"}
+	if len(deps) != len(wantDeps) || deps[0] != wantDeps[0] || deps[1] != wantDeps[1] {
+		t.Fatalf("deps = %v, want %v", deps, wantDeps)
+	}
+
+	smallLimits := DefaultLimits()
+	smallLimits.MaxBytes = 8
+	_, err = EvalFSWithOptions(fs, "units/huge.lua", EvalOptions{Limits: smallLimits})
+	var luaErr *Error
+	if !errors.As(err, &luaErr) || luaErr.Kind != ErrLimit {
+		t.Fatalf("EvalFSWithOptions MaxBytes err = %v, want *Error with ErrLimit", err)
+	}
+}
+
 func TestMultiMountWithContextSourcesFormatting(t *testing.T) {
 	baseDir := t.TempDir()
 	modDir := t.TempDir()

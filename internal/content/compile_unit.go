@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"github.com/nanolathe-gg/nanolathe/formats"
+	"github.com/nanolathe-gg/nanolathe/formats/luadata"
 	"github.com/nanolathe-gg/nanolathe/internal/cob"
 	"github.com/nanolathe-gg/nanolathe/vfs"
 )
@@ -474,6 +475,66 @@ func authoredUnitExtension(section *formats.Section, key string, bit uint16, bit
 		*bits |= bit
 	}
 	return raw, ok
+}
+
+func authoredUnitLuaExtension(tbl *luadata.Table, key string, bit uint16, bits *uint16) (string, bool) {
+	raw, ok := luaRawString(tbl, key)
+	if ok {
+		*bits |= bit
+	}
+	return raw, ok
+}
+
+func unitLuaEvalOptions() luadata.EvalOptions {
+	g := luadata.NewTable()
+	g.SetString("unit", luadata.GoFunc(func(args []luadata.Value) ([]luadata.Value, error) {
+		if len(args) != 1 {
+			return nil, &luadata.Error{Kind: luadata.ErrType, Msg: fmt.Sprintf("unit() expects 1 table argument, got %d", len(args))}
+		}
+		if args[0].Kind() != luadata.KindTable {
+			return nil, &luadata.Error{Kind: luadata.ErrType, Msg: fmt.Sprintf("unit() expects table argument, got %s", args[0].Kind())}
+		}
+		return []luadata.Value{args[0]}, nil
+	}))
+	return luadata.EvalOptions{
+		Limits:  luadata.DefaultLimits(),
+		Globals: g,
+	}
+}
+
+func extractLuaCanBuild(fs vfs.FSOps, tbl *luadata.Table, logicalPath string) ([]string, bool, error) {
+	e, ok := lookupLuaField(tbl, "canbuild")
+	if !ok || e.Value.IsNil() {
+		return nil, false, nil
+	}
+	cbTbl, isTbl := e.Value.AsTable()
+	if !isTbl {
+		return nil, false, luadata.WithContext(fs, &luadata.Error{
+			Kind:        luadata.ErrType,
+			LogicalPath: logicalPath,
+			Line:        e.Line,
+			Column:      e.Column,
+			Msg:         fmt.Sprintf("field %q must be a table, got %s", "canbuild", e.Value.Kind()),
+		}, logicalPath)
+	}
+	var buttons []string
+	for _, item := range cbTbl.IPairs() {
+		btn, isStr := item.Value.AsString()
+		if !isStr {
+			return nil, false, luadata.WithContext(fs, &luadata.Error{
+				Kind:        luadata.ErrType,
+				LogicalPath: logicalPath,
+				Line:        item.Line,
+				Column:      item.Column,
+				Msg:         fmt.Sprintf("canbuild entry #%s must be a string, got %s", item.Key.String(), item.Value.Kind()),
+			}, logicalPath)
+		}
+		if trimTDFSemantic(btn) == "" {
+			continue
+		}
+		buttons = append(buttons, btn)
+	}
+	return buttons, true, nil
 }
 
 func compileFacingMask(raw string) FacingMask {
@@ -958,6 +1019,364 @@ func unitSourceUnknown(section *formats.Section, language string) map[string]str
 	return unknown
 }
 
+func unitLuaUnknown(tbl *luadata.Table, language string) map[string]string {
+	var excludes []string
+	excludes = append(excludes, "id", "canbuild")
+	if language != "" {
+		excludes = append(excludes, language+"name", language+"description")
+	}
+	return luaUnknown(tbl, knownUnitKeys, excludes...)
+}
+
+func compileUnitLua(fs vfs.FSOps, tbl *luadata.Table, logicalPath, language string, prov Provenance) (*UnitDef, []string, bool, error) {
+	canBuild, hasCanBuild, err := extractLuaCanBuild(fs, tbl, logicalPath)
+	if err != nil {
+		return nil, nil, false, err
+	}
+
+	var extensionKeys uint16
+	unitName, hasUnitName := luaString(tbl, "unitname", "")
+	if !hasUnitName {
+		unitName, _ = luaString(tbl, "id", "")
+	}
+	displayName, _ := luaLanguageString(tbl, language, "name", "")
+	description, _ := luaLanguageString(tbl, language, "description", "")
+	side, _ := luaString(tbl, "side", "")
+	objectName, objectAuthored := luaString(tbl, "objectname", "")
+	if !objectAuthored {
+		objectName = unitName
+	}
+	category, _ := luaString(tbl, "category", "")
+	soundCategory, _ := luaString(tbl, "soundcategory", "")
+	corpse, _ := luaString(tbl, "corpse", "")
+	movementClass, _ := luaString(tbl, "movementclass", "")
+	weapon1, _ := luaString(tbl, "weapon1", "")
+	weapon2, _ := luaString(tbl, "weapon2", "")
+	weapon3, _ := luaString(tbl, "weapon3", "")
+	explodeAs, _ := luaString(tbl, "explodeas", "")
+	selfDestructAs, _ := luaString(tbl, "selfdestructas", "")
+	yardMap, _ := luaString(tbl, "yardmap", "")
+	defaultMissionType, _ := luaString(tbl, "defaultmissiontype", "")
+	wpri, _ := luaString(tbl, "wpri_badtargetcategory", "none")
+	wsec, _ := luaString(tbl, "wsec_badtargetcategory", "none")
+	wspe, _ := luaString(tbl, "wspe_badtargetcategory", "none")
+	noChase, _ := luaString(tbl, "nochasecategory", "none")
+	aiWeight, _ := luaString(tbl, "ai_weight", "")
+	rotationsRaw, _ := authoredUnitLuaExtension(tbl, "rotations", unitExtRotations, &extensionKeys)
+
+	var veterancyThresholds []uint32
+	if vtEntry, ok := lookupLuaField(tbl, "veterancythresholds"); ok && !vtEntry.Value.IsNil() {
+		extensionKeys |= unitExtVeterancyThresholds
+		if vtTbl, isTbl := vtEntry.Value.AsTable(); isTbl {
+			for _, item := range vtTbl.IPairs() {
+				veterancyThresholds = append(veterancyThresholds, uint32(luaValueInt32(item.Value)))
+			}
+			if len(veterancyThresholds) == 0 {
+				veterancyThresholds = append([]uint32(nil), defaultVeterancyThresholds[:]...)
+			}
+		} else {
+			raw, _ := luaRawString(tbl, "veterancythresholds")
+			veterancyThresholds = compileVeterancyThresholds(raw)
+		}
+	} else {
+		veterancyThresholds = compileVeterancyThresholds("5 10 15 20 25")
+	}
+
+	_, _ = authoredUnitLuaExtension(tbl, "veterancyaccuracybuffrate", unitExtVeterancyAccuracyBuffRate, &extensionKeys)
+	veterancyAccuracyBuffRate := luaInt32(tbl, "veterancyaccuracybuffrate", 12)
+	if veterancyAccuracyBuffRate <= 0 {
+		veterancyAccuracyBuffRate = 0
+	}
+	transportedExplodeAs, _ := authoredUnitLuaExtension(tbl, "transportedexplodeas", unitExtTransportedExplodeAs, &extensionKeys)
+	transportedSelfDestructAs, _ := authoredUnitLuaExtension(tbl, "transportedselfdestructas", unitExtTransportedSelfDestructAs, &extensionKeys)
+	previewPieces, _ := authoredUnitLuaExtension(tbl, "previewpieces", unitExtPreviewPieces, &extensionKeys)
+	previewPiecesS, _ := authoredUnitLuaExtension(tbl, "previewpiecess", unitExtPreviewPiecesS, &extensionKeys)
+	previewPiecesE, _ := authoredUnitLuaExtension(tbl, "previewpiecese", unitExtPreviewPiecesE, &extensionKeys)
+	previewPiecesN, _ := authoredUnitLuaExtension(tbl, "previewpiecesn", unitExtPreviewPiecesN, &extensionKeys)
+	previewPiecesW, _ := authoredUnitLuaExtension(tbl, "previewpiecesw", unitExtPreviewPiecesW, &extensionKeys)
+	_, _ = authoredUnitLuaExtension(tbl, "previewfaceopponent", unitExtPreviewFaceOpponent, &extensionKeys)
+	previewFaceOpponent := luaInt32(tbl, "previewfaceopponent", 0) != 0
+	previewObject3D, _ := authoredUnitLuaExtension(tbl, "previewobject3d", unitExtPreviewObject3D, &extensionKeys)
+
+	unitName = boundedString(unitName, 31)
+	displayName = boundedString(displayName, 31)
+	description = boundedString(description, 63)
+	side = boundedString(side, 29)
+	objectName = boundedString(objectName, 31)
+	category = boundedString(category, 99)
+	soundCategory = boundedString(soundCategory, 99)
+	corpse = boundedString(corpse, 99)
+	movementClass = boundedString(movementClass, 99)
+	weapon1 = boundedString(weapon1, 127)
+	weapon2 = boundedString(weapon2, 127)
+	weapon3 = boundedString(weapon3, 127)
+	explodeAs = boundedString(explodeAs, 127)
+	selfDestructAs = boundedString(selfDestructAs, 127)
+	yardMap = boundedString(yardMap, 1023)
+	defaultMissionType = boundedString(defaultMissionType, 99)
+	wpri = boundedString(wpri, 99)
+	wsec = boundedString(wsec, 99)
+	wspe = boundedString(wspe, 99)
+	noChase = boundedString(noChase, 99)
+	aiWeight = boundedString(aiWeight, 63)
+
+	buildCostEnergy := float32(luaInt32(tbl, "buildcostenergy", 0))
+	buildCostMetal := float32(luaInt32(tbl, "buildcostmetal", 0))
+	energyMake := luaFloat64(tbl, "energymake", 0)
+	energyUse := luaFloat64(tbl, "energyuse", 0)
+	metalMake := luaFloat64(tbl, "metalmake", 0)
+	extractsMetal := luaFloat64(tbl, "extractsmetal", 0)
+	windGenerator := luaFloat64(tbl, "windgenerator", 0)
+	tidalGenerator := luaFloat64(tbl, "tidalgenerator", 0)
+	energyStorage := luaFloat64(tbl, "energystorage", 0)
+	metalStorage := luaFloat64(tbl, "metalstorage", 0)
+	makesMetal := int32(uint8(luaInt32(tbl, "makesmetal", 0)))
+	buildTime := luaInt32(tbl, "buildtime", 0)
+	workerTime := int32(uint16(luaInt32(tbl, "workertime", 0)))
+	healTime := int32(uint16(luaInt32(tbl, "healtime", 0)))
+	cloakCost := luaInt32(tbl, "cloakcost", 0)
+	cloakCostMoving := luaInt32(tbl, "cloakcostmoving", cloakCost)
+
+	maxVelocity := luaFixed(tbl, "maxvelocity", 0)
+	brakeRate := luaFixed(tbl, "brakerate", 0)
+	acceleration := luaFixed(tbl, "acceleration", 0)
+	bankScale := luaFixed(tbl, "bankscale", 65536)
+	pitchScale := luaFixed(tbl, "pitchscale", 0)
+	damageModifier := luaFixed(tbl, "damagemodifier", 65536)
+	moveRate1 := luaFixed(tbl, "moverate1", maxVelocity*2)
+	moveRate2 := luaFixed(tbl, "moverate2", maxVelocity*2)
+	turnRate := int32(uint16(luaInt32(tbl, "turnrate", 0)))
+	waterline := int32(uint8(luaInt32(tbl, "waterline", 0)))
+
+	scratchMovement := compileLuaMovementSection(tbl, unitName, prov)
+	minWaterDepth := scratchMovement.MinWaterDepth
+	maxWaterDepth := scratchMovement.MaxWaterDepth
+	maxSlope := scratchMovement.MaxSlope
+	badSlope := scratchMovement.BadSlope
+	maxWaterSlope := scratchMovement.MaxWaterSlope
+	badWaterSlope := scratchMovement.BadWaterSlope
+	cruiseAlt := int32(int16(luaInt32(tbl, "cruisealt", 0)))
+	transportSize := int32(uint8(luaInt32(tbl, "transportsize", 0)))
+	transportCapacity := int32(uint8(luaInt32(tbl, "transportcapacity", 0)))
+	buildAngle := int32(uint16(luaInt32(tbl, "buildangle", 0)))
+	buildDistance := int32(uint16(luaInt32(tbl, "builddistance", 0)))
+	sortBias := int32(uint16(luaInt32(tbl, "sortbias", 0)))
+	maneuverLeashLength := int32(uint16(luaInt32(tbl, "maneuverleashlength", 0)))
+	attackRunLength := int32(uint16(luaInt32(tbl, "attackrunlength", 0)))
+	kamikazeDistance := int32(uint16(luaInt32(tbl, "kamikazedistance", 0)))
+	footprintX := scratchMovement.FootprintX
+	footprintZ := scratchMovement.FootprintZ
+
+	maxDamage := luaInt32(tbl, "maxdamage", 0)
+	sightDistance := int32(int16(luaInt32(tbl, "sightdistance", 0)))
+	radarDistance := int32(int16(luaInt32(tbl, "radardistance", 0)))
+	sonarDistance := int32(int16(luaInt32(tbl, "sonardistance", 0)))
+	radarDistanceJam := int32(int16(luaInt32(tbl, "radardistancejam", 0)))
+	sonarDistanceJam := int32(int16(luaInt32(tbl, "sonardistancejam", 0)))
+	minCloakDistance := int32(int16(luaInt32(tbl, "mincloakdistance", 0)))
+
+	standingMoveOrder := luaInt32(tbl, "standingmoveorder", 2)
+	standingFireOrder := luaInt32(tbl, "standingfireorder", 2)
+	initCloaked := luaFlag(tbl, "init_cloaked", false)
+	downloadable := luaFlag(tbl, "downloadable", false)
+	builder := luaFlag(tbl, "builder", false)
+	stealth := luaFlag(tbl, "stealth", false)
+	bmcode := uint8(luaInt32(tbl, "bmcode", 0))
+	zbuffer := luaFlag(tbl, "zbuffer", false)
+	isAirBase := luaFlag(tbl, "isairbase", false)
+	isTargetingUpgrade := luaFlag(tbl, "istargetingupgrade", false)
+	teleporter := luaFlag(tbl, "teleporter", false)
+	hideDamage := luaFlag(tbl, "hidedamage", false)
+	shootMe := luaFlag(tbl, "shootme", false)
+	armoredState := luaFlag(tbl, "armoredstate", false)
+	activateWhenBuilt := luaFlag(tbl, "activatewhenbuilt", false)
+	canFly := luaFlag(tbl, "canfly", false)
+	canHover := luaFlag(tbl, "canhover", false)
+	upright := luaFlag(tbl, "upright", false)
+	floater := luaFlag(tbl, "floater", false)
+	amphibious := luaFlag(tbl, "amphibious", false)
+	isFeature := luaFlag(tbl, "isfeature", false)
+	noShadow := luaFlag(tbl, "noshadow", false)
+	immuneToParalyzer := luaFlag(tbl, "immunetoparalyzer", false)
+	hoverAttack := luaFlag(tbl, "hoverattack", false)
+	antiWeapons := luaFlag(tbl, "antiweapons", false)
+	digger := luaFlag(tbl, "digger", false)
+	onOffable := luaFlag(tbl, "onoffable", false)
+	mobileStandOrders := luaFlag(tbl, "mobilestandorders", false)
+	fireStandOrders := luaFlag(tbl, "firestandorders", false)
+	canStop := luaFlag(tbl, "canstop", false)
+	canAttack := luaFlag(tbl, "canattack", false)
+	canGuard := luaFlag(tbl, "canguard", false)
+	canPatrol := luaFlag(tbl, "canpatrol", false)
+	canMove := luaFlag(tbl, "canmove", false)
+	canLoad := luaFlag(tbl, "canload", false)
+	canReclamate := luaFlag(tbl, "canreclamate", false)
+	canResurrect := luaFlag(tbl, "canresurrect", false)
+	canCapture := luaFlag(tbl, "cancapture", false)
+	canDGun := luaFlag(tbl, "candgun", false)
+	kamikaze := luaFlag(tbl, "kamikaze", false)
+	noRestrict := luaFlag(tbl, "norestrict", false)
+	showPlayerName := luaFlag(tbl, "showplayername", false)
+	commander := luaFlag(tbl, "commander", false)
+	cantBeTransported := luaFlag(tbl, "cantbetransported", false)
+	wacky := luaFlag(tbl, "wacky", false)
+
+	if cloakCost > 0 && minCloakDistance == 0 {
+		minCloakDistance = 80
+	}
+
+	selfDestructCountdown, selfDestructCountdownPresent := luaRawString(tbl, "selfdestructcountdown")
+	mobilityDomain := deriveMobilityDomain(bmcode != 0, canFly, movementClass)
+	unknown := unitLuaUnknown(tbl, language)
+	canonical := CanonicalKey(unitName)
+
+	u := &UnitDef{
+		DefinitionHeader: DefinitionHeader{
+			CanonicalKey: canonical,
+			Provenance:   prov,
+		},
+		extensionKeys:                extensionKeys,
+		UnitName:                     unitName,
+		Name:                         displayName,
+		Description:                  description,
+		Side:                         side,
+		ObjectName:                   objectName,
+		Category:                     category,
+		NanolatheInfector:            CategoryHasToken(category, NanolatheInfectorCategory),
+		SoundCategory:                soundCategory,
+		Corpse:                       corpse,
+		MovementClass:                movementClass,
+		MobilityDomain:               mobilityDomain,
+		Weapon1:                      weapon1,
+		Weapon2:                      weapon2,
+		Weapon3:                      weapon3,
+		ExplodeAs:                    explodeAs,
+		SelfDestructAs:               selfDestructAs,
+		YardMap:                      yardMap,
+		DefaultMissionType:           defaultMissionType,
+		BadTargetCategoryWPRI:        wpri,
+		BadTargetCategoryWSEC:        wsec,
+		BadTargetCategoryWSPE:        wspe,
+		NoChaseCategory:              noChase,
+		AIWeight:                     aiWeight,
+		Rotations:                    compileFacingMask(rotationsRaw),
+		VeterancyThresholds:          veterancyThresholds,
+		VeterancyAccuracyBuffRate:    veterancyAccuracyBuffRate,
+		TransportedExplodeAs:         transportedExplodeAs,
+		TransportedSelfDestructAs:    transportedSelfDestructAs,
+		PreviewPieces:                previewPieces,
+		PreviewPiecesS:               previewPiecesS,
+		PreviewPiecesE:               previewPiecesE,
+		PreviewPiecesN:               previewPiecesN,
+		PreviewPiecesW:               previewPiecesW,
+		PreviewFaceOpponent:          previewFaceOpponent,
+		PreviewObject3D:              previewObject3D,
+		LimitEnabled:                 true,
+		Limit:                        -1,
+		BuildCostEnergy:              buildCostEnergy,
+		BuildCostMetal:               buildCostMetal,
+		EnergyMake:                   energyMake,
+		EnergyUse:                    energyUse,
+		MetalMake:                    metalMake,
+		ExtractsMetal:                extractsMetal,
+		WindGenerator:                windGenerator,
+		TidalGenerator:               tidalGenerator,
+		EnergyStorage:                energyStorage,
+		MetalStorage:                 metalStorage,
+		MakesMetal:                   makesMetal,
+		BuildTime:                    buildTime,
+		WorkerTime:                   workerTime,
+		HealTime:                     healTime,
+		CloakCost:                    cloakCost,
+		CloakCostMoving:              cloakCostMoving,
+		MaxVelocity:                  maxVelocity,
+		BrakeRate:                    brakeRate,
+		Acceleration:                 acceleration,
+		BankScale:                    bankScale,
+		PitchScale:                   pitchScale,
+		DamageModifier:               damageModifier,
+		MoveRate1:                    moveRate1,
+		MoveRate2:                    moveRate2,
+		TurnRate:                     turnRate,
+		Waterline:                    waterline,
+		MinWaterDepth:                minWaterDepth,
+		MaxWaterDepth:                maxWaterDepth,
+		MaxSlope:                     maxSlope,
+		BadSlope:                     badSlope,
+		MaxWaterSlope:                maxWaterSlope,
+		BadWaterSlope:                badWaterSlope,
+		CruiseAlt:                    cruiseAlt,
+		TransportSize:                transportSize,
+		TransportCapacity:            transportCapacity,
+		BuildAngle:                   buildAngle,
+		BuildDistance:                buildDistance,
+		SortBias:                     sortBias,
+		ManeuverLeashLength:          maneuverLeashLength,
+		AttackRunLength:              attackRunLength,
+		KamikazeDistance:             kamikazeDistance,
+		FootprintX:                   footprintX,
+		FootprintZ:                   footprintZ,
+		MaxDamage:                    maxDamage,
+		SightDistance:                sightDistance,
+		RadarDistance:                radarDistance,
+		SonarDistance:                sonarDistance,
+		RadarDistanceJam:             radarDistanceJam,
+		SonarDistanceJam:             sonarDistanceJam,
+		MinCloakDistance:             minCloakDistance,
+		StandingMoveOrder:            standingMoveOrder,
+		StandingFireOrder:            standingFireOrder,
+		InitCloaked:                  initCloaked,
+		Downloadable:                 downloadable,
+		Builder:                      builder,
+		Stealth:                      stealth,
+		BMCode:                       bmcode,
+		ZBuffer:                      zbuffer,
+		IsAirBase:                    isAirBase,
+		IsTargetingUpgrade:           isTargetingUpgrade,
+		Teleporter:                   teleporter,
+		HideDamage:                   hideDamage,
+		ShootMe:                      shootMe,
+		ArmoredState:                 armoredState,
+		ActivateWhenBuilt:            activateWhenBuilt,
+		CanFly:                       canFly,
+		CanHover:                     canHover,
+		Upright:                      upright,
+		Floater:                      floater,
+		Amphibious:                   amphibious,
+		IsFeature:                    isFeature,
+		NoShadow:                     noShadow,
+		ImmuneToParalyzer:            immuneToParalyzer,
+		HoverAttack:                  hoverAttack,
+		AntiWeapons:                  antiWeapons,
+		Digger:                       digger,
+		OnOffable:                    onOffable,
+		MobileStandOrders:            mobileStandOrders,
+		FireStandOrders:              fireStandOrders,
+		CanStop:                      canStop,
+		CanAttack:                    canAttack,
+		CanGuard:                     canGuard,
+		CanPatrol:                    canPatrol,
+		CanMove:                      canMove,
+		CanLoad:                      canLoad,
+		CanReclamate:                 canReclamate,
+		CanResurrect:                 canResurrect,
+		CanCapture:                   canCapture,
+		CanDGun:                      canDGun,
+		Kamikaze:                     kamikaze,
+		NoRestrict:                   noRestrict,
+		ShowPlayerName:               showPlayerName,
+		Commander:                    commander,
+		CantBeTransported:            cantBeTransported,
+		Wacky:                        wacky,
+		SelfDestructCountdown:        selfDestructCountdown,
+		SelfDestructCountdownPresent: selfDestructCountdownPresent,
+		Unknown:                      unknown,
+	}
+
+	u.Hash = HashDefinition(writeUnitCanonical(u))
+	return u, canBuild, hasCanBuild, nil
+}
+
 // writeUnitCanonical renders a UnitDef's canonical byte form: fixed order,
 // never ranging a map directly (I1) [02 §5] C12. Both the compile-time hash
 // and the downloadable enforcement's re-hash use it so the two can never
@@ -1064,6 +1483,7 @@ type unitCompileResult struct {
 	units    map[string]*UnitDef
 	records  []*UnitDef
 	warnings []string
+	canBuild map[string][]string
 }
 
 func compileUnitsWithLanguage(fs vfs.FSOps, language string) (unitCompileResult, error) {
@@ -1077,20 +1497,34 @@ func compileUnitsWithLanguage(fs vfs.FSOps, language string) (unitCompileResult,
 	// should load the table itself rather than re-parse or carry an unused
 	// map through the catalog.
 
-	entries, err := discoverUnitContent(fs)
+	rawEntries, err := fs.ReadDir("units")
 	if err != nil {
 		return unitCompileResult{}, fmt.Errorf("content: units: %w", err)
 	}
+	selected := selectDualEntries(rawEntries, ".fbi")
 	// ReadDir already sorts by Path [vfs.ReadDir], so iteration is stable (I1).
-	records := make([]*UnitDef, len(entries))
+	records := make([]*UnitDef, len(selected))
 	completed := true
-	for i, entry := range entries {
-		e := entry.info
-		data, err := readContentEntry(fs, entry)
+	for i, e := range selected {
+		prov := ProvenanceFrom(e)
+		if isLuaPath(e.Path) {
+			tbl, err := evalLuaTable(fs, e.Path, unitLuaEvalOptions())
+			if err != nil {
+				return unitCompileResult{}, err
+			}
+			// Loose .lua unit definitions are admitted (unlike legacy loose .fbi under SC24).
+			u, err := compileUnitLuaDiscovery(fs, tbl, e.Path, language, prov)
+			if err != nil {
+				return unitCompileResult{}, err
+			}
+			records[i] = u
+			continue
+		}
+		archive := isArchiveProvider(e.Source)
+		data, err := readContentEntry(fs, archiveContentFile{info: e, archive: archive})
 		if err != nil {
 			return unitCompileResult{}, err
 		}
-		prov := ProvenanceFrom(e)
 		doc, err := formats.ParseTDF(data)
 		if err != nil {
 			return unitCompileResult{}, formats.WithTDFContext(fs, err, e.Path)
@@ -1114,7 +1548,7 @@ func compileUnitsWithLanguage(fs vfs.FSOps, language string) (unitCompileResult,
 		// The third retail drop gate is a separate rule and is retained:
 		// unit content must come from a mounted archive, so a loose FBI
 		// winner is parsed and then dropped [02 R-CAT-01 §4].
-		if !entry.archive {
+		if !archive {
 			continue
 		}
 		// Discovery initializes only the admission/display subset. Gameplay
@@ -1142,18 +1576,25 @@ func compileUnitsWithLanguage(fs vfs.FSOps, language string) (unitCompileResult,
 	}
 	sortUnitRecords(records)
 	var warnings []string
+	var canBuild map[string][]string
 	for i, u := range records {
 		u.UnitDefID = uint32(i + 1)
-		warning, err := compileUnitSecondary(fs, u, language)
+		btns, hasCanBuild, warning, err := compileUnitSecondaryWithCanBuild(fs, u, language)
 		if err != nil {
 			return unitCompileResult{}, err
 		}
 		if warning != "" {
 			warnings = append(warnings, warning)
 		}
+		if hasCanBuild {
+			if canBuild == nil {
+				canBuild = make(map[string][]string)
+			}
+			canBuild[u.CanonicalKey] = btns
+		}
 		u.Hash = HashDefinition(writeUnitCanonical(u))
 	}
-	return unitCompileResult{units: firstUnitNames(records), records: records, warnings: warnings}, nil
+	return unitCompileResult{units: firstUnitNames(records), records: records, warnings: warnings, canBuild: canBuild}, nil
 }
 
 // linkUnitWeaponRecords resolves weapon1..3 (and explodeas/selfdestructas) after all weapons

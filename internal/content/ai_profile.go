@@ -5,11 +5,13 @@ package content
 import (
 	"errors"
 	"fmt"
+	"path"
 	"sort"
 	"strconv"
 	"strings"
 
 	"github.com/nanolathe-gg/nanolathe/formats"
+	"github.com/nanolathe-gg/nanolathe/formats/luadata"
 	"github.com/nanolathe-gg/nanolathe/internal/sim/numeric"
 	"github.com/nanolathe-gg/nanolathe/vfs"
 )
@@ -358,169 +360,459 @@ func (a *AIPlan) LimitKeysSorted() []string {
 // its two lock vectors, both of which need the definition catalog: the
 // catalog-aware applier that owns them consumes ParseAIDirectives instead
 // (internal/ai, [08 R-AI-01 §12]).
+type aiProfileBuilder struct {
+	profile      *AIProfile
+	currentPlans []string
+}
+
+func newAIProfileBuilder(name string, prov Provenance, raw string) *aiProfileBuilder {
+	return &aiProfileBuilder{
+		profile: &AIProfile{
+			DefinitionHeader: DefinitionHeader{
+				CanonicalKey: CanonicalKey(name),
+				Provenance:   prov,
+			},
+			Name:  name,
+			Plans: make(map[string]*AIPlan),
+			Raw:   raw,
+		},
+	}
+}
+
+func (b *aiProfileBuilder) applyDirective(cmd string, args []string) {
+	switch cmd {
+	case AIDirectivePlan:
+		b.currentPlans = aiPlanTableNames(args)
+		for _, planName := range b.currentPlans {
+			if _, ok := b.profile.Plans[planName]; !ok {
+				b.profile.Plans[planName] = &AIPlan{
+					Weights: make(map[string]int32),
+					Limits:  make(map[string]int32),
+				}
+			}
+		}
+	case AIDirectiveWeight:
+		if len(b.currentPlans) == 0 {
+			return
+		}
+		typeName, factorStr, ok := aiDirectiveTypeAndValue(args)
+		if !ok {
+			return
+		}
+		ck := CanonicalKey(typeName)
+		for _, planName := range b.currentPlans {
+			pl := b.profile.Plans[planName]
+			if pl == nil {
+				pl = &AIPlan{Weights: make(map[string]int32), Limits: make(map[string]int32)}
+				b.profile.Plans[planName] = pl
+			}
+			cur := int32(100)
+			if v, ok := pl.Weights[ck]; ok {
+				cur = v
+			}
+			pl.Weights[ck] = ApplyAIWeightFactor(cur, factorStr)
+		}
+	case AIDirectiveLimit:
+		if len(b.currentPlans) == 0 {
+			return
+		}
+		typeName, valueStr, ok := aiDirectiveTypeAndValue(args)
+		if !ok {
+			return
+		}
+		val := formats.ParseTDFInteger(valueStr)
+		ck := CanonicalKey(typeName)
+		for _, planName := range b.currentPlans {
+			pl := b.profile.Plans[planName]
+			if pl == nil {
+				pl = &AIPlan{Weights: make(map[string]int32), Limits: make(map[string]int32)}
+				b.profile.Plans[planName] = pl
+			}
+			pl.Limits[ck] = val
+		}
+	}
+}
+
+func (b *aiProfileBuilder) finish() *AIProfile {
+	var buf strings.Builder
+	fmt.Fprintf(&buf, "%s|", b.profile.CanonicalKey)
+	planKeys := make([]string, 0, len(b.profile.Plans))
+	for k := range b.profile.Plans {
+		planKeys = append(planKeys, k)
+	}
+	sort.Strings(planKeys)
+	for _, pk := range planKeys {
+		pl := b.profile.Plans[pk]
+		fmt.Fprintf(&buf, "plan:%s|", pk)
+		for _, tk := range pl.WeightKeysSorted() {
+			fmt.Fprintf(&buf, "w:%s=%d|", tk, pl.Weights[tk])
+		}
+		for _, tk := range pl.LimitKeysSorted() {
+			fmt.Fprintf(&buf, "l:%s=%d|", tk, pl.Limits[tk])
+		}
+	}
+	b.profile.Hash = HashDefinition([]byte(buf.String()))
+	return b.profile
+}
+
 func ParseAIProfile(data []byte, name string, prov Provenance) (*AIProfile, error) {
 	text := string(data)
-	// Keep raw for diagnostics; not part of hash directly (hash uses canonical bytes).
-	profile := &AIProfile{
-		DefinitionHeader: DefinitionHeader{
-			CanonicalKey: CanonicalKey(name),
-			Provenance:   prov,
-		},
-		Name:  name,
-		Plans: make(map[string]*AIPlan),
-		Raw:   text,
-	}
-	// currentPlans is empty until a `plan` opens the gate; lines before the
-	// first `plan`, and lines after a `plan` that names nothing, do not apply
-	// [08 R-AI-01 §12] [PLAN 11 C4].
-	var currentPlans []string
+	builder := newAIProfileBuilder(name, prov, text)
 	lines := strings.Split(text, "\n")
 	for _, rawLine := range lines {
-		// Strip carriage return from Windows line endings.
 		line := strings.TrimRight(rawLine, "\r")
-		// Blank // comments to spaces before parsing, preserving offsets idea from [02 §4],
-		// but for AI plain text we simply truncate at // [08 "Computer-controlled players"].
-		// Correction (RWU-19-198): this used to cut the line at `//`. Retail's
-		// tokenizer knows only `#` as a comment introducer; `//` is an
-		// ordinary token, so a line starting with it is an unknown keyword
-		// (ignored whole) and a `//` between a name and its factor IS the
-		// factor [08 R-AI-01 §20]. Stock profiles are indifferent — a trailing
-		// `// note` after the factor is beyond the two read arguments either way.
 		parts := aiLineTokens(line)
 		if len(parts) == 0 {
 			continue
 		}
 		cmd := asciiFoldContent(parts[0])
 		switch cmd {
-		case "plan":
-			// A `plan` clears the gate first and sets it only when an argument
-			// matches `any` (first position only) or the active difficulty's
-			// keyword, so a directive naming nothing leaves the gate clear and
-			// disables every directive after it until the next `plan`
-			// [08 R-AI-01 §12].
-			currentPlans = aiPlanTableNames(parts[1:])
-			for _, name := range currentPlans {
-				if _, ok := profile.Plans[name]; !ok {
-					profile.Plans[name] = &AIPlan{
-						Weights: make(map[string]int32),
-						Limits:  make(map[string]int32),
-					}
-				}
-			}
-		case "weight":
-			if len(currentPlans) == 0 {
-				continue // gate: weight lines before plan do not apply [PLAN 11 C4]
-			}
-			// The factor is "a float, defaulting to 0.0" [08 R-AI-01 §12], read
-			// through the C runtime's atof — the longest decimal prefix of the
-			// token, junk ignored, no digits → 0.0 — and the directive applies
-			// with whatever that yields; nothing in the grammar conditions the
-			// write on the token converting [08 R-AI-01 §20]. This used to skip
-			// the directive when the factor was absent or unconvertible, which
-			// is the one arm research rules out: retail writes
-			// clamp(trunc(current * 0.0)) = 0 rather than leaving the weight
-			// alone. `limit` below is the same shape with an integer default of
-			// 0, and already reads that way. It is unauthored either way — the
-			// reference install's ten AI profiles carry 947 `weight` directives
-			// and every factor is a plain decimal (WU-19-167 census) — so the
-			// grammar matters only for third-party profiles.
-			typeName, factorStr, ok := aiDirectiveTypeAndValue(parts[1:])
-			if !ok {
-				continue
-			}
-			ck := CanonicalKey(typeName)
-			for _, name := range currentPlans {
-				pl := profile.Plans[name]
-				if pl == nil {
-					pl = &AIPlan{Weights: make(map[string]int32), Limits: make(map[string]int32)}
-					profile.Plans[name] = pl
-				}
-				cur := int32(100)
-				if v, ok := pl.Weights[ck]; ok {
-					cur = v
-				}
-				pl.Weights[ck] = ApplyAIWeightFactor(cur, factorStr)
-			}
-		case "limit":
-			if len(currentPlans) == 0 {
-				continue // gate [PLAN 11 C4]
-			}
-			// "an integer defaulting to 0" [08 R-AI-01 §12], and the directive
-			// applies with that default, exactly as `weight` does above. Stock
-			// content reaches this: `ai/krogoth.txt` authors both a unit name
-			// containing a space and a letter O in place of a zero, and retail's
-			// integer accessor converts neither.
-			typeName, valueStr, ok := aiDirectiveTypeAndValue(parts[1:])
-			if !ok {
-				continue
-			}
-			// Integer accessor style: leading decimal digits, trailing junk
-			// ignored, non-numeric text is 0 [02 §4][fmt tdf].
-			val := formats.ParseTDFInteger(valueStr)
-			ck := CanonicalKey(typeName)
-			for _, name := range currentPlans {
-				pl := profile.Plans[name]
-				if pl == nil {
-					pl = &AIPlan{Weights: make(map[string]int32), Limits: make(map[string]int32)}
-					profile.Plans[name] = pl
-				}
-				pl.Limits[ck] = val
-			}
+		case AIDirectivePlan, AIDirectiveWeight, AIDirectiveLimit:
+			builder.applyDirective(cmd, parts[1:])
 		default:
-			// Unknown token — ignore per being plain text profile with only these three verbs [08].
 			continue
 		}
 	}
-	// Hash over canonical bytes including defaults, independent of map iteration (I1) [02 §5] C12.
-	// Hash is identical across two runs (I1) and includes all per-plan weights/limits sorted.
-	var b strings.Builder
-	fmt.Fprintf(&b, "%s|", profile.CanonicalKey)
-	planKeys := make([]string, 0, len(profile.Plans))
-	for k := range profile.Plans {
-		planKeys = append(planKeys, k)
-	}
-	sort.Strings(planKeys)
-	for _, pk := range planKeys {
-		pl := profile.Plans[pk]
-		fmt.Fprintf(&b, "plan:%s|", pk)
-		wk := pl.WeightKeysSorted()
-		for _, tk := range wk {
-			fmt.Fprintf(&b, "w:%s=%d|", tk, pl.Weights[tk])
-		}
-		lk := pl.LimitKeysSorted()
-		for _, tk := range lk {
-			fmt.Fprintf(&b, "l:%s=%d|", tk, pl.Limits[tk])
-		}
-	}
-	profile.Hash = HashDefinition([]byte(b.String()))
-	return profile, nil
+	return builder.finish(), nil
 }
 
-// CompileAIProfiles compiles AI profiles from ai/*.txt [08 "Computer-controlled players"] [PLAN 02 Discovery].
-// Discovery is ai/*.txt (10, incl default.txt) via VFS union directory "ai" [PLAN 02].
+func ParseLuaAIProfile(fs vfs.FSOps, tbl *luadata.Table, logicalPath, name string, prov Provenance) (*AIProfile, []AIDirective, string, error) {
+	var directives []AIDirective
+	lastPlan := ""
+	if dirEntry, ok := lookupLuaField(tbl, "directives"); ok && !dirEntry.Value.IsNil() {
+		dirTbl, isTbl := dirEntry.Value.AsTable()
+		if !isTbl {
+			return nil, nil, "", luadata.WithContext(fs, &luadata.Error{
+				Kind:        luadata.ErrType,
+				LogicalPath: logicalPath,
+				Line:        dirEntry.Line,
+				Column:      dirEntry.Column,
+				Msg:         fmt.Sprintf("field %q must be a table, got %s", "directives", dirEntry.Value.Kind()),
+			}, logicalPath)
+		}
+		for _, item := range dirTbl.IPairs() {
+			rowTbl, isTbl := item.Value.AsTable()
+			if !isTbl {
+				return nil, nil, "", luadata.WithContext(fs, &luadata.Error{
+					Kind:        luadata.ErrType,
+					LogicalPath: logicalPath,
+					Line:        item.Line,
+					Column:      item.Column,
+					Msg:         fmt.Sprintf("directive entry must be a table, got %s", item.Value.Kind()),
+				}, logicalPath)
+			}
+			var tokens []string
+			for _, tok := range rowTbl.IPairs() {
+				tokens = append(tokens, luaValueTokenString(tok.Value))
+			}
+			if len(tokens) == 0 {
+				continue
+			}
+			kw := asciiFoldContent(tokens[0])
+			switch kw {
+			case AIDirectivePlan, AIDirectiveWeight, AIDirectiveLimit:
+			default:
+				return nil, nil, "", luadata.WithContext(fs, &luadata.Error{
+					Kind:        luadata.ErrType,
+					LogicalPath: logicalPath,
+					Line:        item.Line,
+					Column:      item.Column,
+					Msg:         fmt.Sprintf("unknown AI directive keyword %q", tokens[0]),
+				}, logicalPath)
+			}
+			directives = append(directives, AIDirective{Keyword: kw, Args: tokens[1:]})
+			if kw == AIDirectivePlan && len(tokens) >= 2 {
+				cand := asciiFoldContent(tokens[1])
+				if _, ok := aiPlanNames[cand]; ok {
+					lastPlan = cand
+				}
+			}
+		}
+	} else {
+		for _, e := range tbl.Entries() {
+			if e.Value.IsNil() || e.Key.Kind() != luadata.KindString {
+				continue
+			}
+			planKey := asciiFoldContent(e.Key.String())
+			if _, ok := aiPlanNames[planKey]; !ok {
+				continue
+			}
+			planTbl, isTbl := e.Value.AsTable()
+			if !isTbl {
+				return nil, nil, "", luadata.WithContext(fs, &luadata.Error{
+					Kind:        luadata.ErrType,
+					LogicalPath: logicalPath,
+					Line:        e.Line,
+					Column:      e.Column,
+					Msg:         fmt.Sprintf("AI plan %q must be a table, got %s", planKey, e.Value.Kind()),
+				}, logicalPath)
+			}
+			lastPlan = planKey
+			directives = append(directives, AIDirective{Keyword: AIDirectivePlan, Args: []string{planKey}})
+			if wEntry, ok := lookupLuaField(planTbl, "weights"); ok && !wEntry.Value.IsNil() {
+				wTbl, isTbl := wEntry.Value.AsTable()
+				if !isTbl {
+					return nil, nil, "", luadata.WithContext(fs, &luadata.Error{
+						Kind:        luadata.ErrType,
+						LogicalPath: logicalPath,
+						Line:        wEntry.Line,
+						Column:      wEntry.Column,
+						Msg:         fmt.Sprintf("AI plan %q weights must be a table, got %s", planKey, wEntry.Value.Kind()),
+					}, logicalPath)
+				}
+				for _, we := range wTbl.Entries() {
+					if we.Value.IsNil() {
+						continue
+					}
+					switch we.Key.Kind() {
+					case luadata.KindString:
+						directives = append(directives, AIDirective{
+							Keyword: AIDirectiveWeight,
+							Args:    []string{we.Key.String(), luaValueTokenString(we.Value)},
+						})
+					case luadata.KindInt:
+						itemTbl, isTbl := we.Value.AsTable()
+						if !isTbl {
+							return nil, nil, "", luadata.WithContext(fs, &luadata.Error{
+								Kind:        luadata.ErrType,
+								LogicalPath: logicalPath,
+								Line:        we.Line,
+								Column:      we.Column,
+								Msg:         fmt.Sprintf("weight item must be a table, got %s", we.Value.Kind()),
+							}, logicalPath)
+						}
+						var typeName, factorStr string
+						if v, ok := itemTbl.GetInt(1); ok && !v.IsNil() {
+							typeName = luaValueTokenString(v)
+						} else if tn, ok := luaString(itemTbl, "type", ""); ok {
+							typeName = tn
+						} else if tn, ok := luaString(itemTbl, "unit", ""); ok {
+							typeName = tn
+						}
+						if v, ok := itemTbl.GetInt(2); ok && !v.IsNil() {
+							factorStr = luaValueTokenString(v)
+						} else if fe, ok := lookupLuaField(itemTbl, "factor"); ok && !fe.Value.IsNil() {
+							factorStr = luaValueTokenString(fe.Value)
+						} else if fe, ok := lookupLuaField(itemTbl, "weight"); ok && !fe.Value.IsNil() {
+							factorStr = luaValueTokenString(fe.Value)
+						}
+						if typeName != "" {
+							directives = append(directives, AIDirective{
+								Keyword: AIDirectiveWeight,
+								Args:    []string{typeName, factorStr},
+							})
+						}
+					}
+				}
+			}
+			if lEntry, ok := lookupLuaField(planTbl, "limits"); ok && !lEntry.Value.IsNil() {
+				lTbl, isTbl := lEntry.Value.AsTable()
+				if !isTbl {
+					return nil, nil, "", luadata.WithContext(fs, &luadata.Error{
+						Kind:        luadata.ErrType,
+						LogicalPath: logicalPath,
+						Line:        lEntry.Line,
+						Column:      lEntry.Column,
+						Msg:         fmt.Sprintf("AI plan %q limits must be a table, got %s", planKey, lEntry.Value.Kind()),
+					}, logicalPath)
+				}
+				for _, le := range lTbl.Entries() {
+					if le.Value.IsNil() {
+						continue
+					}
+					switch le.Key.Kind() {
+					case luadata.KindString:
+						directives = append(directives, AIDirective{
+							Keyword: AIDirectiveLimit,
+							Args:    []string{le.Key.String(), luaValueTokenString(le.Value)},
+						})
+					case luadata.KindInt:
+						itemTbl, isTbl := le.Value.AsTable()
+						if !isTbl {
+							return nil, nil, "", luadata.WithContext(fs, &luadata.Error{
+								Kind:        luadata.ErrType,
+								LogicalPath: logicalPath,
+								Line:        le.Line,
+								Column:      le.Column,
+								Msg:         fmt.Sprintf("limit item must be a table, got %s", le.Value.Kind()),
+							}, logicalPath)
+						}
+						var typeName, limitStr string
+						if v, ok := itemTbl.GetInt(1); ok && !v.IsNil() {
+							typeName = luaValueTokenString(v)
+						} else if tn, ok := luaString(itemTbl, "type", ""); ok {
+							typeName = tn
+						} else if tn, ok := luaString(itemTbl, "unit", ""); ok {
+							typeName = tn
+						}
+						if v, ok := itemTbl.GetInt(2); ok && !v.IsNil() {
+							limitStr = luaValueTokenString(v)
+						} else if fe, ok := lookupLuaField(itemTbl, "limit"); ok && !fe.Value.IsNil() {
+							limitStr = luaValueTokenString(fe.Value)
+						} else if fe, ok := lookupLuaField(itemTbl, "value"); ok && !fe.Value.IsNil() {
+							limitStr = luaValueTokenString(fe.Value)
+						}
+						if typeName != "" {
+							directives = append(directives, AIDirective{
+								Keyword: AIDirectiveLimit,
+								Args:    []string{typeName, limitStr},
+							})
+						}
+					}
+				}
+			}
+		}
+	}
+
+	builder := newAIProfileBuilder(name, prov, "")
+	for _, d := range directives {
+		builder.applyDirective(d.Keyword, d.Args)
+	}
+	return builder.finish(), directives, lastPlan, nil
+}
+
+// LoadedAIProfile holds the result of loading ai/<name>.lua or ai/<name>.txt
+// (with fallback to ai/default.lua or ai/default.txt).
+type LoadedAIProfile struct {
+	Profile     *AIProfile
+	Directives  []AIDirective
+	LastPlan    string
+	UsedName    string
+	PrimaryPath string
+	UsedPath    string
+	Fallback    bool
+	IsLua       bool
+	Deps        []string
+	RawBytes    []byte
+}
+
+// LoadAIProfileFromFS resolves and loads an AI profile from fs using dual-format
+// precedence (.lua > .txt at equal mount) and falling back to ai/default.*.
+func LoadAIProfileFromFS(fs vfs.FSOps, name string) (LoadedAIProfile, error) {
+	if fs == nil {
+		return LoadedAIProfile{}, fmt.Errorf("content: nil VFS")
+	}
+	clean := strings.TrimSpace(name)
+	if clean == "" {
+		clean = "default"
+	}
+	lowerClean := strings.ToLower(clean)
+	hadTxtExt := strings.HasSuffix(lowerClean, ".txt")
+	hadLuaExt := strings.HasSuffix(lowerClean, ".lua")
+	if hadTxtExt || hadLuaExt {
+		clean = strings.TrimSpace(clean[:len(clean)-4])
+		if clean == "" {
+			clean = "default"
+		}
+	}
+	primaryLua := path.Join("ai", clean+".lua")
+	primaryTxt := path.Join("ai", clean+".txt")
+	const fallbackLua = "ai/default.lua"
+	const fallbackTxt = "ai/default.txt"
+
+	chosenPath, info, isLua, found := resolveDualFile(fs, primaryLua, primaryTxt)
+	usedName := clean
+	isFallback := false
+	if !found && !strings.EqualFold(clean, "default") {
+		chosenPath, info, isLua, found = resolveDualFile(fs, fallbackLua, fallbackTxt)
+		if found {
+			isFallback = true
+			usedName = "default"
+		}
+	}
+
+	primaryKey := primaryTxt
+	if hadLuaExt || (!hadTxtExt && isLua) {
+		primaryKey = primaryLua
+	}
+	if !found {
+		if !strings.EqualFold(clean, "default") {
+			return LoadedAIProfile{PrimaryPath: primaryKey, UsedPath: primaryKey}, fmt.Errorf("%s: %w (fallback %s/%s: %v)", primaryKey, vfs.ErrNotFound, fallbackLua, fallbackTxt, vfs.ErrNotFound)
+		}
+		return LoadedAIProfile{PrimaryPath: primaryKey, UsedPath: primaryKey}, fmt.Errorf("%s: %w", primaryKey, vfs.ErrNotFound)
+	}
+
+	prov := ProvenanceFrom(info)
+	if isLua {
+		tbl, deps, err := evalLuaTableWithDeps(fs, chosenPath, defaultLuaEvalOptions())
+		if err != nil {
+			return LoadedAIProfile{PrimaryPath: primaryKey, UsedPath: chosenPath, Fallback: isFallback, IsLua: true}, err
+		}
+		cprof, directives, lastPlan, err := ParseLuaAIProfile(fs, tbl, chosenPath, usedName, prov)
+		if err != nil {
+			return LoadedAIProfile{PrimaryPath: primaryKey, UsedPath: chosenPath, Fallback: isFallback, IsLua: true}, err
+		}
+		allDeps := append([]string{chosenPath}, deps...)
+		return LoadedAIProfile{
+			Profile:     cprof,
+			Directives:  directives,
+			LastPlan:    lastPlan,
+			UsedName:    usedName,
+			PrimaryPath: primaryKey,
+			UsedPath:    chosenPath,
+			Fallback:    isFallback,
+			IsLua:       true,
+			Deps:        allDeps,
+		}, nil
+	}
+
+	data, err := fs.ReadFileLimit(chosenPath, 1<<20)
+	if err != nil {
+		return LoadedAIProfile{PrimaryPath: primaryKey, UsedPath: chosenPath, Fallback: isFallback}, fmt.Errorf("%s: %w", chosenPath, err)
+	}
+	cprof, err := ParseAIProfile(data, usedName, prov)
+	if err != nil {
+		return LoadedAIProfile{PrimaryPath: primaryKey, UsedPath: chosenPath, Fallback: isFallback}, fmt.Errorf("%s: %w", chosenPath, err)
+	}
+	return LoadedAIProfile{
+		Profile:     cprof,
+		Directives:  ParseAIDirectives(data),
+		UsedName:    usedName,
+		PrimaryPath: primaryKey,
+		UsedPath:    chosenPath,
+		Fallback:    isFallback,
+		IsLua:       false,
+		Deps:        []string{chosenPath},
+		RawBytes:    data,
+	}, nil
+}
+
+// CompileAIProfiles compiles AI profiles from ai/*.lua and ai/*.txt [08 "Computer-controlled players"] [PLAN 02 Discovery].
 // It returns a map keyed by CanonicalKey(basename without extension) [02 §5].
-// Each profile is parsed with the plan gate exactly as specified [PLAN 11 C4].
 func CompileAIProfiles(fs vfs.FSOps) (map[string]*AIProfile, error) {
 	if fs == nil {
 		return nil, fmt.Errorf("content: nil VFS")
 	}
-	entries, err := fs.ReadDir("ai")
+	rawEntries, err := fs.ReadDir("ai")
 	if err != nil {
 		return nil, fmt.Errorf("content: ai: %w", err)
 	}
+	selected := selectDualEntries(rawEntries, ".txt")
 	// ReadDir is sorted by Path [vfs.ReadDir] (I1).
 	result := make(map[string]*AIProfile)
-	for _, e := range entries {
-		if e.IsDir {
-			continue
-		}
+	for _, e := range selected {
+		prov := ProvenanceFrom(e)
 		lower := asciiFoldContent(e.Path)
-		if !strings.HasSuffix(lower, ".txt") {
+		displayName := baseNameWithoutExtAI(e.OriginalPath)
+		if isLuaPath(e.Path) {
+			base := strings.TrimSuffix(strings.TrimPrefix(lower, "ai/"), ".lua")
+			if displayName == "" {
+				displayName = base
+			}
+			tbl, err := evalLuaTable(fs, e.Path, defaultLuaEvalOptions())
+			if err != nil {
+				return nil, err
+			}
+			prof, _, _, err := ParseLuaAIProfile(fs, tbl, e.Path, displayName, prov)
+			if err != nil {
+				return nil, err
+			}
+			key := CanonicalKey(base)
+			prof.CanonicalKey = key
+			result[key] = prof
 			continue
 		}
 		base := strings.TrimSuffix(strings.TrimPrefix(lower, "ai/"), ".txt")
-		// Preserve original display name from OriginalPath basename without ext.
-		displayName := baseNameWithoutExtAI(e.OriginalPath)
 		if displayName == "" {
 			displayName = base
 		}
@@ -531,7 +823,6 @@ func CompileAIProfiles(fs vfs.FSOps) (map[string]*AIProfile, error) {
 			// [08 "Computer-controlled players"] — fallback ai/default.txt.
 			continue
 		}
-		prov := ProvenanceFrom(e)
 		prof, err := ParseAIProfile(data, displayName, prov)
 		if err != nil {
 			return nil, fmt.Errorf("content: %s: %w", e.Path, err)
@@ -542,7 +833,7 @@ func CompileAIProfiles(fs vfs.FSOps) (map[string]*AIProfile, error) {
 		// Hash already includes canonical; ensure consistent.
 		result[key] = prof
 	}
-	// Ensure default.txt exists — it is the fallback for mission aiprofile [08 "Computer-controlled players"].
+	// Ensure default exists — it is the fallback for mission aiprofile [08 "Computer-controlled players"].
 	// Explicit diagnostic for missing selected profile [P0-07] ON-06 F-P0-007: never silently produce passive manager.
 	if _, ok := result[CanonicalKey("default")]; !ok {
 		return nil, fmt.Errorf("content: ai/default.txt: not found (missing selected AI profile fallback) [P0-07]")

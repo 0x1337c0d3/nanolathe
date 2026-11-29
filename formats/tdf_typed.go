@@ -94,6 +94,13 @@ func (s *Section) BoolValue(key string, def bool) bool {
 	return ParseTDFInteger(raw) != 0
 }
 
+// ParseTDFFloat mirrors the CRT decimal floating conversion: leading
+// whitespace, optional sign, digits with an optional fraction and e/E/d/D
+// exponent, trailing junk ignored, zero for unparsable text [fmt tdf].
+func ParseTDFFloat(value string) float64 {
+	return parseTDFFloat(value)
+}
+
 // parseTDFFloat mirrors the CRT decimal floating conversion: leading
 // whitespace, optional sign, digits with an optional fraction and e/E/d/D
 // exponent, trailing junk ignored, zero for unparsable text [fmt tdf].

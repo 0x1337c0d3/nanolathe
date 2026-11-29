@@ -6,6 +6,7 @@ import (
 	"fmt"
 
 	"github.com/nanolathe-gg/nanolathe/formats"
+	"github.com/nanolathe-gg/nanolathe/formats/luadata"
 	"github.com/nanolathe-gg/nanolathe/vfs"
 )
 
@@ -83,6 +84,24 @@ func compileMovementSection(section *formats.Section, className string, prov Pro
 	// Three clamps, in order, unconditional [02 §5][04 §6.1 R-DOC04-A]. The
 	// operands are stored bytes (0..255), so int32 < is the unsigned byte
 	// comparison retail performs.
+	return finishMovementClass(className, prov, footprintX, footprintZ, maxWaterDepth, minWaterDepth, maxSlope, badSlope, maxWaterSlope, badWaterSlope)
+}
+
+func compileLuaMovementSection(tbl *luadata.Table, className string, prov Provenance) *MovementClass {
+	footprintX := storeInt16(luaInt32(tbl, "FootPrintX", 0))
+	footprintZ := storeInt16(luaInt32(tbl, "FootPrintZ", 0))
+	maxWaterDepth := storeInt16(luaInt32(tbl, "maxwaterdepth", tmplMaxWaterDepth))
+	minWaterDepth := storeInt16(luaInt32(tbl, "minwaterdepth", tmplMinWaterDepth))
+	maxSlopeRead := luaInt32(tbl, "maxslope", tmplSlope)
+	maxSlope := storeByte(maxSlopeRead)
+	badSlope := storeByte(luaInt32(tbl, "badslope", storeByte(maxSlopeRead)>>1))
+	maxWaterSlopeRead := luaInt32(tbl, "maxwaterslope", tmplSlope)
+	maxWaterSlope := storeByte(maxWaterSlopeRead)
+	badWaterSlope := storeByte(luaInt32(tbl, "badwaterslope", storeByte(maxWaterSlopeRead)>>1))
+	return finishMovementClass(className, prov, footprintX, footprintZ, maxWaterDepth, minWaterDepth, maxSlope, badSlope, maxWaterSlope, badWaterSlope)
+}
+
+func finishMovementClass(className string, prov Provenance, footprintX, footprintZ, maxWaterDepth, minWaterDepth, maxSlope, badSlope, maxWaterSlope, badWaterSlope int32) *MovementClass {
 	if maxWaterSlope < maxSlope { // clamp 1: MaxWaterSlope<MaxSlope => MaxSlope=MaxWaterSlope
 		maxSlope = maxWaterSlope
 	}
@@ -124,28 +143,82 @@ func storeInt16(v int32) int32 { return int32(int16(v)) }
 // conversion"].
 func storeByte(v int32) int32 { return int32(uint8(v)) }
 
-// CompileMovement compiles movement classes from gamedata/moveinfo.tdf
-// [02 §5 "Movement class record"]. Discovery path is gamedata/moveinfo.tdf with
-// exact CLASS0..CLASS31 sections. It returns a map keyed by CanonicalKey(class Name).
+// CompileMovement compiles movement classes from gamedata/moveinfo.lua or
+// gamedata/moveinfo.tdf [02 §5 "Movement class record"]. It returns a map keyed
+// by CanonicalKey(class Name).
 func CompileMovement(fs vfs.FSOps) (map[string]*MovementClass, error) {
 	if fs == nil {
 		return nil, fmt.Errorf("content: nil VFS")
 	}
+	chosenPath, info, isLua, found := resolveDualFile(fs, "gamedata/moveinfo.lua", "gamedata/moveinfo.tdf")
+	if !found {
+		if _, err := fs.Stat("gamedata/moveinfo.tdf"); err != nil {
+			return nil, fmt.Errorf("content: gamedata/moveinfo.tdf: %w", err)
+		}
+		return nil, fmt.Errorf("content: gamedata/moveinfo.tdf: %w", vfs.ErrNotFound)
+	}
+	prov := ProvenanceFrom(info)
+	result := make(map[string]*MovementClass)
+	if isLua {
+		root, err := evalLuaTable(fs, chosenPath, defaultLuaEvalOptions())
+		if err != nil {
+			return nil, err
+		}
+		classesTbl := root
+		if entry, ok := lookupLuaField(root, "classes"); ok {
+			if entry.Value.IsNil() {
+				classesTbl = nil
+			} else {
+				tbl, isTbl := entry.Value.AsTable()
+				if !isTbl {
+					return nil, luadata.WithContext(fs, &luadata.Error{
+						Kind:        luadata.ErrType,
+						LogicalPath: chosenPath,
+						Line:        entry.Line,
+						Column:      entry.Column,
+						Msg:         fmt.Sprintf("field %q must be a table, got %s", "classes", entry.Value.Kind()),
+					}, chosenPath)
+				}
+				classesTbl = tbl
+			}
+		} else if root.Len() == 0 {
+			classesTbl = nil
+		}
+		if classesTbl != nil {
+			for _, e := range classesTbl.IPairs() {
+				clsTbl, isTbl := e.Value.AsTable()
+				if !isTbl {
+					return nil, luadata.WithContext(fs, &luadata.Error{
+						Kind:        luadata.ErrType,
+						LogicalPath: chosenPath,
+						Line:        e.Line,
+						Column:      e.Column,
+						Msg:         fmt.Sprintf("movement class entry must be a table, got %s", e.Value.Kind()),
+					}, chosenPath)
+				}
+				name, ok := luaString(clsTbl, "Name", "")
+				if !ok || trimTDFSemantic(name) == "" {
+					continue
+				}
+				key := CanonicalKey(name)
+				if _, found := result[key]; !found {
+					result[key] = compileLuaMovementSection(clsTbl, name, prov)
+				}
+			}
+		}
+		return appendFactionMovement(fs, result)
+	}
+
 	// VFS paths are case-insensitive via cleanPath [02 §2]; try the canonical
 	// lower-case form first.
-	data, err := fs.ReadFileLimit("gamedata/moveinfo.tdf", 1<<20)
+	data, err := fs.ReadFileLimit(chosenPath, 1<<20)
 	if err != nil {
 		return nil, fmt.Errorf("content: gamedata/moveinfo.tdf: %w", err)
 	}
-	prov := Provenance{}
-	if info, statErr := fs.Stat("gamedata/moveinfo.tdf"); statErr == nil {
-		prov = ProvenanceFrom(info)
-	}
 	doc, err := formats.ParseTDF(data)
 	if err != nil {
-		return nil, formats.WithTDFContext(fs, err, "gamedata/moveinfo.tdf")
+		return nil, formats.WithTDFContext(fs, err, chosenPath)
 	}
-	result := make(map[string]*MovementClass)
 	// Retail probes the bounded numeric slots, skipping gaps. Section lookup
 	// chooses the first matching section [02 §4][02 "Movement class record"].
 	for i := 0; i < 32; i++ {
@@ -178,7 +251,67 @@ func appendFactionMovement(fs vfs.FSOps, result map[string]*MovementClass) (map[
 		return result, err
 	}
 	for _, f := range factions {
-		doc, prov, ok, err := factionFragment(fs, f, factionMovement, 1<<20)
+		chosenPath, info, isLua, found := resolveDualFile(fs, f.Dir+"/"+factionMovementLua, f.Dir+"/"+factionMovement)
+		if !found {
+			continue
+		}
+		prov := ProvenanceFrom(info)
+		if isLua {
+			froot, err := evalLuaTable(fs, chosenPath, defaultLuaEvalOptions())
+			if err != nil {
+				return nil, err
+			}
+			listTbl := froot
+			if entry, ok := lookupLuaField(froot, "classes"); ok {
+				if entry.Value.IsNil() {
+					listTbl = nil
+				} else {
+					tbl, isTbl := entry.Value.AsTable()
+					if !isTbl {
+						return nil, luadata.WithContext(fs, &luadata.Error{
+							Kind:        luadata.ErrType,
+							LogicalPath: chosenPath,
+							Line:        entry.Line,
+							Column:      entry.Column,
+							Msg:         fmt.Sprintf("field %q must be a table, got %s", "classes", entry.Value.Kind()),
+						}, chosenPath)
+					}
+					listTbl = tbl
+				}
+			}
+			if listTbl != nil {
+				for _, e := range listTbl.Entries() {
+					if e.Value.IsNil() {
+						continue
+					}
+					clsTbl, isTbl := e.Value.AsTable()
+					if !isTbl {
+						return nil, luadata.WithContext(fs, &luadata.Error{
+							Kind:        luadata.ErrType,
+							LogicalPath: chosenPath,
+							Line:        e.Line,
+							Column:      e.Column,
+							Msg:         fmt.Sprintf("movement class entry must be a table, got %s", e.Value.Kind()),
+						}, chosenPath)
+					}
+					name, ok := luaString(clsTbl, "Name", "")
+					if (!ok || trimTDFSemantic(name) == "") && e.Key.Kind() == luadata.KindString {
+						name = e.Key.String()
+						ok = trimTDFSemantic(name) != ""
+					}
+					if !ok || trimTDFSemantic(name) == "" {
+						continue
+					}
+					key := CanonicalKey(name)
+					if prior, found := result[key]; found {
+						return nil, factionDuplicate("movement class", name, prov.LogicalPath, prior.Provenance)
+					}
+					result[key] = compileLuaMovementSection(clsTbl, name, prov)
+				}
+			}
+			continue
+		}
+		doc, fprov, ok, err := factionFragment(fs, f, factionMovement, 1<<20)
 		if err != nil {
 			return nil, err
 		}
@@ -192,9 +325,9 @@ func appendFactionMovement(fs vfs.FSOps, result map[string]*MovementClass) (map[
 			}
 			key := CanonicalKey(name)
 			if prior, found := result[key]; found {
-				return nil, factionDuplicate("movement class", name, prov.LogicalPath, prior.Provenance)
+				return nil, factionDuplicate("movement class", name, fprov.LogicalPath, prior.Provenance)
 			}
-			result[key] = compileMovementSection(section, name, prov)
+			result[key] = compileMovementSection(section, name, fprov)
 		}
 	}
 	return result, nil

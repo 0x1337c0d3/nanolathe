@@ -526,7 +526,10 @@ var mapFunctionHashes = map[string]string{
 	"internal/ai/manager.go *Manager.EnsureStrategicInitialized": "cba316ea4945f9095fea37a058826bc5f346f0451711b017b426d5ce2eefa660",
 	"internal/ai/profile.go cloneWeightTable":                    "c24030e7c8fcd13b14aeae9ef333f94c571fd0b0b98e59b14a3d7db12c86636e",
 	"internal/ai/profile.go *Profile.Difficulties":               "6ebccbe5fdec25f142139476db16d2e8dc5a6ca6df55bbfbf4a21842b8fc10bd",
-	"internal/ai/profile.go LoadProfile":                         "119b5500c827867e150450327bd13e543b91f5a0711b8b9df6f7a4eb7fc4708f",
+	// Re-audited: LoadProfile delegates dual-format ai/*.lua / ai/*.txt loading to
+	// content.LoadAIProfileFromFS. All five map ranges are unchanged (independent
+	// per-key copies and sorted fallback candidate selection) (I1).
+	"internal/ai/profile.go LoadProfile":                         "a499b9b80e694318e96720a2bff9873daa434e1a6e7648196d32a73e5fcd6559",
 	"internal/ai/strategic.go *Strategic.InitClassVectors":       "22eab29d4bc94cc0442920275dd3e5613c324a5349d32f9880093cf0b854f64f",
 	"internal/ai/strategic.go *Strategic.refreshCountsAndCenter": "27025603520a216e18ea26c811992220b05173da9fe49ce7ec544913f7eb2b40",
 	// Re-audited after stored predicates and query/coefficient precision fixes [08 R-P0-05 §5].

@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"github.com/nanolathe-gg/nanolathe/formats"
+	"github.com/nanolathe-gg/nanolathe/formats/luadata"
 	"github.com/nanolathe-gg/nanolathe/vfs"
 )
 
@@ -172,6 +173,103 @@ func compileSoundCategorySection(section *formats.Section, categoryName string, 
 			Captions: captions,
 		}
 	}
+	hashSoundCategory(sc)
+	return sc
+}
+
+func gatherLuaVariants(tbl *luadata.Table, base string) ([]string, []string) {
+	if base == "" {
+		return nil, nil
+	}
+	var variants []string
+	var captions []string
+	if entry, ok := lookupLuaField(tbl, base); ok && !entry.Value.IsNil() {
+		if arrTbl, isTbl := entry.Value.AsTable(); isTbl {
+			for _, item := range arrTbl.IPairs() {
+				if sub, ok := item.Value.AsTable(); ok {
+					snd, ok := luaString(sub, "sound", "")
+					if !ok {
+						snd, ok = luaString(sub, "name", "")
+					}
+					if !ok {
+						if v, has := sub.GetInt(1); has && !v.IsNil() {
+							snd = luaValueTokenString(v)
+						}
+					}
+					cap, ok := luaString(sub, "text", "")
+					if !ok {
+						cap, ok = luaString(sub, "caption", "")
+					}
+					if !ok {
+						if v, has := sub.GetInt(2); has && !v.IsNil() {
+							cap = luaValueTokenString(v)
+						}
+					}
+					variants = append(variants, snd)
+					captions = append(captions, cap)
+				} else {
+					variants = append(variants, luaValueTokenString(item.Value))
+					captions = append(captions, "")
+				}
+			}
+			return variants, captions
+		}
+		bare, _ := luaString(tbl, base, "")
+		variants = append(variants, bare)
+		cap, _ := luaString(tbl, base+"text", "")
+		captions = append(captions, cap)
+	}
+	for i := 1; ; i++ {
+		key := fmt.Sprintf("%s%d", base, i)
+		if val, ok := luaString(tbl, key, ""); ok {
+			variants = append(variants, val)
+			cv, _ := luaString(tbl, key+"text", "")
+			captions = append(captions, cv)
+		} else {
+			break
+		}
+	}
+	return variants, captions
+}
+
+func compileLuaSoundCategorySection(tbl *luadata.Table, categoryName string, prov Provenance) *SoundCategory {
+	name64 := boundedString(categoryName, 63)
+	sc := &SoundCategory{
+		DefinitionHeader: DefinitionHeader{
+			CanonicalKey: CanonicalKey(categoryName),
+			Provenance:   prov,
+		},
+		Name: name64,
+	}
+	for slot := 0; slot < len(soundSlotStatic); slot++ {
+		static := soundSlotStatic[slot]
+		key := static.Key
+		var variants []string
+		var captions []string
+		if slot != 0 && key != "" {
+			v, c := gatherLuaVariants(tbl, key)
+			for i, alias := range v {
+				v[i] = boundedString(alias, 63)
+			}
+			for i, caption := range c {
+				c[i] = boundedString(caption, 63)
+			}
+			variants = v
+			captions = c
+		}
+		sc.Slots[slot] = SoundSlot{
+			Key:      key,
+			Priority: static.Priority,
+			Cooldown: static.Cooldown,
+			Variants: variants,
+			Captions: captions,
+		}
+	}
+	hashSoundCategory(sc)
+	return sc
+}
+
+func hashSoundCategory(sc *SoundCategory) {
 	// Hash over canonical bytes including defaults, independent of map iteration (I1) [02 §5] C12.
 	// Hash includes name and all slot variant lists in slot order (deterministic).
 	var b strings.Builder
@@ -190,7 +288,57 @@ func compileSoundCategorySection(section *formats.Section, categoryName string, 
 		b.WriteString(";")
 	}
 	sc.Hash = HashDefinition([]byte(b.String()))
-	return sc
+}
+
+func compileLuaSoundCategoriesTable(fs vfs.FSOps, root *luadata.Table, logicalPath string, prov Provenance) ([]*SoundCategory, error) {
+	catsTbl := root
+	if entry, ok := lookupLuaField(root, "categories"); ok {
+		if entry.Value.IsNil() {
+			return nil, nil
+		}
+		tbl, isTbl := entry.Value.AsTable()
+		if !isTbl {
+			return nil, luadata.WithContext(fs, &luadata.Error{
+				Kind:        luadata.ErrType,
+				LogicalPath: logicalPath,
+				Line:        entry.Line,
+				Column:      entry.Column,
+				Msg:         fmt.Sprintf("field %q must be a table, got %s", "categories", entry.Value.Kind()),
+			}, logicalPath)
+		}
+		catsTbl = tbl
+	}
+	var out []*SoundCategory
+	for _, e := range catsTbl.Entries() {
+		if e.Value.IsNil() {
+			continue
+		}
+		catTbl, isTbl := e.Value.AsTable()
+		if !isTbl {
+			return nil, luadata.WithContext(fs, &luadata.Error{
+				Kind:        luadata.ErrType,
+				LogicalPath: logicalPath,
+				Line:        e.Line,
+				Column:      e.Column,
+				Msg:         fmt.Sprintf("sound category entry must be a table, got %s", e.Value.Kind()),
+			}, logicalPath)
+		}
+		var name string
+		switch e.Key.Kind() {
+		case luadata.KindInt:
+			name, _ = luaString(catTbl, "name", "")
+		case luadata.KindString:
+			name, _ = luaString(catTbl, "name", e.Key.String())
+		default:
+			continue
+		}
+		name = trimTDFSemantic(name)
+		if name == "" {
+			continue
+		}
+		out = append(out, compileLuaSoundCategorySection(catTbl, name, prov))
+	}
+	return out, nil
 }
 
 // compileSoundCategoriesOrdered compiles sound categories from
@@ -206,22 +354,41 @@ func compileSoundCategoriesOrdered(fs vfs.FSOps) (map[string]*SoundCategory, []*
 	if fs == nil {
 		return nil, nil, fmt.Errorf("content: nil VFS")
 	}
-	data, err := fs.ReadFileLimit("gamedata/sound.tdf", 2<<20)
+	chosenPath, info, isLua, found := resolveDualFile(fs, "gamedata/sound.lua", "gamedata/sound.tdf")
+	if !found {
+		// Both sound tables are optional. Missing sound data leaves the
+		// catalog with no categories [02 "Sound category record"].
+		return map[string]*SoundCategory{}, nil, nil
+	}
+	prov := ProvenanceFrom(info)
+	result := make(map[string]*SoundCategory)
+	var ordered []*SoundCategory
+	if isLua {
+		root, err := evalLuaTable(fs, chosenPath, defaultLuaEvalOptions())
+		if err != nil {
+			return nil, nil, err
+		}
+		list, err := compileLuaSoundCategoriesTable(fs, root, chosenPath, prov)
+		if err != nil {
+			return nil, nil, err
+		}
+		for _, sc := range list {
+			result[sc.CanonicalKey] = sc
+			ordered = append(ordered, sc)
+		}
+		return appendFactionSounds(fs, result, ordered)
+	}
+
+	data, err := fs.ReadFileLimit(chosenPath, 2<<20)
 	if err != nil {
 		// Both sound tables are optional.  Missing sound data leaves the
 		// catalog with no categories [02 "Sound category record"].
 		return map[string]*SoundCategory{}, nil, nil
 	}
-	prov := Provenance{}
-	if info, statErr := fs.Stat("gamedata/sound.tdf"); statErr == nil {
-		prov = ProvenanceFrom(info)
-	}
 	doc, err := formats.ParseTDF(data)
 	if err != nil {
-		return nil, nil, formats.WithTDFContext(fs, err, "gamedata/sound.tdf")
+		return nil, nil, formats.WithTDFContext(fs, err, chosenPath)
 	}
-	result := make(map[string]*SoundCategory)
-	var ordered []*SoundCategory
 	for _, section := range doc.Root.Sections() {
 		name := trimTDFSemantic(section.OriginalName)
 		if name == "" {
@@ -245,6 +412,29 @@ func appendFactionSounds(fs vfs.FSOps, result map[string]*SoundCategory, ordered
 		return result, ordered, err
 	}
 	for _, f := range factions {
+		chosenPath, info, isLua, found := resolveDualFile(fs, f.Dir+"/"+factionSoundsLua, f.Dir+"/"+factionSounds)
+		if !found {
+			continue
+		}
+		if isLua {
+			prov := ProvenanceFrom(info)
+			root, err := evalLuaTable(fs, chosenPath, defaultLuaEvalOptions())
+			if err != nil {
+				return nil, nil, err
+			}
+			list, err := compileLuaSoundCategoriesTable(fs, root, chosenPath, prov)
+			if err != nil {
+				return nil, nil, err
+			}
+			for _, sc := range list {
+				if prior, found := result[sc.CanonicalKey]; found {
+					return nil, nil, factionDuplicate("sound category", sc.Name, prov.LogicalPath, prior.Provenance)
+				}
+				result[sc.CanonicalKey] = sc
+				ordered = append(ordered, sc)
+			}
+			continue
+		}
 		doc, prov, ok, err := factionFragment(fs, f, factionSounds, 2<<20)
 		if err != nil {
 			return nil, nil, err
@@ -280,49 +470,29 @@ func compileSoundAliasesOrdered(fs vfs.FSOps) (map[string]*SoundAlias, []*SoundA
 	if fs == nil {
 		return nil, nil, fmt.Errorf("content: nil VFS")
 	}
-	data, err := fs.ReadFileLimit("gamedata/allsound.tdf", 1<<20)
-	if err != nil {
+	chosenPath, info, isLua, found := resolveDualFile(fs, "gamedata/allsound.lua", "gamedata/allsound.tdf")
+	if !found {
 		// Alias registrations are optional; absence does not invalidate units
 		// or the category table [02 "Sound aliases"].
 		return map[string]*SoundAlias{}, nil, nil
 	}
-	prov := Provenance{}
-	if info, statErr := fs.Stat("gamedata/allsound.tdf"); statErr == nil {
-		prov = ProvenanceFrom(info)
-	}
-	doc, err := formats.ParseTDF(data)
-	if err != nil {
-		return nil, nil, formats.WithTDFContext(fs, err, "gamedata/allsound.tdf")
-	}
+	prov := ProvenanceFrom(info)
 	result := make(map[string]*SoundAlias)
 	ordered := make([]*SoundAlias, 0, 255)
-	// ReadDir order not relevant here; section order in file is the registration order.
-	// Cap at 255 per [02 "Sound aliases"].
 	count := 0
-	for _, section := range doc.Root.Sections() {
+	admitAlias := func(aliasName, soundVal string, present bool) {
 		if count >= 255 {
-			break
+			return
 		}
-		aliasName := trimTDFSemantic(section.OriginalName)
-		if aliasName == "" {
-			continue
+		aliasName = trimTDFSemantic(aliasName)
+		if aliasName == "" || !present {
+			return
 		}
-		// 32-byte names [02 "Sound aliases"] — truncate to 32 bytes if longer.
 		aliasName = boundedString(aliasName, 32)
-		soundVal, present := section.StringValue("sound", "")
-		if !present {
-			// A section without a sound key is not a registration; an authored
-			// empty value is present and remains a valid empty alias [02
-			// "Sound aliases"].
-			continue
-		}
 		soundVal = boundedString(soundVal, 255)
 		key := CanonicalKey(aliasName)
-		// Deduplicate: the first registration owns the identity.  The runtime
-		// registry is ordered and case-insensitive; later authored sections do
-		// not replace an already registered alias [03 §8.3].
 		if _, exists := result[key]; exists {
-			continue
+			return
 		}
 		sa := &SoundAlias{
 			DefinitionHeader: DefinitionHeader{
@@ -336,6 +506,91 @@ func compileSoundAliasesOrdered(fs vfs.FSOps) (map[string]*SoundAlias, []*SoundA
 		result[key] = sa
 		ordered = append(ordered, sa)
 		count++
+	}
+	if isLua {
+		root, err := evalLuaTable(fs, chosenPath, defaultLuaEvalOptions())
+		if err != nil {
+			return nil, nil, err
+		}
+		aliasesTbl := root
+		if entry, ok := lookupLuaField(root, "aliases"); ok {
+			if entry.Value.IsNil() {
+				return result, ordered, nil
+			}
+			tbl, isTbl := entry.Value.AsTable()
+			if !isTbl {
+				return nil, nil, luadata.WithContext(fs, &luadata.Error{
+					Kind:        luadata.ErrType,
+					LogicalPath: chosenPath,
+					Line:        entry.Line,
+					Column:      entry.Column,
+					Msg:         fmt.Sprintf("field %q must be a table, got %s", "aliases", entry.Value.Kind()),
+				}, chosenPath)
+			}
+			aliasesTbl = tbl
+		}
+		for _, e := range aliasesTbl.Entries() {
+			if count >= 255 {
+				break
+			}
+			if e.Value.IsNil() {
+				continue
+			}
+			var aliasName, soundVal string
+			var present bool
+			switch e.Key.Kind() {
+			case luadata.KindInt:
+				itemTbl, isTbl := e.Value.AsTable()
+				if !isTbl {
+					return nil, nil, luadata.WithContext(fs, &luadata.Error{
+						Kind:        luadata.ErrType,
+						LogicalPath: chosenPath,
+						Line:        e.Line,
+						Column:      e.Column,
+						Msg:         fmt.Sprintf("sound alias entry must be a table, got %s", e.Value.Kind()),
+					}, chosenPath)
+				}
+				var ok bool
+				aliasName, ok = luaString(itemTbl, "alias", "")
+				if !ok {
+					aliasName, _ = luaString(itemTbl, "name", "")
+				}
+				soundVal, present = luaString(itemTbl, "sound", "")
+			case luadata.KindString:
+				aliasName = e.Key.String()
+				if itemTbl, isTbl := e.Value.AsTable(); isTbl {
+					soundVal, present = luaString(itemTbl, "sound", "")
+				} else {
+					soundVal = luaValueTokenString(e.Value)
+					present = true
+				}
+			default:
+				continue
+			}
+			admitAlias(aliasName, soundVal, present)
+		}
+		return result, ordered, nil
+	}
+
+	data, err := fs.ReadFileLimit(chosenPath, 1<<20)
+	if err != nil {
+		// Alias registrations are optional; absence does not invalidate units
+		// or the category table [02 "Sound aliases"].
+		return map[string]*SoundAlias{}, nil, nil
+	}
+	doc, err := formats.ParseTDF(data)
+	if err != nil {
+		return nil, nil, formats.WithTDFContext(fs, err, chosenPath)
+	}
+	// ReadDir order not relevant here; section order in file is the registration order.
+	// Cap at 255 per [02 "Sound aliases"].
+	for _, section := range doc.Root.Sections() {
+		if count >= 255 {
+			break
+		}
+		aliasName := trimTDFSemantic(section.OriginalName)
+		soundVal, present := section.StringValue("sound", "")
+		admitAlias(aliasName, soundVal, present)
 	}
 	return result, ordered, nil
 }

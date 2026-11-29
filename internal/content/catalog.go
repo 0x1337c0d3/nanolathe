@@ -352,6 +352,24 @@ func CompileWithOptions(fs vfs.FSOps, opts Options) (*Catalog, error) {
 	if err != nil {
 		return nil, err
 	}
+	for _, u := range records {
+		if u == nil || u.DiscoveryOnly {
+			continue
+		}
+		if btns, ok := unitResult.canBuild[u.CanonicalKey]; ok {
+			page := &BuildMenuPage{
+				DefinitionHeader: DefinitionHeader{
+					CanonicalKey: u.CanonicalKey,
+					Provenance:   u.Provenance,
+				},
+				Builder:         u.UnitName,
+				Buttons:         append([]string(nil), btns...),
+				BaseButtonCount: len(btns),
+			}
+			hashBuildMenu(page)
+			buildMenus[u.CanonicalKey] = page
+		}
+	}
 	// The downloadable enforcement is NOT run over build-menu button names:
 	// retail compares only each download record's first product [02 §5]
 	// "downloadable enforcement", [02 R-CAT-01 §8] step 3. It runs below,

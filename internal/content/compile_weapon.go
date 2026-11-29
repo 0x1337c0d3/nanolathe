@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"github.com/nanolathe-gg/nanolathe/formats"
+	"github.com/nanolathe-gg/nanolathe/formats/luadata"
 	"github.com/nanolathe-gg/nanolathe/internal/sim/numeric"
 	"github.com/nanolathe-gg/nanolathe/vfs"
 )
@@ -609,6 +610,274 @@ func compileWeaponRecord(section *formats.Section, sectionName string, prov Prov
 		Unknown:            unknown,
 	}
 
+	hashWeaponDef(wd)
+	return wd
+}
+
+func compileWeaponLuaRecord(fs vfs.FSOps, tbl *luadata.Table, sectionName, logicalPath string, prov Provenance, prior *WeaponDef, id int32, isArray bool) (*WeaponDef, error) {
+	var extensionKeys uint16
+	displayName, _ := luaString(tbl, "name", "")
+	displayName = boundedString(displayName, 63)
+
+	weaponVelocity := numeric.TruncateFloat64ToLow32(luaFloat64(tbl, "weaponvelocity", 0) * (65536.0 / 30.0))
+	startVelocity := numeric.TruncateFloat64ToLow32(luaFloat64(tbl, "startvelocity", 0) * (65536.0 / 30.0))
+	weaponAcceleration := numeric.TruncateFloat64ToLow32(luaFloat64(tbl, "weaponacceleration", 0) * (65536.0 / 900.0))
+
+	reloadTime := int32(uint16(numeric.TruncateFloat64ToLow32(luaFloat64(tbl, "reloadtime", 0) * 30.0)))
+	weaponTimer := int32(uint16(numeric.TruncateFloat64ToLow32(luaFloat64(tbl, "weapontimer", 0) * 30.0)))
+	burstRate := int32(uint16(numeric.TruncateFloat64ToLow32(luaFloat64(tbl, "burstrate", 0) * 30.0)))
+	duration := int32(uint16(numeric.TruncateFloat64ToLow32(luaFloat64(tbl, "duration", 0) * 30.0)))
+	randomDecay := int32(uint16(numeric.TruncateFloat64ToLow32(luaFloat64(tbl, "randomdecay", 0) * 30.0)))
+	smokeDelay := int32(uint16(numeric.TruncateFloat64ToLow32(luaFloat64(tbl, "smokedelay", 0) * 30.0)))
+	flightTime := int32(uint16(numeric.TruncateFloat64ToLow32(luaFloat64(tbl, "flighttime", 0) * 30.0)))
+	holdTime := int32(int16(numeric.TruncateFloat64ToLow32(luaFloat64(tbl, "holdtime", 0) * 30.0)))
+	shakeDuration := numeric.TruncateFloat64ToLow32(luaFloat64(tbl, "shakeduration", 0) * 30.0)
+	turnRate := int32(uint16(numeric.TruncateFloat64ToLow32(luaFloat64(tbl, "turnrate", 0) * (1.0 / 30.0))))
+	minBarrelAngle := float64(float32(luaFloat64(tbl, "minbarrelangle", -11.25) * degreesToRadians))
+
+	rng := luaInt32(tbl, "range", 32767)
+	coverage := luaInt32(tbl, "coverage", 0)
+	shakeMagnitude := luaInt32(tbl, "shakemagnitude", 0)
+	areaOfEffect := int32(uint16(luaInt32(tbl, "areaofeffect", 0)))
+	edgeEffectiveness := luaFloat64(tbl, "edgeeffectiveness", 0)
+	energyPerShot := luaFloat64(tbl, "energypershot", 0)
+	metalPerShot := luaFloat64(tbl, "metalpershot", 0)
+	burst := int32(int16(luaInt32(tbl, "burst", 0)))
+	sprayAngle := int32(int16(luaInt32(tbl, "sprayangle", 0)))
+	accuracy := int32(int16(luaInt32(tbl, "accuracy", 0)))
+	tolerance := int32(uint16(luaInt32(tbl, "tolerance", 0)))
+	pitchTolerance := int32(uint16(luaInt32(tbl, "pitchtolerance", 0)))
+	fireStarter := int32(uint8(luaInt32(tbl, "firestarter", 0)))
+	renderType := int32(uint8(luaInt32(tbl, "rendertype", 0)))
+	color := int32(uint8(luaInt32(tbl, "color", 0)))
+	color2 := int32(uint8(luaInt32(tbl, "color2", 0)))
+
+	noAutoRange := luaFlag(tbl, "noautorange", false)
+	soundTrigger := luaFlag(tbl, "soundtrigger", false)
+	guidance := luaFlag(tbl, "guidance", false)
+	tracks := luaFlag(tbl, "tracks", false)
+	lineOfSight := luaFlag(tbl, "lineofsight", false)
+	ballistic := luaFlag(tbl, "ballistic", false)
+	unitsOnly := luaFlag(tbl, "unitsonly", false)
+	groundBounce := luaFlag(tbl, "groundbounce", false)
+	waterWeapon := luaFlag(tbl, "waterweapon", false)
+	toAirWeapon := luaFlag(tbl, "toairweapon", false)
+	smokeTrail := luaFlag(tbl, "smoketrail", false)
+	turret := luaFlag(tbl, "turret", false)
+	selfProp := luaFlag(tbl, "selfprop", false)
+	propeller := luaFlag(tbl, "propeller", false)
+	noExplode := luaFlag(tbl, "noexplode", false)
+	burnBlow := luaFlag(tbl, "burnblow", false)
+	twoPhase := luaFlag(tbl, "twophase", false)
+	cruise := luaFlag(tbl, "cruise", false)
+	commandFire := luaFlag(tbl, "commandfire", false)
+	stockpile := luaFlag(tbl, "stockpile", false)
+	targetable := luaFlag(tbl, "targetable", false)
+	interceptor := luaFlag(tbl, "interceptor", false)
+	beamWeapon := luaFlag(tbl, "beamweapon", false)
+	shellWeapon := luaFlag(tbl, "shellweapon", false)
+	dropped := luaFlag(tbl, "dropped", false)
+	vLaunch := luaFlag(tbl, "vlaunch", false)
+	meteor := luaFlag(tbl, "meteor", false)
+	noRadar := luaFlag(tbl, "noradar", false)
+	paralyzer := luaFlag(tbl, "paralyzer", false)
+	startSmoke := luaFlag(tbl, "startsmoke", false)
+	endSmoke := luaFlag(tbl, "endsmoke", false)
+
+	extensionFlag := func(key string, bit uint16) bool {
+		if _, ok := lookupLuaField(tbl, key); ok {
+			extensionKeys |= bit
+		}
+		return luaFlag(tbl, key, false)
+	}
+	notToAir := extensionFlag("nottoair", 1<<0)
+	toAirOnly := extensionFlag("toaironly", 1<<1)
+	notToUnderwater := extensionFlag("nottounderwater", 1<<2)
+	surfaceFire := extensionFlag("surfacefire", 1<<3)
+	noOverWater := extensionFlag("notoverwater", 1<<4)
+	noOverLand := extensionFlag("notoverland", 1<<5)
+	noMapWeaponAlert := extensionFlag("nomapweaponalert", 1<<6)
+	reloadBar := extensionFlag("reloadbar", 1<<7)
+
+	model, _ := luaString(tbl, "model", "")
+	explosionGaf, _ := luaString(tbl, "explosiongaf", "")
+	explosionArt, _ := luaString(tbl, "explosionart", "")
+	waterExplosionGaf, _ := luaString(tbl, "waterexplosiongaf", "")
+	waterExplosionArt, _ := luaString(tbl, "waterexplosionart", "")
+	lavaExplosionGaf, _ := luaString(tbl, "lavaexplosiongaf", "")
+	lavaExplosionArt, _ := luaString(tbl, "lavaexplosionart", "")
+	soundStart, _ := luaString(tbl, "soundstart", "")
+	soundHit, _ := luaString(tbl, "soundhit", "")
+	soundWater, _ := luaString(tbl, "soundwater", "")
+	model = boundedString(model, 255)
+	explosionGaf = boundedString(explosionGaf, 255)
+	explosionArt = boundedString(explosionArt, 255)
+	waterExplosionGaf = boundedString(waterExplosionGaf, 255)
+	waterExplosionArt = boundedString(waterExplosionArt, 255)
+	lavaExplosionGaf = boundedString(lavaExplosionGaf, 255)
+	lavaExplosionArt = boundedString(lavaExplosionArt, 255)
+	soundStart = boundedString(soundStart, 255)
+	soundHit = boundedString(soundHit, 255)
+	soundWater = boundedString(soundWater, 255)
+
+	damageDefault := int32(0)
+	damageMap := make(map[string]int32)
+	var damageOrder []string
+	if prior != nil {
+		damageOrder = prior.DamageKeysSorted()
+		for _, key := range damageOrder {
+			damageMap[key] = prior.Damage[key]
+		}
+	}
+	if dmgEntry, ok := lookupLuaField(tbl, "damage"); ok && !dmgEntry.Value.IsNil() {
+		dmgTbl, isTbl := dmgEntry.Value.AsTable()
+		if !isTbl {
+			return nil, luadata.WithContext(fs, &luadata.Error{
+				Kind:        luadata.ErrType,
+				LogicalPath: logicalPath,
+				Line:        dmgEntry.Line,
+				Column:      dmgEntry.Column,
+				Msg:         fmt.Sprintf("weapon %q field \"damage\" must be a table, got %s", sectionName, dmgEntry.Value.Kind()),
+			}, logicalPath)
+		}
+		damageDefault = luaInt32(dmgTbl, "default", 0)
+		for _, e := range dmgTbl.Entries() {
+			if e.Value.IsNil() || e.Key.Kind() != luadata.KindString {
+				continue
+			}
+			key := e.Key.String()
+			if CanonicalKey(key) == "default" {
+				continue
+			}
+			val := luaValueInt32(e.Value)
+			for i, old := range damageOrder {
+				if old == key {
+					damageOrder = append(damageOrder[:i], damageOrder[i+1:]...)
+					break
+				}
+			}
+			lo := sort.Search(len(damageOrder), func(i int) bool { return CanonicalKey(damageOrder[i]) >= CanonicalKey(key) })
+			damageOrder = append(damageOrder, "")
+			copy(damageOrder[lo+1:], damageOrder[lo:])
+			damageOrder[lo] = key
+			damageMap[key] = val
+		}
+	}
+	var damageFold []string
+	if len(damageOrder) != 0 {
+		damageFold = make([]string, len(damageOrder))
+		for i, key := range damageOrder {
+			damageFold[i] = strings.ToLower(key)
+		}
+	}
+	var excludes []string
+	excludes = append(excludes, "damage")
+	if isArray {
+		excludes = append(excludes, "key", "section")
+	}
+	unknown := luaUnknown(tbl, knownWeaponKeys, excludes...)
+	if len(damageMap) == 0 {
+		damageMap = nil
+	}
+
+	wd := &WeaponDef{
+		DefinitionHeader: DefinitionHeader{
+			CanonicalKey: CanonicalKey(sectionName),
+			Provenance:   prov,
+		},
+		extensionKeys:      extensionKeys,
+		ID:                 id,
+		Name:               displayName,
+		WeaponVelocity:     weaponVelocity,
+		StartVelocity:      startVelocity,
+		WeaponAcceleration: weaponAcceleration,
+		ReloadTime:         reloadTime,
+		WeaponTimer:        weaponTimer,
+		BurstRate:          burstRate,
+		Duration:           duration,
+		RandomDecay:        randomDecay,
+		SmokeDelay:         smokeDelay,
+		FlightTime:         flightTime,
+		HoldTime:           holdTime,
+		ShakeDuration:      shakeDuration,
+		TurnRate:           turnRate,
+		MinBarrelAngle:     minBarrelAngle,
+		Range:              rng,
+		Coverage:           coverage,
+		AreaOfEffect:       areaOfEffect,
+		EdgeEffectiveness:  edgeEffectiveness,
+		EnergyPerShot:      energyPerShot,
+		MetalPerShot:       metalPerShot,
+		Burst:              burst,
+		SprayAngle:         sprayAngle,
+		Accuracy:           accuracy,
+		Tolerance:          tolerance,
+		PitchTolerance:     pitchTolerance,
+		ShakeMagnitude:     shakeMagnitude,
+		Firestarter:        fireStarter,
+		RenderType:         renderType,
+		Color:              color,
+		Color2:             color2,
+		NoAutoRange:        noAutoRange,
+		SoundTrigger:       soundTrigger,
+		Guidance:           guidance,
+		Tracks:             tracks,
+		LineOfSight:        lineOfSight,
+		Ballistic:          ballistic,
+		UnitsOnly:          unitsOnly,
+		GroundBounce:       groundBounce,
+		WaterWeapon:        waterWeapon,
+		ToAirWeapon:        toAirWeapon,
+		SmokeTrail:         smokeTrail,
+		Turret:             turret,
+		SelfProp:           selfProp,
+		Propeller:          propeller,
+		NoExplode:          noExplode,
+		BurnBlow:           burnBlow,
+		TwoPhase:           twoPhase,
+		Cruise:             cruise,
+		CommandFire:        commandFire,
+		Stockpile:          stockpile,
+		Targetable:         targetable,
+		Interceptor:        interceptor,
+		BeamWeapon:         beamWeapon,
+		ShellWeapon:        shellWeapon,
+		Dropped:            dropped,
+		VLaunch:            vLaunch,
+		Meteor:             meteor,
+		NoRadar:            noRadar,
+		Paralyzer:          paralyzer,
+		StartSmoke:         startSmoke,
+		EndSmoke:           endSmoke,
+		NotToAir:           notToAir,
+		ToAirOnly:          toAirOnly,
+		NotToUnderwater:    notToUnderwater,
+		SurfaceFire:        surfaceFire,
+		NoOverWater:        noOverWater,
+		NoOverLand:         noOverLand,
+		NoMapWeaponAlert:   noMapWeaponAlert,
+		ReloadBar:          reloadBar,
+		Model:              model,
+		ExplosionGaf:       explosionGaf,
+		ExplosionArt:       explosionArt,
+		WaterExplosionGaf:  waterExplosionGaf,
+		WaterExplosionArt:  waterExplosionArt,
+		LavaExplosionGaf:   lavaExplosionGaf,
+		LavaExplosionArt:   lavaExplosionArt,
+		SoundStart:         soundStart,
+		SoundHit:           soundHit,
+		SoundWater:         soundWater,
+		DamageDefault:      damageDefault,
+		Damage:             damageMap,
+		damageOrder:        damageOrder,
+		damageFold:         damageFold,
+		Unknown:            unknown,
+	}
+	hashWeaponDef(wd)
+	return wd, nil
+}
+
+func hashWeaponDef(wd *WeaponDef) {
 	// Hash over canonical bytes including defaults, independent of map iteration (I1) [02 §5] C12.
 	// Never range a map directly — sort keys.
 	var b strings.Builder
@@ -660,7 +929,6 @@ func compileWeaponRecord(section *formats.Section, sectionName string, prov Prov
 		}
 	}
 	wd.Hash = HashDefinition([]byte(b.String()))
-	return wd
 }
 
 // CompileWeaponsWithDuplicates compiles weapons from the VFS and returns the
@@ -727,6 +995,29 @@ func compileWeapons(fs vfs.FSOps, limits Limits) (weaponCompilation, error) {
 	var scratchKeys []string
 	var soundPaths []string
 
+	admitWeapon := func(wd *WeaponDef) error {
+		if int64(wd.ID) >= int64(limits.Weapons) {
+			return fmt.Errorf("content: weapon %q ID %d is outside the %d-record weapon table", wd.CanonicalKey, wd.ID, limits.Weapons)
+		}
+		// Registration happens for every parsed section, before a later
+		// section can replace its record [03 §8.3]. ID-less sections also
+		// perform these presentation admissions.
+		for _, path := range [...]string{wd.SoundStart, wd.SoundHit, wd.SoundWater} {
+			if path != "" {
+				soundPaths = append(soundPaths, path)
+			}
+		}
+		if wd.ID >= 0 {
+			keysPerID[wd.ID] = append(keysPerID[wd.ID], wd.CanonicalKey)
+			// The later section owns the scalar fields and catalog name;
+			// its DAMAGE table includes retained overrides [02 R-CONTENT-02].
+			slots[wd.ID] = wd
+		} else {
+			scratchKeys = append(scratchKeys, wd.CanonicalKey)
+		}
+		return nil
+	}
+
 	processFile := func(data []byte, path string, prov Provenance) error {
 		doc, err := formats.ParseTDF(data)
 		if err != nil {
@@ -738,44 +1029,58 @@ func compileWeapons(fs vfs.FSOps, limits Limits) (weaponCompilation, error) {
 				continue
 			}
 			wd := compileWeaponSectionWithPrior(section, name, prov, slots[section.IntValue("ID", -1)])
-			if int64(wd.ID) >= int64(limits.Weapons) {
-				return fmt.Errorf("content: weapon %q ID %d is outside the %d-record weapon table", wd.CanonicalKey, wd.ID, limits.Weapons)
-			}
-			// Registration happens for every parsed section, before a later
-			// section can replace its record [03 §8.3]. ID-less sections also
-			// perform these presentation admissions.
-			for _, path := range [...]string{wd.SoundStart, wd.SoundHit, wd.SoundWater} {
-				if path != "" {
-					soundPaths = append(soundPaths, path)
-				}
-			}
-			if wd.ID >= 0 {
-				keysPerID[wd.ID] = append(keysPerID[wd.ID], wd.CanonicalKey)
-				// The later section owns the scalar fields and catalog name;
-				// its DAMAGE table includes retained overrides [02 R-CONTENT-02].
-				slots[wd.ID] = wd
-			} else {
-				scratchKeys = append(scratchKeys, wd.CanonicalKey)
+			if err := admitWeapon(wd); err != nil {
+				return err
 			}
 		}
 		return nil
 	}
 
-	entries, entriesErr := discoverArchiveContent(fs, "weapons", ".tdf")
+	rawEntries, entriesErr := fs.ReadDir("weapons")
 	if entriesErr != nil {
 		return weaponCompilation{}, fmt.Errorf("content: weapons: %w", entriesErr)
 	}
+	selected := selectDualEntries(rawEntries, ".tdf")
 	// ReadDir resolves duplicate logical paths first-provider-wins in mount
 	// order and then sorts by Path [vfs.ReadDir] — provider mount precedence,
 	// then host directory order with the lexical divergence [SPEC_CONFLICTS
 	// SC3]. This iteration is the discovery order (I1).
-	for _, entry := range entries {
-		e := entry.info
-		data, err := readContentEntry(fs, entry)
+	for _, e := range selected {
+		prov := ProvenanceFrom(e)
+		if isLuaPath(e.Path) {
+			// Loose .lua weapon definitions are admitted (unlike legacy loose .tdf under SC24).
+			root, err := evalLuaTable(fs, e.Path, defaultLuaEvalOptions())
+			if err != nil {
+				return weaponCompilation{}, err
+			}
+			sections, err := namedLuaSections(fs, root, e.Path, "weapons")
+			if err != nil {
+				return weaponCompilation{}, err
+			}
+			for _, sec := range sections {
+				name := trimTDFSemantic(sec.name)
+				if name == "" {
+					continue
+				}
+				id := luaInt32(sec.table, "ID", -1)
+				wd, err := compileWeaponLuaRecord(fs, sec.table, name, e.Path, prov, slots[id], id, sec.isArray)
+				if err != nil {
+					return weaponCompilation{}, err
+				}
+				if err := admitWeapon(wd); err != nil {
+					return weaponCompilation{}, err
+				}
+			}
+			continue
+		}
+		archive := isArchiveProvider(e.Source)
+		if !archive {
+			continue
+		}
+		data, err := readContentEntry(fs, archiveContentFile{info: e, archive: archive})
 		if err != nil {
 			return weaponCompilation{}, err
 		}
-		prov := ProvenanceFrom(e)
 		if err := processFile(data, e.Path, prov); err != nil {
 			return weaponCompilation{}, err
 		}
@@ -914,6 +1219,40 @@ func compileFactionWeapons(fs vfs.FSOps, slots map[int32]*WeaponDef, admit func(
 	}
 	next := factionWeaponBase(slots)
 	for _, f := range factions {
+		chosenPath, info, isLua, found := resolveDualFile(fs, f.Dir+"/"+factionWeaponsLua, f.Dir+"/"+factionWeapons)
+		if !found {
+			continue
+		}
+		if isLua {
+			prov := ProvenanceFrom(info)
+			root, err := evalLuaTable(fs, chosenPath, defaultLuaEvalOptions())
+			if err != nil {
+				return err
+			}
+			sections, err := namedLuaSections(fs, root, chosenPath, "weapons")
+			if err != nil {
+				return err
+			}
+			for _, sec := range sections {
+				name := trimTDFSemantic(sec.name)
+				if name == "" {
+					continue
+				}
+				if prior, seen := names[CanonicalKey(name)]; seen {
+					return factionDuplicate("weapon", name, prov.LogicalPath, prior)
+				}
+				id := nextFactionWeaponSlot(next)
+				next = id + 1
+				wd, err := compileWeaponLuaRecord(fs, sec.table, name, chosenPath, prov, nil, id, sec.isArray)
+				if err != nil {
+					return err
+				}
+				admit(wd)
+				names[wd.CanonicalKey] = prov
+				slots[id] = wd
+			}
+			continue
+		}
 		doc, prov, ok, err := factionFragment(fs, f, factionWeapons, 4<<20)
 		if err != nil {
 			return err
