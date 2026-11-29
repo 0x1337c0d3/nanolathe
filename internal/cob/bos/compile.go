@@ -11,6 +11,11 @@ import (
 	"github.com/nanolathe-gg/nanolathe/vfs"
 )
 
+const (
+	maxCompileStmtDepth = 512
+	maxCompileExprDepth = 512
+)
+
 // Compile preprocesses and compiles BOS source bytes into an immutable
 // *cob.Program and canonical COB v4 bytes.
 func Compile(src []byte, logicalPath string, fs vfs.FSOps) (*cob.Program, []byte, error) {
@@ -39,6 +44,7 @@ func CompileWithDeps(src []byte, logicalPath string, fs vfs.FSOps) (*cob.Program
 	if err := c.parseTopLevel(); err != nil {
 		return nil, nil, nil, err
 	}
+	c.indexFuncs()
 
 	var code []uint32
 	scriptIndexes := make([]uint32, len(c.funcs))
@@ -147,6 +153,8 @@ type compiler struct {
 	statics     []string
 	staticByLow map[string]int // indexed only; NEVER range over this map
 	funcs       []parsedFunc
+	funcByExact map[string]int // indexed only; NEVER range over this map
+	funcByLow   map[string]int // indexed only; NEVER range over this map
 }
 
 func (c *compiler) errAt(tok ppToken, msg string) *Error {
@@ -313,17 +321,18 @@ func (c *compiler) parseFuncDecl() error {
 		return err
 	}
 	var params []string
+	paramSeen := make(map[string]bool) // indexed only; NEVER range over this map
 	if !c.isPunct(c.peek(), ")") {
 		for {
 			pt, err := c.expectIdent("parameter name")
 			if err != nil {
 				return err
 			}
-			for _, existing := range params {
-				if strings.EqualFold(existing, pt.text) {
-					return c.errAt(pt, fmt.Sprintf("duplicate parameter %q in function %s", pt.text, nameTok.text))
-				}
+			low := strings.ToLower(pt.text)
+			if paramSeen[low] {
+				return c.errAt(pt, fmt.Sprintf("duplicate parameter %q in function %s", pt.text, nameTok.text))
 			}
+			paramSeen[low] = true
 			params = append(params, pt.text)
 			if c.isPunct(c.peek(), ",") {
 				c.next()
@@ -372,7 +381,31 @@ func (c *compiler) parseFuncDecl() error {
 	return c.errAt(openBrace, fmt.Sprintf("unterminated function body for %s", nameTok.text))
 }
 
+func (c *compiler) indexFuncs() {
+	c.funcByExact = make(map[string]int, len(c.funcs))
+	c.funcByLow = make(map[string]int, len(c.funcs))
+	for i := range c.funcs {
+		name := c.funcs[i].name
+		if _, ok := c.funcByExact[name]; !ok {
+			c.funcByExact[name] = i
+		}
+		low := strings.ToLower(name)
+		if _, ok := c.funcByLow[low]; !ok {
+			c.funcByLow[low] = i
+		}
+	}
+}
+
 func (c *compiler) resolveScriptID(nameTok ppToken) (int, error) {
+	if c.funcByExact != nil {
+		if id, ok := c.funcByExact[nameTok.text]; ok {
+			return id, nil
+		}
+		if id, ok := c.funcByLow[strings.ToLower(nameTok.text)]; ok {
+			return id, nil
+		}
+		return -1, c.errAt(nameTok, fmt.Sprintf("undeclared script function %q", nameTok.text))
+	}
 	for i := range c.funcs {
 		if c.funcs[i].name == nameTok.text {
 			return i, nil
@@ -402,6 +435,32 @@ type funcCompiler struct {
 	labels      map[string]int // indexed only; NEVER range over this map
 	gotos       []gotoFixup
 	jumpTargets []int
+	stmtDepth   int
+	exprDepth   int
+}
+
+func (fc *funcCompiler) enterStmt(tok ppToken) error {
+	if fc.stmtDepth >= maxCompileStmtDepth {
+		return fc.c.errAt(tok, fmt.Sprintf("statement nesting depth exceeds limit %d", maxCompileStmtDepth))
+	}
+	fc.stmtDepth++
+	return nil
+}
+
+func (fc *funcCompiler) leaveStmt() {
+	fc.stmtDepth--
+}
+
+func (fc *funcCompiler) enterExpr(tok ppToken) error {
+	if fc.exprDepth >= maxCompileExprDepth {
+		return fc.c.errAt(tok, fmt.Sprintf("expression nesting depth exceeds limit %d", maxCompileExprDepth))
+	}
+	fc.exprDepth++
+	return nil
+}
+
+func (fc *funcCompiler) leaveExpr() {
+	fc.exprDepth--
 }
 
 func (c *compiler) compileFunc(funcIdx, globalBase int) ([]uint32, error) {
@@ -603,6 +662,10 @@ func (fc *funcCompiler) patchJump(wordIdx, target int) {
 
 func (fc *funcCompiler) parseStmt() error {
 	t := fc.peek()
+	if err := fc.enterStmt(t); err != nil {
+		return err
+	}
+	defer fc.leaveStmt()
 	if fc.isPunct(t, ";") {
 		fc.next()
 		return nil
@@ -1184,30 +1247,41 @@ func (fc *funcCompiler) parseTurnOrMove(isMove, isNow bool) error {
 }
 
 func (fc *funcCompiler) parseIf() error {
-	if _, err := fc.expectPunct("("); err != nil {
-		return err
-	}
-	if err := fc.parseExpr(); err != nil {
-		return err
-	}
-	if _, err := fc.expectPunct(")"); err != nil {
-		return err
-	}
-	jifWord := fc.emitJumpPlaceholder(0x10066000)
-	if err := fc.parseStmt(); err != nil {
-		return err
-	}
-	if fc.isIdent(fc.peek(), "else") {
-		fc.next()
-		jmpWord := fc.emitJumpPlaceholder(0x10064000)
-		fc.patchJump(jifWord, len(fc.code))
+	var endJumps []int
+	for {
+		if _, err := fc.expectPunct("("); err != nil {
+			return err
+		}
+		if err := fc.parseExpr(); err != nil {
+			return err
+		}
+		if _, err := fc.expectPunct(")"); err != nil {
+			return err
+		}
+		jifWord := fc.emitJumpPlaceholder(0x10066000)
 		if err := fc.parseStmt(); err != nil {
 			return err
 		}
-		fc.patchJump(jmpWord, len(fc.code))
-		return nil
+		if fc.isIdent(fc.peek(), "else") {
+			fc.next()
+			jmpWord := fc.emitJumpPlaceholder(0x10064000)
+			endJumps = append(endJumps, jmpWord)
+			fc.patchJump(jifWord, len(fc.code))
+			if fc.isIdent(fc.peek(), "if") {
+				fc.next()
+				continue
+			}
+			if err := fc.parseStmt(); err != nil {
+				return err
+			}
+		} else {
+			fc.patchJump(jifWord, len(fc.code))
+		}
+		break
 	}
-	fc.patchJump(jifWord, len(fc.code))
+	for i := len(endJumps) - 1; i >= 0; i-- {
+		fc.patchJump(endJumps[i], len(fc.code))
+	}
 	return nil
 }
 
@@ -1327,7 +1401,13 @@ func (fc *funcCompiler) parseDoWhile() error {
 	return nil
 }
 
-func (fc *funcCompiler) parseExpr() error { return fc.parseLogicalOr() }
+func (fc *funcCompiler) parseExpr() error {
+	if err := fc.enterExpr(fc.peek()); err != nil {
+		return err
+	}
+	defer fc.leaveExpr()
+	return fc.parseLogicalOr()
+}
 
 func (fc *funcCompiler) parseLogicalOr() error {
 	if err := fc.parseLogicalXor(); err != nil {
@@ -1530,6 +1610,10 @@ func (fc *funcCompiler) parseMul() error {
 func (fc *funcCompiler) parseUnary() error {
 	t := fc.peek()
 	if fc.isPunct(t, "!") || fc.isIdent(t, "not") {
+		if err := fc.enterExpr(t); err != nil {
+			return err
+		}
+		defer fc.leaveExpr()
 		fc.next()
 		if err := fc.parseUnary(); err != nil {
 			return err
@@ -1538,6 +1622,10 @@ func (fc *funcCompiler) parseUnary() error {
 		return nil
 	}
 	if fc.isPunct(t, "~") {
+		if err := fc.enterExpr(t); err != nil {
+			return err
+		}
+		defer fc.leaveExpr()
 		fc.next()
 		if err := fc.parseUnary(); err != nil {
 			return err
@@ -1546,6 +1634,10 @@ func (fc *funcCompiler) parseUnary() error {
 		return nil
 	}
 	if fc.isPunct(t, "+") {
+		if err := fc.enterExpr(t); err != nil {
+			return err
+		}
+		defer fc.leaveExpr()
 		fc.next()
 		return fc.parseUnary()
 	}
@@ -1560,6 +1652,10 @@ func (fc *funcCompiler) parseUnary() error {
 			fc.emitPushConst(v)
 			return nil
 		}
+		if err := fc.enterExpr(t); err != nil {
+			return err
+		}
+		defer fc.leaveExpr()
 		fc.emitPushConst(0)
 		if err := fc.parseUnary(); err != nil {
 			return err
@@ -1732,6 +1828,10 @@ func (fc *funcCompiler) parseSignedInt32(msg string) (int32, error) {
 
 func (fc *funcCompiler) parseGetPortExpr() error {
 	t := fc.peek()
+	if err := fc.enterExpr(t); err != nil {
+		return err
+	}
+	defer fc.leaveExpr()
 	if fc.isPunct(t, "(") {
 		fc.next()
 		if err := fc.parseExpr(); err != nil {

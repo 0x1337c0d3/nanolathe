@@ -9,6 +9,13 @@ import (
 	"github.com/nanolathe-gg/nanolathe/internal/cob"
 )
 
+const (
+	maxDecompileSlots       = 4096
+	maxDecompileExprDepth   = 1024
+	maxDecompileNesting     = 128
+	maxDecompileOutputBytes = 32 << 20
+)
+
 // Decompile converts a COB v4 *cob.Program back into cleanly indented BOS source
 // with lossless angle/distance round-tripping and structured control flow.
 func Decompile(prog *cob.Program) (string, error) {
@@ -37,10 +44,9 @@ func Decompile(prog *cob.Program) (string, error) {
 		if len(prog.Code) == 0 {
 			return 0
 		}
-		for _, s := range sortedStarts {
-			if s > start {
-				return s
-			}
+		idx := sort.SearchInts(sortedStarts, start+1)
+		if idx < len(sortedStarts) {
+			return sortedStarts[idx]
 		}
 		return len(prog.Code)
 	}
@@ -107,16 +113,22 @@ func Decompile(prog *cob.Program) (string, error) {
 		b.WriteString(strings.Join(staticNames, ", "))
 		b.WriteString(";\n")
 	}
+	if b.Len() > maxDecompileOutputBytes {
+		return "", fmt.Errorf("bos: decompile output exceeds limit %d bytes", maxDecompileOutputBytes)
+	}
 
 	for id, name := range scriptNames {
 		start := prog.ScriptsByID[id]
 		end := fnEnds[id]
-		src, err := decompileFunction(prog, scriptNames, staticNames, usedGlobal, id, name, start, end, decodedFuncs[id], callerMaxArgc[id])
+		src, err := decompileFunction(prog, scriptNames, staticNames, usedGlobal, id, name, start, end, decodedFuncs[id], callerMaxArgc[id], b.Len())
 		if err != nil {
 			return "", fmt.Errorf("bos: decompile script %q: %w", name, err)
 		}
 		b.WriteByte('\n')
 		b.WriteString(src)
+		if b.Len() > maxDecompileOutputBytes {
+			return "", fmt.Errorf("bos: decompile output exceeds limit %d bytes", maxDecompileOutputBytes)
+		}
 	}
 
 	return b.String(), nil
@@ -223,6 +235,7 @@ func decompileFunction(
 	start, end int,
 	instrs []decInstr,
 	callerMaxArgc int,
+	priorBytes int,
 ) (string, error) {
 	// Determine earliest jump target so we never skip past a jump target in prologue.
 	earliestJump := end
@@ -242,7 +255,6 @@ func decompileFunction(
 	bodyInstrs := instrs[allocCount:]
 
 	// Analyze local references.
-	const maxDecompileSlots = 4096
 	if allocCount > maxDecompileSlots {
 		return "", fmt.Errorf("local variable allocation count %d exceeds supported limit %d", allocCount, maxDecompileSlots)
 	}
@@ -380,9 +392,16 @@ func decompileFunction(
 		localNames:  localNames,
 		scriptNames: scriptNames,
 		usedLabels:  usedLabels,
+		priorBytes:  priorBytes,
+		maxBytes:    maxDecompileOutputBytes,
 	}
-	renderStmts(&b, stmts, 1, ctx)
+	if err := renderStmts(&b, stmts, 1, ctx); err != nil {
+		return "", err
+	}
 	b.WriteString("}\n")
+	if err := ctx.checkBudget(&b); err != nil {
+		return "", err
+	}
 	return b.String(), nil
 }
 
@@ -592,6 +611,11 @@ func buildFunctionAST(
 	exitBlk := len(rawRanges)
 	pcToBlk[fnEnd] = exitBlk
 
+	type stackExpr struct {
+		node  exprNode
+		depth int
+	}
+
 	blocks := make([]decBlock, len(rawRanges))
 	for bi, r := range rawRanges {
 		blkInstrs := instrs[r[0]:r[1]]
@@ -601,17 +625,27 @@ func buildFunctionAST(
 			targetBlk: -1,
 			fallBlk:   bi + 1,
 		}
-		var stack []exprNode
-		pop := func() exprNode {
+		var stack []stackExpr
+		pop := func() stackExpr {
 			if len(stack) == 0 {
-				return exprScratch{}
+				return stackExpr{node: exprScratch{}, depth: 1}
 			}
 			v := stack[len(stack)-1]
 			stack = stack[:len(stack)-1]
 			return v
 		}
-		push := func(e exprNode) {
-			stack = append(stack, e)
+		push := func(e exprNode, depth int) error {
+			if depth > maxDecompileExprDepth {
+				return fmt.Errorf("expression nesting depth exceeds limit %d", maxDecompileExprDepth)
+			}
+			stack = append(stack, stackExpr{node: e, depth: depth})
+			return nil
+		}
+		maxDepth2 := func(a, b int) int {
+			if a > b {
+				return a
+			}
+			return b
 		}
 
 		for _, ins := range blkInstrs {
@@ -619,13 +653,21 @@ func buildFunctionAST(
 			case 0x10021000: // push
 				switch ins.mode {
 				case 1:
-					push(exprInt{val: int32(ins.op1)})
+					if err := push(exprInt{val: int32(ins.op1)}, 1); err != nil {
+						return nil, err
+					}
 				case 2:
-					push(exprLocal{slot: int(ins.op1)})
+					if err := push(exprLocal{slot: int(ins.op1)}, 1); err != nil {
+						return nil, err
+					}
 				case 4:
-					push(exprStatic{slot: int(ins.op1)})
+					if err := push(exprStatic{slot: int(ins.op1)}, 1); err != nil {
+						return nil, err
+					}
 				default:
-					push(exprScratch{})
+					if err := push(exprScratch{}, 1); err != nil {
+						return nil, err
+					}
 				}
 			case 0x10022000: // alloc-local mid-body (rare)
 				// no-op in AST
@@ -633,124 +675,175 @@ func buildFunctionAST(
 				switch ins.mode {
 				case 2:
 					val := pop()
-					blk.stmts = append(blk.stmts, astAssign{isLocal: true, slot: int(ins.op1), val: val})
+					blk.stmts = append(blk.stmts, astAssign{isLocal: true, slot: int(ins.op1), val: val.node})
 				case 4:
 					val := pop()
-					blk.stmts = append(blk.stmts, astAssign{isLocal: false, slot: int(ins.op1), val: val})
+					blk.stmts = append(blk.stmts, astAssign{isLocal: false, slot: int(ins.op1), val: val.node})
 				}
 			case 0x10024000: // discard
 				_ = pop()
 			case 0x10031000:
 				b := pop()
 				a := pop()
-				push(exprBinary{"+", a, b})
+				if err := push(exprBinary{"+", a.node, b.node}, maxDepth2(a.depth, b.depth)+1); err != nil {
+					return nil, err
+				}
 			case 0x10032000:
 				b := pop()
 				a := pop()
-				push(exprBinary{"-", a, b})
+				if err := push(exprBinary{"-", a.node, b.node}, maxDepth2(a.depth, b.depth)+1); err != nil {
+					return nil, err
+				}
 			case 0x10033000:
 				b := pop()
 				a := pop()
-				push(exprBinary{"*", a, b})
+				if err := push(exprBinary{"*", a.node, b.node}, maxDepth2(a.depth, b.depth)+1); err != nil {
+					return nil, err
+				}
 			case 0x10034000:
 				b := pop()
 				a := pop()
-				push(exprBinary{"/", a, b})
+				if err := push(exprBinary{"/", a.node, b.node}, maxDepth2(a.depth, b.depth)+1); err != nil {
+					return nil, err
+				}
 			case 0x10035000:
 				b := pop()
 				a := pop()
-				push(exprBinary{"&", a, b})
+				if err := push(exprBinary{"&", a.node, b.node}, maxDepth2(a.depth, b.depth)+1); err != nil {
+					return nil, err
+				}
 			case 0x10036000:
 				b := pop()
 				a := pop()
-				push(exprBinary{"|", a, b})
+				if err := push(exprBinary{"|", a.node, b.node}, maxDepth2(a.depth, b.depth)+1); err != nil {
+					return nil, err
+				}
 			case 0x10037000:
 				b := pop()
 				a := pop()
-				push(exprBinary{"^", a, b})
+				if err := push(exprBinary{"^", a.node, b.node}, maxDepth2(a.depth, b.depth)+1); err != nil {
+					return nil, err
+				}
 			case 0x10038000:
 				a := pop()
-				push(exprUnary{"~", a})
+				if err := push(exprUnary{"~", a.node}, a.depth+1); err != nil {
+					return nil, err
+				}
 			case 0x10041000:
 				hi := pop()
 				lo := pop()
-				push(exprRand{lo, hi})
+				if err := push(exprRand{lo.node, hi.node}, maxDepth2(lo.depth, hi.depth)+1); err != nil {
+					return nil, err
+				}
 			case 0x10042000:
 				id := pop()
-				push(exprGet{port: id})
+				if err := push(exprGet{port: id.node}, id.depth+1); err != nil {
+					return nil, err
+				}
 			case 0x10043000:
 				a3 := pop()
 				a2 := pop()
 				a1 := pop()
 				a0 := pop()
 				id := pop()
-				args := trimGetArgs(id, []exprNode{a0, a1, a2, a3})
-				push(exprGet{port: id, args: args})
+				rawArgs := []stackExpr{a0, a1, a2, a3}
+				args := trimGetArgs(id.node, []exprNode{a0.node, a1.node, a2.node, a3.node})
+				maxD := id.depth
+				for ai := 0; ai < len(args); ai++ {
+					maxD = maxDepth2(maxD, rawArgs[ai].depth)
+				}
+				if err := push(exprGet{port: id.node, args: args}, maxD+1); err != nil {
+					return nil, err
+				}
 			case 0x10044000:
 				id := pop()
-				push(exprCargoContains{id: id})
+				if err := push(exprCargoContains{id: id.node}, id.depth+1); err != nil {
+					return nil, err
+				}
 			case 0x10045000:
-				push(exprCarrierID{})
+				if err := push(exprCarrierID{}, 1); err != nil {
+					return nil, err
+				}
 			case 0x10051000:
 				b := pop()
 				a := pop()
-				push(exprBinary{"<", a, b})
+				if err := push(exprBinary{"<", a.node, b.node}, maxDepth2(a.depth, b.depth)+1); err != nil {
+					return nil, err
+				}
 			case 0x10052000:
 				b := pop()
 				a := pop()
-				push(exprBinary{"<=", a, b})
+				if err := push(exprBinary{"<=", a.node, b.node}, maxDepth2(a.depth, b.depth)+1); err != nil {
+					return nil, err
+				}
 			case 0x10053000:
 				b := pop()
 				a := pop()
-				push(exprBinary{">", a, b})
+				if err := push(exprBinary{">", a.node, b.node}, maxDepth2(a.depth, b.depth)+1); err != nil {
+					return nil, err
+				}
 			case 0x10054000:
 				b := pop()
 				a := pop()
-				push(exprBinary{">=", a, b})
+				if err := push(exprBinary{">=", a.node, b.node}, maxDepth2(a.depth, b.depth)+1); err != nil {
+					return nil, err
+				}
 			case 0x10055000:
 				b := pop()
 				a := pop()
-				push(exprBinary{"==", a, b})
+				if err := push(exprBinary{"==", a.node, b.node}, maxDepth2(a.depth, b.depth)+1); err != nil {
+					return nil, err
+				}
 			case 0x10056000:
 				b := pop()
 				a := pop()
-				push(exprBinary{"!=", a, b})
+				if err := push(exprBinary{"!=", a.node, b.node}, maxDepth2(a.depth, b.depth)+1); err != nil {
+					return nil, err
+				}
 			case 0x10057000:
 				b := pop()
 				a := pop()
-				push(exprBinary{"&&", a, b})
+				if err := push(exprBinary{"&&", a.node, b.node}, maxDepth2(a.depth, b.depth)+1); err != nil {
+					return nil, err
+				}
 			case 0x10058000:
 				b := pop()
 				a := pop()
-				push(exprBinary{"||", a, b})
+				if err := push(exprBinary{"||", a.node, b.node}, maxDepth2(a.depth, b.depth)+1); err != nil {
+					return nil, err
+				}
 			case 0x10059000:
 				b := pop()
 				a := pop()
-				push(exprBinary{"^^", a, b})
+				if err := push(exprBinary{"^^", a.node, b.node}, maxDepth2(a.depth, b.depth)+1); err != nil {
+					return nil, err
+				}
 			case 0x1005A000:
 				a := pop()
-				push(exprUnary{"!", a})
+				if err := push(exprUnary{"!", a.node}, a.depth+1); err != nil {
+					return nil, err
+				}
 			case 0x10001000: // move
 				target := pop()
 				speed := pop()
-				blk.stmts = append(blk.stmts, astMove{piece: int(ins.op1), axis: int(ins.op2), target: target, speed: speed})
+				blk.stmts = append(blk.stmts, astMove{piece: int(ins.op1), axis: int(ins.op2), target: target.node, speed: speed.node})
 			case 0x1000B000: // move-now
 				target := pop()
-				blk.stmts = append(blk.stmts, astMove{piece: int(ins.op1), axis: int(ins.op2), isNow: true, target: target})
+				blk.stmts = append(blk.stmts, astMove{piece: int(ins.op1), axis: int(ins.op2), isNow: true, target: target.node})
 			case 0x10002000: // turn
 				target := pop()
 				speed := pop()
-				blk.stmts = append(blk.stmts, astTurn{piece: int(ins.op1), axis: int(ins.op2), target: target, speed: speed})
+				blk.stmts = append(blk.stmts, astTurn{piece: int(ins.op1), axis: int(ins.op2), target: target.node, speed: speed.node})
 			case 0x1000C000: // turn-now
 				target := pop()
-				blk.stmts = append(blk.stmts, astTurn{piece: int(ins.op1), axis: int(ins.op2), isNow: true, target: target})
+				blk.stmts = append(blk.stmts, astTurn{piece: int(ins.op1), axis: int(ins.op2), isNow: true, target: target.node})
 			case 0x10003000: // spin
 				speed := pop()
 				accel := pop()
-				blk.stmts = append(blk.stmts, astSpin{piece: int(ins.op1), axis: int(ins.op2), speed: speed, accel: accel})
+				blk.stmts = append(blk.stmts, astSpin{piece: int(ins.op1), axis: int(ins.op2), speed: speed.node, accel: accel.node})
 			case 0x10004000: // stop-spin
 				decel := pop()
-				blk.stmts = append(blk.stmts, astStopSpin{piece: int(ins.op1), axis: int(ins.op2), decel: decel})
+				blk.stmts = append(blk.stmts, astStopSpin{piece: int(ins.op1), axis: int(ins.op2), decel: decel.node})
 			case 0x10011000:
 				blk.stmts = append(blk.stmts, astWaitTurn{piece: int(ins.op1), axis: int(ins.op2)})
 			case 0x10012000:
@@ -772,21 +865,21 @@ func buildFunctionAST(
 			case 0x10009000:
 				b := pop()
 				a := pop()
-				blk.stmts = append(blk.stmts, astLegacyEffect{piece: int(ins.op1), a: a, b: b})
+				blk.stmts = append(blk.stmts, astLegacyEffect{piece: int(ins.op1), a: a.node, b: b.node})
 			case 0x1000F000:
 				sfx := pop()
-				blk.stmts = append(blk.stmts, astEmitSFX{piece: int(ins.op1), sfx: sfx})
+				blk.stmts = append(blk.stmts, astEmitSFX{piece: int(ins.op1), sfx: sfx.node})
 			case 0x10071000:
 				flags := pop()
-				blk.stmts = append(blk.stmts, astExplode{piece: int(ins.op1), flags: flags})
+				blk.stmts = append(blk.stmts, astExplode{piece: int(ins.op1), flags: flags.node})
 			case 0x10013000:
 				dur := pop()
-				blk.stmts = append(blk.stmts, astSleep{dur: dur})
+				blk.stmts = append(blk.stmts, astSleep{dur: dur.node})
 			case 0x10061000, 0x10062000:
 				argc := int(ins.op2)
 				args := make([]exprNode, argc)
 				for ai := argc - 1; ai >= 0; ai-- {
-					args[ai] = pop()
+					args[ai] = pop().node
 				}
 				blk.stmts = append(blk.stmts, astCall{
 					isStart:  ins.op == 0x10061000,
@@ -801,7 +894,7 @@ func buildFunctionAST(
 					if len(stack) >= n {
 						args = make([]exprNode, n)
 						for ci := n - 1; ci >= 0; ci-- {
-							args[ci] = pop()
+							args[ci] = pop().node
 						}
 					} else {
 						for ci := 0; ci < n; ci++ {
@@ -815,30 +908,30 @@ func buildFunctionAST(
 				blk.targetBlk = pcToBlk[int(ins.op1)]
 			case 0x10066000:
 				blk.term = termJumpIfFalse
-				blk.cond = pop()
+				blk.cond = pop().node
 				blk.targetBlk = pcToBlk[int(ins.op1)]
 			case 0x10065000:
 				val := pop()
 				blk.term = termReturn
-				blk.stmts = append(blk.stmts, astReturn{val: val})
+				blk.stmts = append(blk.stmts, astReturn{val: val.node})
 			case 0x10067000:
 				mask := pop()
-				blk.stmts = append(blk.stmts, astSignal{mask: mask})
+				blk.stmts = append(blk.stmts, astSignal{mask: mask.node})
 			case 0x10068000:
 				mask := pop()
-				blk.stmts = append(blk.stmts, astSetSignalMask{mask: mask})
+				blk.stmts = append(blk.stmts, astSetSignalMask{mask: mask.node})
 			case 0x10082000:
 				val := pop()
 				port := pop()
-				blk.stmts = append(blk.stmts, astSet{port: port, val: val})
+				blk.stmts = append(blk.stmts, astSet{port: port.node, val: val.node})
 			case 0x10083000:
 				_ = pop() // dummy extra (0)
 				piece := pop()
 				unit := pop()
-				blk.stmts = append(blk.stmts, astAttach{unit: unit, piece: piece})
+				blk.stmts = append(blk.stmts, astAttach{unit: unit.node, piece: piece.node})
 			case 0x10084000:
 				unit := pop()
-				blk.stmts = append(blk.stmts, astDrop{unit: unit})
+				blk.stmts = append(blk.stmts, astDrop{unit: unit.node})
 			}
 		}
 		blocks[bi] = blk
@@ -848,7 +941,8 @@ func buildFunctionAST(
 	_ = scriptNames
 	_ = staticNames
 	_ = localNames
-	return structureRange(blocks, 0, exitBlk, exitBlk), nil
+	cfg := newCFGIndex(blocks, exitBlk)
+	return structureRange(blocks, cfg, 0, exitBlk, exitBlk, 0), nil
 }
 
 func trimGetArgs(portExpr exprNode, args []exprNode) []exprNode {
@@ -886,107 +980,215 @@ func labelNameForBlk(blocks []decBlock, blkID, exitBlk int) string {
 	return fmt.Sprintf("label_%d", blocks[blkID].startPC)
 }
 
-func edgesStayWithin(blocks []decBlock, from, to, minAllow, maxAllow, exitBlk int, allowBackTo int) bool {
-	for i := from; i < to; i++ {
-		b := blocks[i]
-		switch b.term {
-		case termFallthrough:
-			if i+1 < to && (i+1 < minAllow || i+1 > maxAllow) {
-				return false
-			}
+type cfgSegNode struct {
+	minT    int
+	max1    int
+	max2    int
+	condMax int
+}
+
+type cfgIndex struct {
+	n                    int
+	inf                  int
+	tree                 []cfgSegNode
+	exitCondJumpPrefix   []int
+	exitUncondJumpPrefix []int
+	incoming             [][]int
+}
+
+func combineCFGSeg(a, b cfgSegNode) cfgSegNode {
+	minT := a.minT
+	if b.minT < minT {
+		minT = b.minT
+	}
+	max1 := a.max1
+	if b.max1 > max1 {
+		max1 = b.max1
+	}
+	condMax := a.condMax
+	if b.condMax > condMax {
+		condMax = b.condMax
+	}
+	max2 := -1
+	cands := [4]int{a.max1, a.max2, b.max1, b.max2}
+	for _, c := range cands {
+		if c < max1 && c > max2 {
+			max2 = c
+		}
+	}
+	return cfgSegNode{minT: minT, max1: max1, max2: max2, condMax: condMax}
+}
+
+func newCFGIndex(blocks []decBlock, exitBlk int) *cfgIndex {
+	n := len(blocks)
+	inf := n + 10
+	tree := make([]cfgSegNode, 2*n)
+	exitCondJumpPrefix := make([]int, n+1)
+	exitUncondJumpPrefix := make([]int, n+1)
+	incoming := make([][]int, n)
+
+	for i, blk := range blocks {
+		exitCondJumpPrefix[i+1] = exitCondJumpPrefix[i]
+		exitUncondJumpPrefix[i+1] = exitUncondJumpPrefix[i]
+		node := cfgSegNode{minT: inf, max1: -1, max2: -1, condMax: -1}
+		switch blk.term {
 		case termJump:
-			t := b.targetBlk
-			if t == allowBackTo {
-				continue
-			}
-			if t == exitBlk && maxAllow == exitBlk {
-				continue
-			}
-			if t < minAllow || t > maxAllow {
-				return false
+			t := blk.targetBlk
+			if t == exitBlk {
+				exitUncondJumpPrefix[i+1]++
+			} else {
+				node = cfgSegNode{minT: t, max1: t, max2: -1, condMax: -1}
+				if t >= 0 && t < n {
+					incoming[t] = append(incoming[t], i)
+				}
 			}
 		case termJumpIfFalse:
-			t := b.targetBlk
-			if t == exitBlk && maxAllow == exitBlk {
-				continue
+			t := blk.targetBlk
+			if t == exitBlk {
+				exitCondJumpPrefix[i+1]++
+			} else {
+				node = cfgSegNode{minT: t, max1: t, max2: -1, condMax: t}
+				if t >= 0 && t < n {
+					incoming[t] = append(incoming[t], i)
+				}
 			}
-			if t < minAllow || t > maxAllow {
+		}
+		tree[n+i] = node
+	}
+	for i := n - 1; i >= 1; i-- {
+		tree[i] = combineCFGSeg(tree[2*i], tree[2*i+1])
+	}
+	return &cfgIndex{
+		n:                    n,
+		inf:                  inf,
+		tree:                 tree,
+		exitCondJumpPrefix:   exitCondJumpPrefix,
+		exitUncondJumpPrefix: exitUncondJumpPrefix,
+		incoming:             incoming,
+	}
+}
+
+func (idx *cfgIndex) queryRange(from, to int) cfgSegNode {
+	res := cfgSegNode{minT: idx.inf, max1: -1, max2: -1, condMax: -1}
+	l := from + idx.n
+	r := to + idx.n
+	for l < r {
+		if l&1 != 0 {
+			res = combineCFGSeg(res, idx.tree[l])
+			l++
+		}
+		if r&1 != 0 {
+			r--
+			res = combineCFGSeg(res, idx.tree[r])
+		}
+		l >>= 1
+		r >>= 1
+	}
+	return res
+}
+
+func (idx *cfgIndex) edgesStayWithin(blocks []decBlock, from, to, minAllow, maxAllow, exitBlk int, allowBackTo int) bool {
+	if from >= to {
+		return true
+	}
+	if from+1 < minAllow || to-1 > maxAllow {
+		for i := from; i < to-1; i++ {
+			if blocks[i].term == termFallthrough && (i+1 < minAllow || i+1 > maxAllow) {
 				return false
 			}
 		}
 	}
-	return true
-}
-
-func hasIncomingJump(blocks []decBlock, from, to, target int) bool {
-	for i := from; i < to; i++ {
-		b := blocks[i]
-		if (b.term == termJump || b.term == termJumpIfFalse) && b.targetBlk == target {
-			return true
+	if maxAllow != exitBlk {
+		if idx.exitCondJumpPrefix[to]-idx.exitCondJumpPrefix[from] > 0 {
+			return false
 		}
+		if allowBackTo != exitBlk && idx.exitUncondJumpPrefix[to]-idx.exitUncondJumpPrefix[from] > 0 {
+			return false
+		}
+	}
+	q := idx.queryRange(from, to)
+	if q.minT < minAllow {
+		return false
+	}
+	if q.max1 <= maxAllow {
+		return true
+	}
+	if allowBackTo >= 0 && allowBackTo != exitBlk && q.max1 == allowBackTo && q.max2 <= maxAllow && q.condMax <= maxAllow {
+		return true
 	}
 	return false
 }
 
-func structureRange(blocks []decBlock, start, stop, exitBlk int) []astStmt {
+func (idx *cfgIndex) hasIncomingJump(from, to, target int) bool {
+	if from >= to || target < 0 || target >= len(idx.incoming) {
+		return false
+	}
+	srcs := idx.incoming[target]
+	pos := sort.SearchInts(srcs, from)
+	return pos < len(srcs) && srcs[pos] < to
+}
+
+func structureRange(blocks []decBlock, cfg *cfgIndex, start, stop, exitBlk, depth int) []astStmt {
 	var out []astStmt
 	for b := start; b < stop; {
 		blk := blocks[b]
 
-		// 1. Check `while (cond) { body }`:
-		// Pure condition header (no statements before cond), jump-if-false to E (b < E <= stop),
-		// and block E-1 ends in unconditional jump back to b.
-		if blk.term == termJumpIfFalse && len(blk.stmts) == 0 && blk.targetBlk > b+1 && blk.targetBlk <= stop {
-			E := blk.targetBlk
-			back := E - 1
-			if blocks[back].term == termJump && blocks[back].targetBlk == b {
-				// Ensure no other block inside [b+1 .. back) jumps to b directly except back.
-				// Also ensure all jumps in [b+1 .. back) stay inside [b+1 .. E].
-				if edgesStayWithin(blocks, b+1, back, b+1, E, exitBlk, -1) &&
-					!hasIncomingJump(blocks, b+1, back, b) {
-					body := structureRange(blocks, b+1, back, exitBlk)
-					body = append(body, astLabel{name: labelNameForBlk(blocks, back, exitBlk)})
-					body = append(body, blocks[back].stmts...)
+		if depth < maxDecompileNesting {
+			// 1. Check `while (cond) { body }`:
+			// Pure condition header (no statements before cond), jump-if-false to E (b < E <= stop),
+			// and block E-1 ends in unconditional jump back to b.
+			if blk.term == termJumpIfFalse && len(blk.stmts) == 0 && blk.targetBlk > b+1 && blk.targetBlk <= stop {
+				E := blk.targetBlk
+				back := E - 1
+				if blocks[back].term == termJump && blocks[back].targetBlk == b {
+					// Ensure no other block inside [b+1 .. back) jumps to b directly except back.
+					// Also ensure all jumps in [b+1 .. back) stay inside [b+1 .. E].
+					if cfg.edgesStayWithin(blocks, b+1, back, b+1, E, exitBlk, -1) &&
+						!cfg.hasIncomingJump(b+1, back, b) {
+						body := structureRange(blocks, cfg, b+1, back, exitBlk, depth+1)
+						body = append(body, astLabel{name: labelNameForBlk(blocks, back, exitBlk)})
+						body = append(body, blocks[back].stmts...)
+						out = append(out, astLabel{name: labelNameForBlk(blocks, b, exitBlk)})
+						out = append(out, astWhile{cond: blk.cond, body: body})
+						b = E
+						continue
+					}
+				}
+			}
+
+			// 2. Check `if (cond) { then } else { else }`:
+			if blk.term == termJumpIfFalse && blk.targetBlk > b+1 && blk.targetBlk < stop {
+				E := blk.targetBlk
+				thenLast := E - 1
+				if blocks[thenLast].term == termJump && blocks[thenLast].targetBlk > E && blocks[thenLast].targetBlk <= stop {
+					J := blocks[thenLast].targetBlk
+					if cfg.edgesStayWithin(blocks, b+1, thenLast, b+1, E, exitBlk, J) &&
+						cfg.edgesStayWithin(blocks, E, J, E, J, exitBlk, -1) {
+						thenBody := structureRange(blocks, cfg, b+1, thenLast, exitBlk, depth+1)
+						thenBody = append(thenBody, astLabel{name: labelNameForBlk(blocks, thenLast, exitBlk)})
+						thenBody = append(thenBody, blocks[thenLast].stmts...)
+						elseBody := structureRange(blocks, cfg, E, J, exitBlk, depth+1)
+						out = append(out, astLabel{name: labelNameForBlk(blocks, b, exitBlk)})
+						out = append(out, blk.stmts...)
+						out = append(out, astIf{cond: blk.cond, thenBody: thenBody, elseBody: elseBody})
+						b = J
+						continue
+					}
+				}
+			}
+
+			// 3. Check `if (cond) { then }`:
+			// Note: handle both normal `E <= stop` and `E == exitBlk` when `stop == exitBlk`.
+			if blk.term == termJumpIfFalse && blk.targetBlk > b+1 && blk.targetBlk <= stop {
+				E := blk.targetBlk
+				if cfg.edgesStayWithin(blocks, b+1, E, b+1, E, exitBlk, -1) {
+					thenBody := structureRange(blocks, cfg, b+1, E, exitBlk, depth+1)
 					out = append(out, astLabel{name: labelNameForBlk(blocks, b, exitBlk)})
-					out = append(out, astWhile{cond: blk.cond, body: body})
+					out = append(out, blk.stmts...)
+					out = append(out, astIf{cond: blk.cond, thenBody: thenBody})
 					b = E
 					continue
 				}
-			}
-		}
-
-		// 2. Check `if (cond) { then } else { else }`:
-		if blk.term == termJumpIfFalse && blk.targetBlk > b+1 && blk.targetBlk < stop {
-			E := blk.targetBlk
-			thenLast := E - 1
-			if blocks[thenLast].term == termJump && blocks[thenLast].targetBlk > E && blocks[thenLast].targetBlk <= stop {
-				J := blocks[thenLast].targetBlk
-				if edgesStayWithin(blocks, b+1, thenLast, b+1, E, exitBlk, J) &&
-					edgesStayWithin(blocks, E, J, E, J, exitBlk, -1) {
-					thenBody := structureRange(blocks, b+1, thenLast, exitBlk)
-					thenBody = append(thenBody, astLabel{name: labelNameForBlk(blocks, thenLast, exitBlk)})
-					thenBody = append(thenBody, blocks[thenLast].stmts...)
-					elseBody := structureRange(blocks, E, J, exitBlk)
-					out = append(out, astLabel{name: labelNameForBlk(blocks, b, exitBlk)})
-					out = append(out, blk.stmts...)
-					out = append(out, astIf{cond: blk.cond, thenBody: thenBody, elseBody: elseBody})
-					b = J
-					continue
-				}
-			}
-		}
-
-		// 3. Check `if (cond) { then }`:
-		// Note: handle both normal `E <= stop` and `E == exitBlk` when `stop == exitBlk`.
-		if blk.term == termJumpIfFalse && blk.targetBlk > b+1 && blk.targetBlk <= stop {
-			E := blk.targetBlk
-			if edgesStayWithin(blocks, b+1, E, b+1, E, exitBlk, -1) {
-				thenBody := structureRange(blocks, b+1, E, exitBlk)
-				out = append(out, astLabel{name: labelNameForBlk(blocks, b, exitBlk)})
-				out = append(out, blk.stmts...)
-				out = append(out, astIf{cond: blk.cond, thenBody: thenBody})
-				b = E
-				continue
 			}
 		}
 
@@ -1020,15 +1222,26 @@ func structureRange(blocks []decBlock, start, stop, exitBlk int) []astStmt {
 }
 
 func collectUsedLabels(stmts []astStmt, used map[string]bool) {
-	for _, s := range stmts {
-		switch s := s.(type) {
-		case astGoto:
-			used[s.target] = true
-		case astIf:
-			collectUsedLabels(s.thenBody, used)
-			collectUsedLabels(s.elseBody, used)
-		case astWhile:
-			collectUsedLabels(s.body, used)
+	stack := [][]astStmt{stmts}
+	for len(stack) > 0 {
+		cur := stack[len(stack)-1]
+		stack = stack[:len(stack)-1]
+		for _, s := range cur {
+			switch s := s.(type) {
+			case astGoto:
+				used[s.target] = true
+			case astIf:
+				if len(s.thenBody) > 0 {
+					stack = append(stack, s.thenBody)
+				}
+				if len(s.elseBody) > 0 {
+					stack = append(stack, s.elseBody)
+				}
+			case astWhile:
+				if len(s.body) > 0 {
+					stack = append(stack, s.body)
+				}
+			}
 		}
 	}
 }
@@ -1043,6 +1256,15 @@ type renderCtx struct {
 	localNames  []string
 	scriptNames []string
 	usedLabels  map[string]bool // indexed only; NEVER range over
+	priorBytes  int
+	maxBytes    int
+}
+
+func (c *renderCtx) checkBudget(b *strings.Builder) error {
+	if c.maxBytes > 0 && c.priorBytes+b.Len() > c.maxBytes {
+		return fmt.Errorf("bos: decompile output exceeds limit %d bytes", c.maxBytes)
+	}
+	return nil
 }
 
 func (c *renderCtx) pieceName(idx int) string {
@@ -1065,9 +1287,12 @@ func axisName(axis int) string {
 	}
 }
 
-func renderStmts(b *strings.Builder, stmts []astStmt, indent int, ctx *renderCtx) {
+func renderStmts(b *strings.Builder, stmts []astStmt, indent int, ctx *renderCtx) error {
 	pad := strings.Repeat("\t", indent)
 	for _, s := range stmts {
+		if err := ctx.checkBudget(b); err != nil {
+			return err
+		}
 		switch s := s.(type) {
 		case astLabel:
 			if ctx.usedLabels[s.name] {
@@ -1083,11 +1308,15 @@ func renderStmts(b *strings.Builder, stmts []astStmt, indent int, ctx *renderCtx
 		case astIf:
 			b.WriteString(pad)
 			b.WriteString("if (")
-			b.WriteString(formatExpr(s.cond, 0, ctx))
+			if err := writeExpr(b, s.cond, 0, false, ctx); err != nil {
+				return err
+			}
 			b.WriteString(")\n")
 			b.WriteString(pad)
 			b.WriteString("{\n")
-			renderStmts(b, s.thenBody, indent+1, ctx)
+			if err := renderStmts(b, s.thenBody, indent+1, ctx); err != nil {
+				return err
+			}
 			b.WriteString(pad)
 			b.WriteString("}\n")
 			if len(s.elseBody) > 0 {
@@ -1095,24 +1324,32 @@ func renderStmts(b *strings.Builder, stmts []astStmt, indent int, ctx *renderCtx
 				b.WriteString("else\n")
 				b.WriteString(pad)
 				b.WriteString("{\n")
-				renderStmts(b, s.elseBody, indent+1, ctx)
+				if err := renderStmts(b, s.elseBody, indent+1, ctx); err != nil {
+					return err
+				}
 				b.WriteString(pad)
 				b.WriteString("}\n")
 			}
 		case astWhile:
 			b.WriteString(pad)
 			b.WriteString("while (")
-			b.WriteString(formatExpr(s.cond, 0, ctx))
+			if err := writeExpr(b, s.cond, 0, false, ctx); err != nil {
+				return err
+			}
 			b.WriteString(")\n")
 			b.WriteString(pad)
 			b.WriteString("{\n")
-			renderStmts(b, s.body, indent+1, ctx)
+			if err := renderStmts(b, s.body, indent+1, ctx); err != nil {
+				return err
+			}
 			b.WriteString(pad)
 			b.WriteString("}\n")
 		case astReturn:
 			b.WriteString(pad)
 			b.WriteString("return (")
-			b.WriteString(formatExpr(s.val, 0, ctx))
+			if err := writeExpr(b, s.val, 0, false, ctx); err != nil {
+				return err
+			}
 			b.WriteString(");\n")
 		case astAssign:
 			b.WriteString(pad)
@@ -1130,7 +1367,9 @@ func renderStmts(b *strings.Builder, stmts []astStmt, indent int, ctx *renderCtx
 				}
 			}
 			b.WriteString(" = ")
-			b.WriteString(formatExpr(s.val, 0, ctx))
+			if err := writeExpr(b, s.val, 0, false, ctx); err != nil {
+				return err
+			}
 			b.WriteString(";\n")
 		case astMove:
 			b.WriteString(pad)
@@ -1139,12 +1378,16 @@ func renderStmts(b *strings.Builder, stmts []astStmt, indent int, ctx *renderCtx
 			b.WriteString(" to ")
 			b.WriteString(axisName(s.axis))
 			b.WriteByte(' ')
-			b.WriteString(formatDistExpr(s.target, ctx))
+			if err := writeDistExpr(b, s.target, ctx); err != nil {
+				return err
+			}
 			if s.isNow {
 				b.WriteString(" now;\n")
 			} else {
 				b.WriteString(" speed ")
-				b.WriteString(formatDistExpr(s.speed, ctx))
+				if err := writeDistExpr(b, s.speed, ctx); err != nil {
+					return err
+				}
 				b.WriteString(";\n")
 			}
 		case astTurn:
@@ -1154,12 +1397,16 @@ func renderStmts(b *strings.Builder, stmts []astStmt, indent int, ctx *renderCtx
 			b.WriteString(" to ")
 			b.WriteString(axisName(s.axis))
 			b.WriteByte(' ')
-			b.WriteString(formatAngleExpr(s.target, ctx))
+			if err := writeAngleExpr(b, s.target, ctx); err != nil {
+				return err
+			}
 			if s.isNow {
 				b.WriteString(" now;\n")
 			} else {
 				b.WriteString(" speed ")
-				b.WriteString(formatAngleExpr(s.speed, ctx))
+				if err := writeAngleExpr(b, s.speed, ctx); err != nil {
+					return err
+				}
 				b.WriteString(";\n")
 			}
 		case astSpin:
@@ -1169,12 +1416,16 @@ func renderStmts(b *strings.Builder, stmts []astStmt, indent int, ctx *renderCtx
 			b.WriteString(" around ")
 			b.WriteString(axisName(s.axis))
 			b.WriteString(" speed ")
-			b.WriteString(formatAngleExpr(s.speed, ctx))
+			if err := writeAngleExpr(b, s.speed, ctx); err != nil {
+				return err
+			}
 			if ci, ok := s.accel.(exprInt); ok && ci.val == 0 {
 				b.WriteString(";\n")
 			} else {
 				b.WriteString(" accelerate ")
-				b.WriteString(formatAngleExpr(s.accel, ctx))
+				if err := writeAngleExpr(b, s.accel, ctx); err != nil {
+					return err
+				}
 				b.WriteString(";\n")
 			}
 		case astStopSpin:
@@ -1187,7 +1438,9 @@ func renderStmts(b *strings.Builder, stmts []astStmt, indent int, ctx *renderCtx
 				b.WriteString(";\n")
 			} else {
 				b.WriteString(" decelerate ")
-				b.WriteString(formatAngleExpr(s.decel, ctx))
+				if err := writeAngleExpr(b, s.decel, ctx); err != nil {
+					return err
+				}
 				b.WriteString(";\n")
 			}
 		case astWaitTurn:
@@ -1213,7 +1466,9 @@ func renderStmts(b *strings.Builder, stmts []astStmt, indent int, ctx *renderCtx
 		case astEmitSFX:
 			b.WriteString(pad)
 			b.WriteString("emit-sfx ")
-			b.WriteString(formatSFXExpr(s.sfx, ctx))
+			if err := writeSFXExpr(b, s.sfx, ctx); err != nil {
+				return err
+			}
 			b.WriteString(" from ")
 			b.WriteString(ctx.pieceName(s.piece))
 			b.WriteString(";\n")
@@ -1222,12 +1477,16 @@ func renderStmts(b *strings.Builder, stmts []astStmt, indent int, ctx *renderCtx
 			b.WriteString("explode ")
 			b.WriteString(ctx.pieceName(s.piece))
 			b.WriteString(" type ")
-			b.WriteString(formatExplodeExpr(s.flags, ctx))
+			if err := writeExplodeExpr(b, s.flags, ctx); err != nil {
+				return err
+			}
 			b.WriteString(";\n")
 		case astSleep:
 			b.WriteString(pad)
 			b.WriteString("sleep ")
-			b.WriteString(formatExpr(s.dur, 0, ctx))
+			if err := writeExpr(b, s.dur, 0, false, ctx); err != nil {
+				return err
+			}
 			b.WriteString(";\n")
 		case astCall:
 			b.WriteString(pad)
@@ -1246,69 +1505,100 @@ func renderStmts(b *strings.Builder, stmts []astStmt, indent int, ctx *renderCtx
 				if ai > 0 {
 					b.WriteString(", ")
 				}
-				b.WriteString(formatExpr(a, 0, ctx))
+				if err := writeExpr(b, a, 0, false, ctx); err != nil {
+					return err
+				}
 			}
 			b.WriteString(");\n")
 		case astSignal:
 			b.WriteString(pad)
 			b.WriteString("signal ")
-			b.WriteString(formatExpr(s.mask, 0, ctx))
+			if err := writeExpr(b, s.mask, 0, false, ctx); err != nil {
+				return err
+			}
 			b.WriteString(";\n")
 		case astSetSignalMask:
 			b.WriteString(pad)
 			b.WriteString("set-signal-mask ")
-			b.WriteString(formatExpr(s.mask, 0, ctx))
+			if err := writeExpr(b, s.mask, 0, false, ctx); err != nil {
+				return err
+			}
 			b.WriteString(";\n")
 		case astSet:
 			b.WriteString(pad)
 			b.WriteString("set ")
-			b.WriteString(formatPortExpr(s.port, ctx))
+			if err := writePortExpr(b, s.port, ctx); err != nil {
+				return err
+			}
 			b.WriteString(" to ")
-			b.WriteString(formatExpr(s.val, 0, ctx))
+			if err := writeExpr(b, s.val, 0, false, ctx); err != nil {
+				return err
+			}
 			b.WriteString(";\n")
 		case astAttach:
 			b.WriteString(pad)
 			b.WriteString("attach-unit ")
-			b.WriteString(formatExpr(s.unit, 0, ctx))
+			if err := writeExpr(b, s.unit, 0, false, ctx); err != nil {
+				return err
+			}
 			b.WriteString(" to ")
-			b.WriteString(formatExpr(s.piece, 0, ctx))
+			if err := writeExpr(b, s.piece, 0, false, ctx); err != nil {
+				return err
+			}
 			b.WriteString(";\n")
 		case astDrop:
 			b.WriteString(pad)
 			b.WriteString("drop-unit ")
-			b.WriteString(formatExpr(s.unit, 0, ctx))
+			if err := writeExpr(b, s.unit, 0, false, ctx); err != nil {
+				return err
+			}
 			b.WriteString(";\n")
 		case astLegacyEffect:
 			b.WriteString(pad)
-			b.WriteString(fmt.Sprintf("__legacy_effect(%s, %s, %s);\n",
-				ctx.pieceName(s.piece), formatExpr(s.a, 0, ctx), formatExpr(s.b, 0, ctx)))
+			b.WriteString("__legacy_effect(")
+			b.WriteString(ctx.pieceName(s.piece))
+			b.WriteString(", ")
+			if err := writeExpr(b, s.a, 0, false, ctx); err != nil {
+				return err
+			}
+			b.WriteString(", ")
+			if err := writeExpr(b, s.b, 0, false, ctx); err != nil {
+				return err
+			}
+			b.WriteString(");\n")
 		case astPopN:
 			b.WriteString(pad)
 			if len(s.args) > 0 {
-				argStrs := make([]string, len(s.args))
-				for i, a := range s.args {
-					argStrs[i] = formatExpr(a, 0, ctx)
+				fmt.Fprintf(b, "__pop_n(%d, %d", s.ignored, s.count)
+				for _, a := range s.args {
+					b.WriteString(", ")
+					if err := writeExpr(b, a, 0, false, ctx); err != nil {
+						return err
+					}
 				}
-				b.WriteString(fmt.Sprintf("__pop_n(%d, %d, %s);\n", s.ignored, s.count, strings.Join(argStrs, ", ")))
+				b.WriteString(");\n")
 			} else {
-				b.WriteString(fmt.Sprintf("__pop_n(%d, %d);\n", s.ignored, s.count))
+				fmt.Fprintf(b, "__pop_n(%d, %d);\n", s.ignored, s.count)
 			}
 		}
 	}
+	return ctx.checkBudget(b)
 }
 
-func formatAngleExpr(e exprNode, ctx *renderCtx) string {
+func writeAngleExpr(b *strings.Builder, e exprNode, ctx *renderCtx) error {
 	if c, ok := e.(exprInt); ok {
-		return formatAngleConst(c.val)
+		b.WriteString(formatAngleConst(c.val))
+		return ctx.checkBudget(b)
 	}
-	return formatExpr(e, 0, ctx)
+	return writeExpr(b, e, 0, false, ctx)
 }
 
-func formatDistExpr(e exprNode, ctx *renderCtx) string {
+func writeDistExpr(b *strings.Builder, e exprNode, ctx *renderCtx) error {
 	if c, ok := e.(exprInt); ok {
-		return formatDistConst(c.val)
+		b.WriteString(formatDistConst(c.val))
+		return ctx.checkBudget(b)
 	}
-	return formatExpr(e, 0, ctx)
+	return writeExpr(b, e, 0, false, ctx)
 }
 
 func formatAngleConst(raw int32) string {
@@ -1376,54 +1666,28 @@ func formatFixedInt(n, k int64) string {
 	return res
 }
 
-func formatSFXExpr(e exprNode, ctx *renderCtx) string {
+func writeSFXExpr(b *strings.Builder, e exprNode, ctx *renderCtx) error {
 	if c, ok := e.(exprInt); ok {
 		if name, found := lookupSFXConstant(c.val); found {
-			return name
+			b.WriteString(name)
+			return ctx.checkBudget(b)
 		}
 	}
-	return formatExpr(e, 0, ctx)
+	return writeExpr(b, e, 0, false, ctx)
 }
 
-func formatExplodeExpr(e exprNode, ctx *renderCtx) string {
-	return formatExplodeExprPrec(e, 0, ctx)
+func writeExplodeExpr(b *strings.Builder, e exprNode, ctx *renderCtx) error {
+	return writeExpr(b, e, 0, true, ctx)
 }
 
-func formatExplodeExprPrec(e exprNode, parentPrec int, ctx *renderCtx) string {
-	switch e := e.(type) {
-	case exprInt:
-		if e.val > 0 {
-			rem := e.val
-			var parts []string
-			for _, f := range explodeFlagDefs {
-				if rem&f.val != 0 {
-					parts = append(parts, f.name)
-					rem &^= f.val
-				}
-			}
-			if rem == 0 && len(parts) > 0 {
-				return strings.Join(parts, " | ")
-			}
-		}
-	case exprBinary:
-		if e.op == "|" {
-			s := formatExplodeExprPrec(e.left, 4, ctx) + " | " + formatExplodeExprPrec(e.right, 4, ctx)
-			if 4 < parentPrec {
-				return "(" + s + ")"
-			}
-			return s
-		}
-	}
-	return formatExpr(e, parentPrec, ctx)
-}
-
-func formatPortExpr(e exprNode, ctx *renderCtx) string {
+func writePortExpr(b *strings.Builder, e exprNode, ctx *renderCtx) error {
 	if c, ok := e.(exprInt); ok {
 		if name, _, found := lookupEnginePort(c.val); found {
-			return name
+			b.WriteString(name)
+			return ctx.checkBudget(b)
 		}
 	}
-	return formatExpr(e, 12, ctx)
+	return writeExpr(b, e, 12, false, ctx)
 }
 
 func opPrecedence(op string) int {
@@ -1452,79 +1716,170 @@ func opPrecedence(op string) int {
 	return 12
 }
 
-func formatExpr(e exprNode, parentPrec int, ctx *renderCtx) string {
-	switch e := e.(type) {
-	case exprInt:
-		return strconv.FormatInt(int64(e.val), 10)
-	case exprLocal:
-		if e.slot >= 0 && e.slot < len(ctx.localNames) {
-			return ctx.localNames[e.slot]
+type fmtTask struct {
+	text       string
+	isText     bool
+	expr       exprNode
+	parentPrec int
+	isExplode  bool
+}
+
+func writeExpr(b *strings.Builder, root exprNode, parentPrec int, isExplode bool, ctx *renderCtx) error {
+	stack := []fmtTask{{expr: root, parentPrec: parentPrec, isExplode: isExplode}}
+	for len(stack) > 0 {
+		if err := ctx.checkBudget(b); err != nil {
+			return err
 		}
-		return fmt.Sprintf("local_%d", e.slot)
-	case exprStatic:
-		if e.slot >= 0 && e.slot < len(ctx.staticNames) {
-			return ctx.staticNames[e.slot]
+		t := stack[len(stack)-1]
+		stack = stack[:len(stack)-1]
+		if t.isText {
+			b.WriteString(t.text)
+			continue
 		}
-		return fmt.Sprintf("static_%d", e.slot)
-	case exprScratch:
-		return "0"
-	case exprUnary:
-		inner := formatExpr(e.inner, 11, ctx)
-		if parentPrec > 11 {
-			return "(" + e.op + inner + ")"
+		if t.isExplode {
+			switch e := t.expr.(type) {
+			case exprInt:
+				if e.val > 0 {
+					rem := e.val
+					var parts []string
+					for _, f := range explodeFlagDefs {
+						if rem&f.val != 0 {
+							parts = append(parts, f.name)
+							rem &^= f.val
+						}
+					}
+					if rem == 0 && len(parts) > 0 {
+						b.WriteString(strings.Join(parts, " | "))
+						continue
+					}
+				}
+			case exprBinary:
+				if e.op == "|" {
+					if 4 < t.parentPrec {
+						stack = append(stack, fmtTask{isText: true, text: ")"})
+					}
+					stack = append(stack,
+						fmtTask{expr: e.right, parentPrec: 4, isExplode: true},
+						fmtTask{isText: true, text: " | "},
+						fmtTask{expr: e.left, parentPrec: 4, isExplode: true},
+					)
+					if 4 < t.parentPrec {
+						stack = append(stack, fmtTask{isText: true, text: "("})
+					}
+					continue
+				}
+			}
 		}
-		return e.op + inner
-	case exprBinary:
-		prec := opPrecedence(e.op)
-		left := formatExpr(e.left, prec, ctx)
-		rightPrec := prec
-		if e.op == "-" || e.op == "/" || e.op == "<" || e.op == "<=" || e.op == ">" || e.op == ">=" || e.op == "==" || e.op == "!=" {
-			rightPrec = prec + 1
-		} else if e.op == "*" && hasDivInMulChain(e.right) {
-			rightPrec = prec + 1
+		switch e := t.expr.(type) {
+		case exprInt:
+			b.WriteString(strconv.FormatInt(int64(e.val), 10))
+		case exprLocal:
+			if e.slot >= 0 && e.slot < len(ctx.localNames) {
+				b.WriteString(ctx.localNames[e.slot])
+			} else {
+				fmt.Fprintf(b, "local_%d", e.slot)
+			}
+		case exprStatic:
+			if e.slot >= 0 && e.slot < len(ctx.staticNames) {
+				b.WriteString(ctx.staticNames[e.slot])
+			} else {
+				fmt.Fprintf(b, "static_%d", e.slot)
+			}
+		case exprScratch:
+			b.WriteByte('0')
+		case exprUnary:
+			if t.parentPrec > 11 {
+				stack = append(stack, fmtTask{isText: true, text: ")"})
+			}
+			stack = append(stack,
+				fmtTask{expr: e.inner, parentPrec: 11},
+				fmtTask{isText: true, text: e.op},
+			)
+			if t.parentPrec > 11 {
+				stack = append(stack, fmtTask{isText: true, text: "("})
+			}
+		case exprBinary:
+			prec := opPrecedence(e.op)
+			rightPrec := prec
+			if e.op == "-" || e.op == "/" || e.op == "<" || e.op == "<=" || e.op == ">" || e.op == ">=" || e.op == "==" || e.op == "!=" {
+				rightPrec = prec + 1
+			} else if e.op == "*" && hasDivInMulChain(e.right) {
+				rightPrec = prec + 1
+			}
+			if prec < t.parentPrec {
+				stack = append(stack, fmtTask{isText: true, text: ")"})
+			}
+			stack = append(stack,
+				fmtTask{expr: e.right, parentPrec: rightPrec},
+				fmtTask{isText: true, text: " " + e.op + " "},
+				fmtTask{expr: e.left, parentPrec: prec},
+			)
+			if prec < t.parentPrec {
+				stack = append(stack, fmtTask{isText: true, text: "("})
+			}
+		case exprRand:
+			stack = append(stack,
+				fmtTask{isText: true, text: ")"},
+				fmtTask{expr: e.hi, parentPrec: 0},
+				fmtTask{isText: true, text: ", "},
+				fmtTask{expr: e.lo, parentPrec: 0},
+				fmtTask{isText: true, text: "rand("},
+			)
+		case exprGet:
+			if len(e.args) > 0 {
+				stack = append(stack, fmtTask{isText: true, text: ")"})
+				for i := len(e.args) - 1; i >= 0; i-- {
+					stack = append(stack, fmtTask{expr: e.args[i], parentPrec: 0})
+					if i > 0 {
+						stack = append(stack, fmtTask{isText: true, text: ", "})
+					}
+				}
+				stack = append(stack, fmtTask{isText: true, text: "("})
+			}
+			if c, ok := e.port.(exprInt); ok {
+				if name, _, found := lookupEnginePort(c.val); found {
+					stack = append(stack, fmtTask{isText: true, text: name})
+				} else {
+					stack = append(stack, fmtTask{expr: e.port, parentPrec: 12})
+				}
+			} else {
+				stack = append(stack, fmtTask{expr: e.port, parentPrec: 12})
+			}
+			stack = append(stack, fmtTask{isText: true, text: "get "})
+		case exprCargoContains:
+			stack = append(stack,
+				fmtTask{isText: true, text: ")"},
+				fmtTask{expr: e.id, parentPrec: 0},
+				fmtTask{isText: true, text: "__cargo_contains("},
+			)
+		case exprCarrierID:
+			b.WriteString("__carrier_identity()")
+		default:
+			b.WriteByte('0')
 		}
-		right := formatExpr(e.right, rightPrec, ctx)
-		s := left + " " + e.op + " " + right
-		if prec < parentPrec {
-			return "(" + s + ")"
-		}
-		return s
-	case exprRand:
-		return "rand(" + formatExpr(e.lo, 0, ctx) + ", " + formatExpr(e.hi, 0, ctx) + ")"
-	case exprGet:
-		portStr := formatPortExpr(e.port, ctx)
-		if len(e.args) == 0 {
-			return "get " + portStr
-		}
-		argStrs := make([]string, len(e.args))
-		for i, a := range e.args {
-			argStrs[i] = formatExpr(a, 0, ctx)
-		}
-		return "get " + portStr + "(" + strings.Join(argStrs, ", ") + ")"
-	case exprCargoContains:
-		return "__cargo_contains(" + formatExpr(e.id, 0, ctx) + ")"
-	case exprCarrierID:
-		return "__carrier_identity()"
-	default:
-		return "0"
 	}
+	return ctx.checkBudget(b)
 }
 
 func hasDivInMulChain(e exprNode) bool {
-	for {
-		b, ok := e.(exprBinary)
-		if !ok {
-			return false
+	stack := []exprNode{e}
+	for len(stack) > 0 {
+		cur := stack[len(stack)-1]
+		stack = stack[:len(stack)-1]
+		for {
+			b, ok := cur.(exprBinary)
+			if !ok {
+				break
+			}
+			if b.op == "/" {
+				return true
+			}
+			if b.op != "*" {
+				break
+			}
+			stack = append(stack, b.right)
+			cur = b.left
 		}
-		if b.op == "/" {
-			return true
-		}
-		if b.op != "*" {
-			return false
-		}
-		if hasDivInMulChain(b.right) {
-			return true
-		}
-		e = b.left
 	}
+	return false
 }
