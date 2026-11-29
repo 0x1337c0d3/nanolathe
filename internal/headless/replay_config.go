@@ -65,6 +65,9 @@ func MatchConfigForFreshBattle(request FreshBattleRequest, room session.MatchRoo
 	} else if limits == (content.Limits{}) {
 		limits = catalog.Limits
 	}
+	if room.ModernAI == nil && catalog != nil && catalog.ModernAI != nil && !catalog.ModernAI.IsStockDefault() {
+		room.ModernAI = catalog.ModernAI.Clone()
+	}
 	if !request.Restrictions.IsZero() && len(room.UnitRestrictions) == 0 {
 		if room.UnitRestrictions, err = session.MatchUnitRestrictions(catalog, request.Restrictions); err != nil {
 			return session.EffectiveMatchConfig{}, err

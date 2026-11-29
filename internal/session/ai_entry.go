@@ -392,19 +392,22 @@ type AIOverrides struct {
 	// Players applies to one slot, indexed from 0. The lobby and the
 	// settings file name slot i "player i+1".
 	Players [SkirmishMaxPlayers]string
+	// CLI applies last, after All, Difficulty, and Players, from `--ai` flags.
+	CLI string
 }
 
 // IsZero reports a set that configures nothing.
 func (o AIOverrides) IsZero() bool { return o == AIOverrides{} }
 
 // For is one computer player's effective parameters: the All layer, then its
-// difficulty's, then its slot's, merged key by key, so the most specific
-// layer that names a key sets it. The result is canonical.
+// difficulty's, then its slot's, then the CLI layer, merged key by key, so the
+// most specific layer that names a key sets it. The result is canonical.
 func (o AIOverrides) For(player uint8, difficulty ai.Difficulty) (string, error) {
 	layers := []string{o.All, o.Difficulty[difficultyLayer(difficulty)]}
 	if int(player) < len(o.Players) {
 		layers = append(layers, o.Players[player])
 	}
+	layers = append(layers, o.CLI)
 	var merged []AIParam
 	for _, layer := range layers {
 		params, err := ParseAIParams(layer)

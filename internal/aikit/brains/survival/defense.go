@@ -42,7 +42,7 @@ func (st *state) towerWant() int64 {
 	if m, e := &st.stock.metal, &st.stock.energy; m.Stock*2 >= m.Cap && e.Stock*2 >= e.Cap {
 		total += int64(m.Stock-m.Cap/2) + int64(e.Stock-e.Cap/2)/aikit.EnergyPerMetal
 	}
-	if st.tick < towerStart {
+	if st.tick < uint32(st.config().Survival.Constants.TowerStart) {
 		total = 0
 	}
 	// The total is spread by weight, so a warned direction draws the next
@@ -138,13 +138,10 @@ func (st *state) towerSite(b *core.Board, s int, prod *aikit.UnitInfo) (int32, i
 	if prod != nil {
 		fx, fz = prod.FootX, prod.FootZ
 	}
-	return st.siteOnBearingFor(b, s, max(int64(st.radius[s]), towerRoom)+failStep(st.defense.failed[s]), lat, fx, fz)
+	return st.siteOnBearingFor(b, s, max(int64(st.radius[s]), st.config().Survival.Constants.TowerRoom)+failStep(st.defense.failed[s]), lat, fx, fz)
 }
 
-// towerRoom is the nearest to the site a tower or wall is planned. A wave
-// goes for the building nearest it, so a tower drawn close in — on the
-// human's side, or pulled in along a narrow valley — brings the fight to
-// the human's commander; out here the fight stays clear of it.
+// towerRoom is the nearest to the site a tower or wall is planned (stock default kept for unit tests).
 const towerRoom = 640
 
 // failStep is the radial shift after f recent failures: out, in, further
@@ -177,7 +174,8 @@ func (st *state) siteOnBearingFor(b *core.Board, s int, r, lat int64, fx, fz int
 	at := func(r, l int64) (int32, int32) {
 		return clampWorld(int64(st.cx)+dx*r/1000-dz*l/1000, m.WorldW), clampWorld(int64(st.cz)+dz*r/1000+dx*l/1000, m.WorldH)
 	}
-	for ; r >= towerRoom; r -= 64 {
+	tRoom := st.config().Survival.Constants.TowerRoom
+	for ; r >= tRoom; r -= 64 {
 		x, z := at(r, lat)
 		if !st.reachable(x, z) {
 			continue
@@ -367,7 +365,7 @@ const (
 func (st *state) wallSite(b *core.Board, s int, dst [][2]int32) [][2]int32 {
 	m := b.K.Map
 	n := int64(st.defense.wallN[s])
-	r := max(int64(st.radius[s]), towerRoom) + wallAhead + n*64
+	r := max(int64(st.radius[s]), st.config().Survival.Constants.TowerRoom) + wallAhead + n*64
 	fx, fz := max(st.defense.wallFootX, 1), max(st.defense.wallFootZ, 1)
 	bx, bz := max(st.defense.wallBuildX, 1), max(st.defense.wallBuildZ, 1)
 	width := int64(max(fx, fz)) * 16
@@ -418,9 +416,10 @@ func (st *state) wallSite(b *core.Board, s int, dst [][2]int32) [][2]int32 {
 // anti-air towers and unfinished frames cannot yet support a wall segment.
 func (st *state) groundTowers(b *core.Board, s int) int32 {
 	var n int32
+	coverMin := st.config().Survival.Constants.TowerRoom - 160
 	count := func(info *aikit.UnitInfo, x, z int32, built bool) {
 		vx, vz := int64(x-st.cx), int64(z-st.cz)
-		if built && st.tab.of(info).tower && vx*vx+vz*vz >= allyCoverMin*allyCoverMin && sectorOf(vx, vz) == s {
+		if built && st.tab.of(info).tower && vx*vx+vz*vz >= coverMin*coverMin && sectorOf(vx, vz) == s {
 			n++
 		}
 	}

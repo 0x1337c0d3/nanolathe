@@ -2,8 +2,11 @@ package utility
 
 import (
 	"fmt"
-	"sort"
+	"maps"
+	"slices"
 	"strconv"
+
+	"github.com/nanolathe-gg/nanolathe/internal/content"
 )
 
 // Params are the brain's tunable weights. Every field is an integer with a
@@ -160,20 +163,29 @@ func (p *Params) slots() [numParams]*int32 {
 	}
 }
 
-// clampAll clamps every parameter into its documented range.
-func (p *Params) clampAll() {
+func (p *Params) clampSpecs(specs []content.ModernAIParamSpec) {
 	s := p.slots()
 	for i := range Specs {
-		*s[i] = min(max(*s[i], Specs[i].Min), Specs[i].Max)
+		lo, hi := Specs[i].Min, Specs[i].Max
+		if i < len(specs) {
+			lo, hi = specs[i].Min, specs[i].Max
+		}
+		*s[i] = min(max(*s[i], lo), hi)
 	}
 }
 
-// DefaultParams returns the hand-set defaults.
-func DefaultParams() Params {
+// DefaultParamsWithConfig returns the utility parameter defaults from cfg
+// (or the stock defaults when cfg is nil).
+func DefaultParamsWithConfig(cfg *content.ModernAIConfig) Params {
+	cfg = configOrStock(cfg)
 	var p Params
 	s := p.slots()
 	for i := range Specs {
-		*s[i] = Specs[i].Default
+		if i < len(cfg.Utility.Params) {
+			*s[i] = cfg.Utility.Params[i].Default
+		} else {
+			*s[i] = Specs[i].Default
+		}
 	}
 	return p
 }
@@ -186,14 +198,16 @@ var personaKeys = map[string]bool{"async": true, "think": true, "react": true, "
 // clamped into range; an unknown name or a non-integer value is an error so
 // a typo in a search never silently runs the defaults.
 func ParseParams(kv map[string]string) (Params, error) {
-	p := DefaultParams()
+	return ParseParamsWithConfig(nil, kv)
+}
+
+// ParseParamsWithConfig applies overrides over cfg's parameter defaults and
+// clamps into cfg's min..max bounds.
+func ParseParamsWithConfig(cfg *content.ModernAIConfig, kv map[string]string) (Params, error) {
+	cfg = configOrStock(cfg)
+	p := DefaultParamsWithConfig(cfg)
 	s := p.slots()
-	keys := make([]string, 0, len(kv))
-	for k := range kv {
-		keys = append(keys, k)
-	}
-	sort.Strings(keys)
-	for _, k := range keys {
+	for _, k := range slices.Sorted(maps.Keys(kv)) {
 		if personaKeys[k] {
 			continue
 		}
@@ -211,12 +225,15 @@ func ParseParams(kv map[string]string) (Params, error) {
 		if err != nil {
 			return p, fmt.Errorf("utility: parameter %s=%q is not an integer", k, kv[k])
 		}
-		sp := &Specs[idx]
-		if v < int(sp.Min) {
-			v = int(sp.Min)
+		lo, hi := Specs[idx].Min, Specs[idx].Max
+		if idx < len(cfg.Utility.Params) {
+			lo, hi = cfg.Utility.Params[idx].Min, cfg.Utility.Params[idx].Max
 		}
-		if v > int(sp.Max) {
-			v = int(sp.Max)
+		if v < int(lo) {
+			v = int(lo)
+		}
+		if v > int(hi) {
+			v = int(hi)
 		}
 		*s[idx] = int32(v)
 	}

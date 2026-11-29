@@ -364,10 +364,10 @@ func TestReplayRoundTripModernAsyncRetail(t *testing.T) {
 		if m == nil {
 			t.Fatal("slot 1 has no computer")
 		}
-		strategy, economy, production := utility.Policies(utility.DefaultParams())
+		strategy, economy, production := utility.Policies(utility.DefaultParamsWithConfig(nil))
 		persona := aikit.PersonaMed
 		persona.Async = true
-		host := aikit.NewHost(m, core.New("util+tac", strategy, economy, tactics.New(tactics.DefaultParams()), production), persona)
+		host := aikit.NewHost(m, core.New("util+tac", strategy, economy, tactics.New(tactics.DefaultParamsWithConfig(nil)), production), persona)
 		m.Ext = host
 		t.Cleanup(host.Close)
 		if !(aikit.HostPlanner{}).ControlsModernAI(m) {

@@ -23,7 +23,7 @@ func detFixture(n int) (*Army, *core.Board, *aikit.UnitInfo) {
 	u := &aikit.UnitInfo{Index: 0, Role: aikit.RoleMobile | aikit.RoleCombat, Side: "ARM", Value: 100, HP: 500, DPS: 25, Range: 200, Speed: 40, FootX: 2, FootZ: 2}
 	m := &aikit.MapInfo{WorldW: 4096, WorldH: 4096, SectorW: 32, SectorH: 32}
 	k := &aikit.Kit{Table: &aikit.Table{Units: []*aikit.UnitInfo{u}}, Map: m, Side: "ARM", Persona: aikit.PersonaHard}
-	p := tactics.DefaultParams()
+	p := tactics.DefaultParamsWithConfig(nil)
 	p.Raid, p.Harass, p.Probe, p.Tour = false, false, false, false
 	a := &Army{st: &state{ready: true, cx: 2048, cz: 2048, dx: 2048, dz: 2048, outX: 1000}, inner: tactics.New(p)}
 	for i := range a.st.radius {
@@ -453,7 +453,7 @@ func (br *detBudgetBrain) Init(k *aikit.Kit) {
 	for i := range st.radius {
 		st.radius[i], st.mine[i] = 800, true
 	}
-	p := tactics.DefaultParams()
+	p := tactics.DefaultParamsWithConfig(nil)
 	p.Raid, p.Harass, p.Probe, p.Tour = false, false, false, false
 	br.a = &Army{st: st, inner: tactics.New(p)}
 	br.b.K = k

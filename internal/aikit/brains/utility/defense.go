@@ -127,7 +127,7 @@ func (e *Economy) planCandCls(pl *defPlan, b *core.Board, u *aikit.OwnUnit, p *a
 	// spent on it.
 	thr := half(int64(b.Threat.At(x, z)), int64(sp.ThreatHalf))
 	c.x, c.z = x, z
-	w := int64(sp.WDefense) * defWeight
+	w := int64(sp.WDefense) * s.config().Utility.DefensePlan.DefWeight
 	c.score = mul(mul(mul(mul(mul(mul(w, needE), pl.urg[cl]), qv), aff), travel), thr)
 	c.score = mul(c.score, s.towerYield(cl, needE, pl.urg[cl])) // army: towers yield to production (army.go)
 	c.f = [4]int64{needE, qv, aff, travel}

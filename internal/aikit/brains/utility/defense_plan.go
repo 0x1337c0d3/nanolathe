@@ -3,6 +3,7 @@ package utility
 import (
 	"github.com/nanolathe-gg/nanolathe/internal/aikit"
 	"github.com/nanolathe-gg/nanolathe/internal/aikit/core"
+	"github.com/nanolathe-gg/nanolathe/internal/content"
 	"github.com/nanolathe-gg/nanolathe/internal/pool"
 )
 
@@ -18,16 +19,8 @@ const (
 // Plan constants. They are prototype choices for the Modern AI research
 // brain, not retail behavior; README §3 "Defense plan" explains each.
 const (
-	// defZone is the edge of a defense zone (four planning sectors).
-	defZone = 512
 	// defCover: a tower this close to a zone's anchor defends that zone.
 	defCover = 450
-	// defStrategic: weapons reaching this far are strategic guns, not base
-	// defense (long-range plasma cannons, super guns, anti-missile systems).
-	defStrategic = 2000
-	// defAhead is how far in front of a zone's front building a tower
-	// stands, toward the approach.
-	defAhead = 96
 	// defLane is the lateral spacing between towers of one zone, so they
 	// form a line across the approach with walkable gaps between them.
 	defLane = 128
@@ -39,29 +32,6 @@ const (
 	// about three tower widths), defGap this far from other buildings.
 	defSpace = 160
 	defGap   = 96
-	// defBank: unspent budget banks at most this many light towers.
-	defBank = 4
-	// defRefSecs: a tower costing this many seconds of spendable supply is
-	// "normal" — the blend in the tower quality measure (see quality).
-	defRefSecs = 30
-	// The plan's amounts scale with w_defense / defWRef, capped at
-	// defWMax‰; its score weight is defWeight per point of w_defense (the
-	// reactive evaluation uses 10). At the default w_defense (60) that is
-	// three times the documented shares: the pacing measured closest to
-	// human players' at no measurable cost against def_plan=0 (README §3).
-	// A turtle style can double it again; a rush style cuts it to a third.
-	defWRef   = 20
-	defWMax   = 6000
-	defWeight = 30
-	// defTau and defTauAtk are the decay constants (ticks) of the raid
-	// history and of the attack-direction history.
-	defTau    = 5400
-	defTauAtk = 18000
-	// defFresh: an enemy sighting at most this old shows where it is now.
-	defFresh = 150
-	// defLossTopUp: a lost non-defense building funds this permille of its
-	// cost into the defense budget (scaled by w_defense).
-	defLossTopUp = 500
 	// defComBonus is the asset weight (cost-equivalent) the commander adds
 	// to the home zone: a commander kill ends the game.
 	defComBonus = 1500
@@ -107,11 +77,12 @@ type defCommit struct {
 
 // defPlan is the proactive defense plan's state (see defense.go).
 type defPlan struct {
-	ready bool
-	tick  uint32 // tick of the last refresh
-	fresh bool   // a refresh has happened
-	gen   uint32 // refresh generation (zone activity stamp)
-	emit  int    // bumped whenever the plan is finished again (normalizer cache key)
+	config *content.ModernAIConfig
+	ready  bool
+	tick   uint32 // tick of the last refresh
+	fresh  bool   // a refresh has happened
+	gen    uint32 // refresh generation (zone activity stamp)
+	emit   int    // bumped whenever the plan is finished again (normalizer cache key)
 
 	// Static.
 	cls    []uint8        // per definition
@@ -213,7 +184,14 @@ type defPlan struct {
 // AirDPS without any: a flak tower whose only damage is damage-table
 // anti-air has AirDPS and no DPS (aikit computeAntiAir), and is an air
 // defense. Every stock defense has DPS.
-func classify(u *aikit.UnitInfo, si *staticInfo) uint8 {
+func (pl *defPlan) cfg() *content.ModernAIConfig {
+	if pl != nil && pl.config != nil {
+		return pl.config
+	}
+	return configOrStock(nil)
+}
+
+func classifyWith(dp *content.ModernAIDefensePlanConfig, u *aikit.UnitInfo, si *staticInfo) uint8 {
 	fire := int64(u.DPS)
 	if fire == 0 {
 		fire = int64(u.AirDPS)
@@ -221,7 +199,7 @@ func classify(u *aikit.UnitInfo, si *staticInfo) uint8 {
 	if !u.Role.Has(aikit.RoleDefense) || u.Role.Has(aikit.RoleMobile) || fire <= 0 {
 		return dcNone
 	}
-	if u.Range >= defStrategic {
+	if u.Range >= dp.DefStrategic {
 		return dcNone
 	}
 	// Negligible sustained fire for its cost: an anti-missile system's
@@ -243,6 +221,8 @@ func classify(u *aikit.UnitInfo, si *staticInfo) uint8 {
 }
 
 func (pl *defPlan) setup(s *shared, b *core.Board) {
+	pl.config = s.config()
+	dp := &pl.config.Utility.DefensePlan
 	pl.ready = true
 	k := b.K
 	t := k.Table
@@ -251,7 +231,7 @@ func (pl *defPlan) setup(s *shared, b *core.Board) {
 	pl.dual = make([]bool, n)
 	pl.valByDef = make([]int64, n)
 	for i, u := range t.Units {
-		c := classify(u, &s.info[i])
+		c := classifyWith(dp, u, &s.info[i])
 		pl.cls[i] = c
 		if u.Role.Has(aikit.RoleDefense) {
 			pl.defIdx = append(pl.defIdx, int32(i))
@@ -280,8 +260,9 @@ func (pl *defPlan) setup(s *shared, b *core.Board) {
 		pl.sRef = 10000
 	}
 	m := k.Map
-	pl.zw = max32((m.WorldW+defZone-1)/defZone, 1)
-	pl.zh = max32((m.WorldH+defZone-1)/defZone, 1)
+	dz := dp.DefZone
+	pl.zw = max32((m.WorldW+dz-1)/dz, 1)
+	pl.zh = max32((m.WorldH+dz-1)/dz, 1)
 	nz := int(pl.zw * pl.zh)
 	pl.nGrid = int32(nz)
 	if pl.front && s.zones.choke != nil {
@@ -319,7 +300,8 @@ func (pl *defPlan) setup(s *shared, b *core.Board) {
 }
 
 func (pl *defPlan) zoneOf(x, z int32) int32 {
-	zx, zz := x/defZone, z/defZone
+	dz := pl.cfg().Utility.DefensePlan.DefZone
+	zx, zz := x/dz, z/dz
 	if zx < 0 {
 		zx = 0
 	}
@@ -335,11 +317,9 @@ func (pl *defPlan) zoneOf(x, z int32) int32 {
 	return zz*pl.zw + zx
 }
 
-// wScale is w_defense relative to defWRef, permille, capped: the plan's
-// amounts (budget share, floor, anti-air and naval targets) follow it, so a
-// style that raises w_defense builds more, not only sooner.
-func wScale(p *Params) int64 {
-	return clamp(int64(p.WDefense)*1000/defWRef, 0, defWMax)
+func (pl *defPlan) wScale(p *Params) int64 {
+	dp := &pl.cfg().Utility.DefensePlan
+	return clamp(int64(p.WDefense)*1000/dp.DefWRef, 0, dp.DefWMax)
 }
 
 // refresh brings the plan up to date for this think: once per tick the
@@ -382,7 +362,7 @@ func (pl *defPlan) refresh(s *shared, b *core.Board) {
 	pl.sameThink(s, b)
 	pl.finish(s, b)
 	// Unspent budget banks at most defBank light towers.
-	if lim := pl.have[dcGround] + defBank*pl.cBank; pl.budG > lim {
+	if lim := pl.have[dcGround] + pl.cfg().Utility.DefensePlan.DefBank*pl.cBank; pl.budG > lim {
 		pl.budG = lim
 	}
 	pl.auditThink(s, b)
@@ -395,17 +375,19 @@ func (pl *defPlan) decay(dt int64) {
 	if dt <= 0 {
 		return
 	}
+	dp := &pl.cfg().Utility.DefensePlan
+	tau, tauAtk := dp.DefTau, dp.DefTauAtk
 	for i := range pl.heatLoss {
-		pl.heatLoss[i] = pl.heatLoss[i] * defTau / (defTau + dt)
-		pl.heatThr[i] = pl.heatThr[i] * defTau / (defTau + dt)
-		pl.atkX[i] = pl.atkX[i] * defTauAtk / (defTauAtk + dt)
-		pl.atkZ[i] = pl.atkZ[i] * defTauAtk / (defTauAtk + dt)
-		pl.atkW[i] = pl.atkW[i] * defTauAtk / (defTauAtk + dt)
+		pl.heatLoss[i] = pl.heatLoss[i] * tau / (tau + dt)
+		pl.heatThr[i] = pl.heatThr[i] * tau / (tau + dt)
+		pl.atkX[i] = pl.atkX[i] * tauAtk / (tauAtk + dt)
+		pl.atkZ[i] = pl.atkZ[i] * tauAtk / (tauAtk + dt)
+		pl.atkW[i] = pl.atkW[i] * tauAtk / (tauAtk + dt)
 	}
-	pl.airX = pl.airX * defTauAtk / (defTauAtk + dt)
-	pl.airZ = pl.airZ * defTauAtk / (defTauAtk + dt)
-	pl.airW = pl.airW * defTauAtk / (defTauAtk + dt)
-	pl.lossRecent = pl.lossRecent * defTau / (defTau + dt)
+	pl.airX = pl.airX * tauAtk / (tauAtk + dt)
+	pl.airZ = pl.airZ * tauAtk / (tauAtk + dt)
+	pl.airW = pl.airW * tauAtk / (tauAtk + dt)
+	pl.lossRecent = pl.lossRecent * tau / (tau + dt)
 }
 
 // observeFlow walks each own ground unit's move since the last refresh,
@@ -472,14 +454,15 @@ func (pl *defPlan) observeFlow(s *shared, b *core.Board) {
 func (pl *defPlan) flowAt(sec int32) int64 {
 	f := pl.flow[sec]
 	if dt := int64(pl.tick - pl.flowT[sec]); f > 0 && dt > 0 {
-		f = f * defTauFlow / (defTauFlow + dt)
+		tf := pl.cfg().Utility.DefensePlan.DefTauFlow
+		f = f * tf / (tf + dt)
 	}
 	return f
 }
 
 // addFlow credits one crossing of a sector.
 func (pl *defPlan) addFlow(sec int32) {
-	pl.flow[sec] = pl.flowAt(sec) + defCross
+	pl.flow[sec] = pl.flowAt(sec) + pl.cfg().Utility.DefensePlan.DefCross
 	pl.flowT[sec] = pl.tick
 }
 
@@ -490,13 +473,15 @@ func (pl *defPlan) busy(m *aikit.MapInfo, x, z int32, limit int64) bool {
 
 // flowLimit is the flow above which a site near (x, z) is a corridor.
 func (pl *defPlan) flowLimit(m *aikit.MapInfo, x, z int32) int64 {
+	dp := &pl.cfg().Utility.DefensePlan
 	cx, cz := x/aikit.SectorWorld, z/aikit.SectorWorld
+	reach := dp.DefFlowReach
 	var peak int64
-	for sz := cz - defFlowReach; sz <= cz+defFlowReach; sz++ {
+	for sz := cz - reach; sz <= cz+reach; sz++ {
 		if sz < 0 || sz >= m.SectorH {
 			continue
 		}
-		for sx := cx - defFlowReach; sx <= cx+defFlowReach; sx++ {
+		for sx := cx - reach; sx <= cx+reach; sx++ {
 			if sx < 0 || sx >= m.SectorW {
 				continue
 			}
@@ -505,7 +490,7 @@ func (pl *defPlan) flowLimit(m *aikit.MapInfo, x, z int32) int64 {
 			}
 		}
 	}
-	return max64(peak/defFlowShare, defFlowMin)
+	return max64(peak/dp.DefFlowShare, dp.DefFlowMin)
 }
 
 // trackLosses compares the own buildings seen at the last refresh with this
@@ -514,7 +499,8 @@ func (pl *defPlan) flowLimit(m *aikit.MapInfo, x, z int32) int64 {
 // loss, and a non-defense loss tops up the defense budget.
 func (pl *defPlan) trackLosses(s *shared, b *core.Board) {
 	o := b.O
-	w := wScale(&s.p)
+	w := pl.wScale(&s.p)
+	topUp := pl.cfg().Utility.DefensePlan.DefLossTopUp
 	for _, t := range pl.tracked {
 		if i := b.Index(t.h); i >= 0 {
 			u := &o.Own[i]
@@ -538,7 +524,7 @@ func (pl *defPlan) trackLosses(s *shared, b *core.Board) {
 		pl.chokeLoss(s, t.x, t.z, v)
 		if !t.info.Role.Has(aikit.RoleDefense) {
 			pl.lossRecent += v
-			pl.budG += v * defLossTopUp / 1000 * w / 1000
+			pl.budG += v * topUp / 1000 * w / 1000
 		}
 	}
 	pl.spare = pl.spare[:0]
@@ -701,8 +687,9 @@ func (pl *defPlan) addTo(cl uint8, u *aikit.OwnUnit, v int64, built bool) {
 		pl.cntF[cl]++
 		pl.frame[cl] += v
 	}
+	cover := int64(pl.cfg().Utility.DefensePlan.DefCover)
 	for _, z := range pl.active {
-		if aikit.Dist2(u.X, u.Z, pl.zAncX[z], pl.zAncZ[z]) > defCover*defCover {
+		if aikit.Dist2(u.X, u.Z, pl.zAncX[z], pl.zAncZ[z]) > cover*cover {
 			continue
 		}
 		if built {
@@ -744,10 +731,11 @@ func (pl *defPlan) observeEnemy(s *shared, b *core.Board, dt int64) {
 	for _, z := range pl.active {
 		pl.heatThr[z] += int64(b.Threat.At(pl.zAncX[z], pl.zAncZ[z])) * dt
 	}
+	dp := &pl.cfg().Utility.DefensePlan
 	for i := range o.Memory {
 		r := &o.Memory[i]
 		info := r.Info
-		if info.DPS <= 0 || !info.Role.Has(aikit.RoleMobile) || o.Tick-r.LastSeen > defFresh {
+		if info.DPS <= 0 || !info.Role.Has(aikit.RoleMobile) || o.Tick-r.LastSeen > uint32(dp.DefFresh) {
 			continue
 		}
 		w := (info.Strength()/64 + 1) * dt
@@ -759,7 +747,7 @@ func (pl *defPlan) observeEnemy(s *shared, b *core.Board, dt int64) {
 			}
 			continue
 		}
-		zx, zz := r.X/defZone, r.Z/defZone
+		zx, zz := r.X/dp.DefZone, r.Z/dp.DefZone
 		for dz := int32(-1); dz <= 1; dz++ {
 			for dx := int32(-1); dx <= 1; dx++ {
 				nx, nz := zx+dx, zz+dz
@@ -821,12 +809,13 @@ func (pl *defPlan) accrue(s *shared, b *core.Board, dt int64) {
 // production answer it, and towers started under fire die as frames.
 func (pl *defPlan) shareG(s *shared, b *core.Board) int64 {
 	p := &s.p
+	cfg := s.config()
 	t := int64(s.tick)
 	base := 15 + lin(t, 12*1800, 25*1800)*55/one
 	if pl.front {
-		base = frontBase(t)
+		base = frontBaseWith(cfg, t)
 		if s.zones.f2.towers {
-			base = base * timeBoost(t) / one // tower timing (defense_time.go)
+			base = base * timeBoostWith(cfg, t) / one // tower timing (defense_time.go)
 		}
 	}
 	slack := 500 + min64(lin(s.covE, 700, 1200), lin(s.covM, 400, 900))/2
@@ -839,7 +828,7 @@ func (pl *defPlan) shareG(s *shared, b *core.Board) int64 {
 	slack, threat = s.surplusTerms(slack, threat) // army: towers from surplus (army.go)
 	army := armyBalance(s, b)
 	pl.terms = [4]int64{base, slack, threat, army}
-	return base * wScale(p) / one * slack / one * threat / one * army / one
+	return base * pl.wScale(p) / one * slack / one * threat / one * army / one
 }
 
 // armyBalance is the army term of the budget share, permille: down to half
@@ -870,7 +859,7 @@ func (pl *defPlan) floorG(s *shared) int64 {
 	if pl.exposed {
 		n += lin(t, 8*1800, 10*1800)
 	}
-	return pl.cRef[dcGround] * n / one * min64(wScale(&s.p), 1500) / one
+	return pl.cRef[dcGround] * n / one * min64(pl.wScale(&s.p), 1500) / one
 }
 
 // finish totals the defenses with the pending orders, sets each class's
@@ -911,10 +900,10 @@ func (pl *defPlan) finish(s *shared, b *core.Board) {
 			pl.exposed = true
 		}
 	}
-	w := wScale(&s.p)
+	w := pl.wScale(&s.p)
 	t := int64(s.tick)
 	// Ground: the accrued budget, or the opening floor.
-	pl.deficit[dcGround] = min64(max64(pl.budG, pl.floorG(s))-pl.have[dcGround], defBank*pl.cBank)
+	pl.deficit[dcGround] = min64(max64(pl.budG, pl.floorG(s))-pl.have[dcGround], pl.cfg().Utility.DefensePlan.DefBank*pl.cBank)
 	if s.zones.f2.towers && pl.timeCeiling(s) {
 		pl.deficit[dcGround] = min64(pl.deficit[dcGround], 0) // tower timing's ceiling (defense_time.go)
 	}
@@ -1024,9 +1013,10 @@ func (pl *defPlan) priority(s *shared, b *core.Board, z int32, cl uint8) (int64,
 // overlap, as in have).
 func (pl *defPlan) towersAt(zone int32, cl uint8) int32 {
 	var orders int32
+	cover := int64(pl.cfg().Utility.DefensePlan.DefCover)
 	for i := range pl.commits {
 		c := &pl.commits[i]
-		if (c.cls == cl || (c.dual && cl == dcGround)) && aikit.Dist2(c.x, c.z, pl.zAncX[zone], pl.zAncZ[zone]) <= defCover*defCover {
+		if (c.cls == cl || (c.dual && cl == dcGround)) && aikit.Dist2(c.x, c.z, pl.zAncX[zone], pl.zAncZ[zone]) <= cover*cover {
 			orders++
 		}
 	}
@@ -1042,10 +1032,10 @@ func (pl *defPlan) pickZone(s *shared, b *core.Board, cl uint8) {
 	if pl.deficit[cl] <= 0 {
 		return
 	}
-	var tried [timeZones]int32
+	var tried [64]int32
 	tries := 3
 	if s.zones.f2.towers {
-		tries = timeZones // tower timing (defense_time.go)
+		tries = min(int(s.config().Utility.DefenseTime.TimeZones), len(tried)) // tower timing (defense_time.go)
 	}
 	for attempt := 0; attempt < tries; attempt++ {
 		best, bestP, bestU := int32(-1), int64(-1), int64(0)
@@ -1135,9 +1125,10 @@ func (pl *defPlan) site(s *shared, b *core.Board, zone int32, cl uint8) (int32, 
 	if zone >= pl.nGrid {
 		return pl.chokeSite(b, zone)
 	}
+	dp := &s.config().Utility.DefensePlan
 	m := b.K.Map
 	x, z := pl.zAncX[zone], pl.zAncZ[zone]
-	ahead := int64(defAhead)
+	ahead := int64(dp.DefAhead)
 	if pl.front && cl == dcGround {
 		ahead += frontAhead(front(s, b, x, z))
 	}
@@ -1148,12 +1139,14 @@ func (pl *defPlan) site(s *shared, b *core.Board, zone int32, cl uint8) (int32, 
 	}
 	dx, dz := pl.approach(s, x, z, zone, cl)
 	side, row := lateral(pl.towersAt(zone, cl))
+	lane := int64(dp.DefLane)
+	side, row = side/defLane*lane, row/defLane*lane
 	limit := pl.flowLimit(m, x, z)
 	// Candidate offsets (ahead, lateral): the slot, then further out, then
 	// wider to either side — the flanks of a corridor the slot would block.
 	cands := [...][2]int64{{0, 0}, {128, 0}, {256, 0}, {384, 0},
-		{0, 2 * defLane}, {0, -2 * defLane}, {128, 3 * defLane}, {128, -3 * defLane},
-		{0, 4 * defLane}, {0, -4 * defLane}, {256, 5 * defLane}, {256, -5 * defLane}}
+		{0, 2 * lane}, {0, -2 * lane}, {128, 3 * lane}, {128, -3 * lane},
+		{0, 4 * lane}, {0, -4 * lane}, {256, 5 * lane}, {256, -5 * lane}}
 	for _, c := range cands {
 		a := ahead + row + c[0]
 		l := side + c[1]
@@ -1233,17 +1226,21 @@ func (sp *spacing) cell(x, z int32) int32 {
 // tower, framed tower or tower order; defGap from any other own building.
 // Towers never clump into a wall, and every gap they leave is walkable.
 func (pl *defPlan) clear(b *core.Board, x, z int32) bool {
+	dp := &pl.cfg().Utility.DefensePlan
+	facClear := int64(dp.DefFacClear)
+	space := int64(dp.DefSpace)
+	gap := int64(dp.DefGap)
 	o := b.O
 	sp := &pl.spc
 	sp.index(b)
 	for _, i := range sp.facs {
 		f := &o.Own[i]
-		if aikit.Dist2(x, z, f.X, f.Z) < defFacClear*defFacClear {
+		if aikit.Dist2(x, z, f.X, f.Z) < facClear*facClear {
 			return false
 		}
 		hw := f.Info.FootX*8 + 64
 		hz := f.Info.FootZ * 8
-		if x >= f.X-hw && x <= f.X+hw && z >= f.Z-hz && z <= f.Z+hz+defFacExit {
+		if x >= f.X-hw && x <= f.X+hw && z >= f.Z-hz && z <= f.Z+hz+dp.DefFacExit {
 			return false
 		}
 	}
@@ -1256,10 +1253,10 @@ func (pl *defPlan) clear(b *core.Board, x, z int32) bool {
 				f := &o.Own[i]
 				d2 := aikit.Dist2(x, z, f.X, f.Z)
 				if f.Info.Role.Has(aikit.RoleDefense) {
-					if d2 < defSpace*defSpace {
+					if d2 < space*space {
 						return false
 					}
-				} else if d2 < defGap*defGap {
+				} else if d2 < gap*gap {
 					return false
 				}
 			}
@@ -1267,7 +1264,7 @@ func (pl *defPlan) clear(b *core.Board, x, z int32) bool {
 	}
 	for i := range pl.commits {
 		c := &pl.commits[i]
-		if aikit.Dist2(x, z, c.x, c.z) < defSpace*defSpace {
+		if aikit.Dist2(x, z, c.x, c.z) < space*space {
 			return false
 		}
 	}
@@ -1357,9 +1354,9 @@ func quality(s *shared, p *aikit.UnitInfo, cl uint8, vr int64) int64 {
 // blend is vr in quality: defRefSecs of spendable supply.
 func blend(s *shared) int64 {
 	if s.apart(aType) {
-		return aTypeVR // army: the square law among towers (army.go)
+		return s.config().Utility.Army.TypeVR // army: the square law among towers (army.go)
 	}
-	return clamp(s.spendable*defRefSecs/1000, 150, 6000)
+	return clamp(s.spendable*s.config().Utility.DefensePlan.DefRefSecs/1000, 150, 6000)
 }
 
 // varietyOf is half(share of the product among our towers of its class,

@@ -113,34 +113,39 @@ func (s *shared) xFrom() uint32 { return uint32(s.p.ExpandFrom) * 1800 }
 // under the pace part: paceNeed while our finished extractors trail the
 // top tier's curve, 0 (no floor) otherwise.
 func (s *shared) paceFloor() int64 {
-	if !s.xpart(xPace) || s.tick < s.xFrom() || int64(s.mexBuilt)*1000 >= topExtractors.at(ambition(&s.k.Persona), s.tick) {
+	cfg := s.config()
+	if !s.xpart(xPace) || s.tick < s.xFrom() || int64(s.mexBuilt)*1000 >= curveAt(cfg.Utility.TierCurves.Extractors, ambition(&s.k.Persona), s.tick) {
 		return 0
 	}
-	return paceNeed
+	return cfg.Utility.Expand.PaceNeed
 }
 
 // consExpand is the builders part's constructor target (milli), 0 when it
 // does not act.
 func (s *shared) consExpand() int64 {
-	if !s.xpart(xBuilders) || s.tick < s.xFrom() || s.pressure >= 200 || s.armyRatio > xConsRatio {
+	cfg := s.config()
+	xc := &cfg.Utility.Expand
+	gc := &cfg.Utility.Growth
+	if !s.xpart(xBuilders) || s.tick < s.xFrom() || s.pressure >= 200 || s.armyRatio > xc.ConsRatio {
 		return 0
 	}
 	t := int64(s.tick)
-	ratio := consPerMexLo + lin(t, 12*1800, 20*1800)*(consPerMexHi-consPerMexLo)/one
-	ratio = ratio * lin(t, int64(s.xFrom()), int64(s.xFrom())+xConsRamp*1800) / one
-	room := min64(int64(s.freeSafe)*1000/int64(max32(s.p.SpotsPerCon, 1)), xRoomCons*1000)
-	return min64(ratio*int64(s.mexBuilt)+room, topConstructors.at(ambition(&s.k.Persona), s.tick))
+	ratio := gc.ConsPerMexLo + lin(t, 12*1800, 20*1800)*(gc.ConsPerMexHi-gc.ConsPerMexLo)/one
+	ratio = ratio * lin(t, int64(s.xFrom()), int64(s.xFrom())+xc.ConsRamp*1800) / one
+	room := min64(int64(s.freeSafe)*1000/int64(max32(s.p.SpotsPerCon, 1)), xc.RoomCons*1000)
+	return min64(ratio*int64(s.mexBuilt)+room, curveAt(cfg.Utility.TierCurves.Constructors, ambition(&s.k.Persona), s.tick))
 }
 
 // contested reports, under the contest part, a spot on the contested line
 // (territory at least xContestTerr) that our army holds: own strength at
 // least xContestPower and xContestMult times the threat.
 func (s *shared) contested(b *core.Board, x, z int32, terr int64) bool {
-	if !s.xpart(xContest) || terr >= one || terr < xContestTerr {
+	xc := &s.config().Utility.Expand
+	if !s.xpart(xContest) || terr >= one || terr < xc.ContestTerr {
 		return false
 	}
 	own := int64(b.OwnPower.At(x, z))
-	return own >= xContestPower && own >= xContestMult*int64(b.Threat.At(x, z))
+	return own >= xc.ContestPower && own >= xc.ContestMult*int64(b.Threat.At(x, z))
 }
 
 // holdFailed is the hold part's answer to an extractor placement that
@@ -159,9 +164,10 @@ func (e *Economy) holdFailed(b *core.Board, sp int32) {
 			return
 		}
 	}
+	holdR := e.s.config().Utility.Expand.HoldR
 	for i := range b.O.Own {
 		u := &b.O.Own[i]
-		if !u.Info.Role.Has(aikit.RoleMobile) && aikit.Dist2(u.X, u.Z, spot.X, spot.Z) <= xHoldR*xHoldR {
+		if !u.Info.Role.Has(aikit.RoleMobile) && aikit.Dist2(u.X, u.Z, spot.X, spot.Z) <= int64(holdR)*int64(holdR) {
 			return
 		}
 	}
@@ -183,17 +189,18 @@ func (s *shared) spendWeights(b *core.Board) {
 	if !s.xpart(xSpend) || s.tick < s.xFrom() || !s.surplus() {
 		return
 	}
+	xc := &s.config().Utility.Expand
 	n := int64(len(b.Factories)) - int64(s.deadFacs)
 	for _, i := range b.Frames {
 		if b.O.Own[i].Info.Role.Has(aikit.RoleFactory) {
 			n++
 		}
 	}
-	short := s.mInc*1000/xFacIncome - n*1000
+	short := s.mInc*1000/xc.FacIncome - n*1000
 	if short <= 0 {
 		return
 	}
-	f := min64(one+short*xSpendPer/one, xSpendMax)
+	f := min64(one+short*xc.SpendPer/one, xc.SpendMax)
 	p := &s.p
 	p.WFactory = int32(int64(p.WFactory) * f / one)
 	p.WAssist = int32(int64(p.WAssist) * (one + (f-one)/2) / one)

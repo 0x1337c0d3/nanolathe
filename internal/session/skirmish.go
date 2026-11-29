@@ -700,6 +700,11 @@ type SkirmishEntryOptions struct {
 	// (docs/DESIGN_SESSIONS_AI_SAVE.md "Modern AI computer player"). The
 	// zero value configures none.
 	AIOverrides AIOverrides
+	// ModernAI / ModernAIOverridden let admitted matches and replays freeze
+	// their authoritative ModernAIConfig (or stock default when nil and
+	// overridden) onto the prepared catalog regardless of disk edits.
+	ModernAI           *content.ModernAIConfig
+	ModernAIOverridden bool
 	// SimArt is the authored animation table content.CompileSimArt builds
 	// from this entry's VFS and catalog, when the caller already holds one: it
 	// depends only on the files, the feature definitions and the explosion
@@ -808,6 +813,9 @@ func prepareSkirmishInputs(fs vfs.FSOps, cat *content.Catalog, cfg SkirmishConfi
 	if err != nil {
 		return skirmishEntry{}, err
 	}
+	if options.ModernAIOverridden {
+		cat = cat.WithModernAI(options.ModernAI)
+	}
 	// The unit restrictions come first, where mission entry applies its
 	// UseOnlyUnits list, so the Community preparation and the mutators see
 	// the restricted catalog (docs/DESIGN_MODS_MUTATORS.md §15.1, §15.5).
@@ -829,6 +837,7 @@ func prepareSkirmishInputs(fs vfs.FSOps, cat *content.Catalog, cfg SkirmishConfi
 	// admitted unit's program and model (units not yet built included), the
 	// animation table, the map, the AI profile and the extension inputs.
 	request := skirmishSimulationRequest(cat, m, entryFeatures, options)
+	request.ModernAIOverridden = options.ModernAIOverridden
 	preparing := RuleSetForMode(cfg.Gameplay)
 	request.PreparingRuleName, request.PreparingRuleBase = preparing.Name, string(preparing.Base)
 	// The frozen selection records the set beside the mutators; the prepared

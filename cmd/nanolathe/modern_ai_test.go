@@ -9,6 +9,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/nanolathe-gg/nanolathe/internal/ai"
 	"github.com/nanolathe-gg/nanolathe/internal/session"
 	"github.com/nanolathe-gg/nanolathe/internal/settings"
 )
@@ -62,7 +63,7 @@ func TestTheAIFlagWinsOverTheSavedBlock(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "settings.json")
 	t.Setenv(settings.EnvPath, path)
 	saved := settings.Defaults()
-	saved.ModernAI.Players = map[string]settings.AIParams{"3": {"style": "greedy"}}
+	saved.ModernAI.Players = map[string]settings.AIParams{"3": {"style": "greedy", "jitter": "0"}}
 	if err := saved.SaveTo(path); err != nil {
 		t.Fatal(err)
 	}
@@ -72,19 +73,28 @@ func TestTheAIFlagWinsOverTheSavedBlock(t *testing.T) {
 		t.Fatal(err)
 	}
 	got, err := resolveStartupAIOverrides(opts)
-	if err != nil || got != (session.AIOverrides{All: "style=units,w_army=90"}) {
-		t.Fatalf("flag layers %+v (%v)", got, err)
+	var want session.AIOverrides
+	want.Players[2] = "jitter=0,style=greedy"
+	want.CLI = "style=units,w_army=90"
+	if err != nil || got != want {
+		t.Fatalf("flag layers %+v (%v), want %+v", got, err, want)
+	}
+	if merged, err := got.For(2, ai.DifficultyMedium); err != nil || merged != "jitter=0,style=units,w_army=90" {
+		t.Fatalf("merged slot 3 %q (%v), want CLI to override style key-by-key while keeping jitter=0", merged, err)
 	}
 	if _, err := parseFlags([]string{"--ai", "w_amry=90"}, io.Discard); err == nil || !strings.Contains(err.Error(), "logical path --ai w_amry=90") {
 		t.Fatalf("an unknown --ai key parsed: %v", err)
 	}
 
 	got, err = resolveStartupAIOverrides(Options{})
-	if err != nil || got.Players[2] != "style=greedy" || got.All != "" {
+	if err != nil || got.Players[2] != "jitter=0,style=greedy" || got.All != "" || got.CLI != "" {
 		t.Fatalf("saved layers %+v (%v)", got, err)
 	}
 	if got, err := resolveStartupAIOverrides(Options{Headless: true}); err != nil || !got.IsZero() {
 		t.Fatalf("a displayless run read the saved block: %+v (%v)", got, err)
+	}
+	if got, err := resolveStartupAIOverrides(Options{Headless: true, AIArgs: opts.AIArgs}); err != nil || got != (session.AIOverrides{CLI: "style=units,w_army=90"}) {
+		t.Fatalf("displayless run with --ai %+v (%v)", got, err)
 	}
 
 	saved.ModernAI.Players["3"] = settings.AIParams{"style": "rush"}

@@ -78,19 +78,6 @@ type Production struct {
 	buf          []pool.Handle
 }
 
-// maxScouts bounds scouts over a game: a scout that keeps dying is not
-// finding anything new.
-const maxScouts = 3
-
-// constructorIdleStop is the number of idle economy constructors of a
-// product's domain (land or water) at which production stops offering
-// ordinary constructors of that domain; advanced constructors stay on the
-// tech plan. The commander is not one: an idle commander beside one idle
-// constructor must not stop the factory that would give them work. The
-// live economy may still have a project for them next think; until it
-// does, another one only adds to the base crowd that blocks factory pads.
-const constructorIdleStop = 2
-
 func (pr *Production) Init(b *core.Board) {
 	pr.s.setup(b.K)
 	// Core runs production's Init after the strategy's, so the preference
@@ -205,9 +192,6 @@ func (pr *Production) clearPads(b *core.Board, budget int) int {
 	return 1
 }
 
-// firstConsNeed is the least need of a constructor while we have none.
-const firstConsNeed = 2000
-
 // Parts of the play parameter (the play review's fixes).
 const (
 	playReachCons    = 1 << iota // a stranded factory is not the constructor source while one that reaches is on offer
@@ -215,13 +199,6 @@ const (
 	playMexPower                 // an extractor waits for energy coverage while the energy store is below half
 	playAttackIncome             // the launch value's army curve scaled by our income
 	playFramePower               // an energy frame's pending output counts by its build progress
-)
-
-// mexPowerLo and mexPowerHi (permille of energy coverage) are where an
-// extractor's score rises from 0 to full under playMexPower.
-const (
-	mexPowerLo = 400
-	mexPowerHi = 900
 )
 
 // seaOrAirFactory reports a factory whose family is the shipyard or the air
@@ -262,6 +239,7 @@ func (pr *Production) produce(b *core.Board, budget int) {
 	if queued > pending {
 		pending = queued
 	}
+	pc := &s.config().Utility.Production
 	eco := int64(b.Posture.EcoShare)
 	threatened := b.NearHomeThreat > 0
 	ext := sp.Naval != 0 || sp.Air != 0 || sp.Tech != 0
@@ -374,7 +352,7 @@ func (pr *Production) produce(b *core.Board, budget int) {
 				// economy can still use the ones it has. Advanced
 				// constructors are left alone: the tech plan's first one is
 				// wanted even beside idle ordinary builders.
-				if s.idleCons[domainOf(si)] >= constructorIdleStop && !si.advCon {
+				if s.idleCons[domainOf(si)] >= pc.ConstructorIdleStop && !si.advCon {
 					break
 				}
 				drain := max64(int64(q.BuildPower)*s.rMB/1000, 1)
@@ -406,7 +384,7 @@ func (pr *Production) produce(b *core.Board, budget int) {
 					// alone for five minutes (the play review,
 					// README §15). A land factory
 					// keeps its opening (seaOrAirFactory).
-					need = max64(need, firstConsNeed)
+					need = max64(need, pc.FirstConsNeed)
 				}
 				c.kind = pCons
 				c.score = mul(mul(mul(int64(sp.WCons)*10, need), dim), consGate)
@@ -426,7 +404,7 @@ func (pr *Production) produce(b *core.Board, budget int) {
 				}
 			case sp.Air != 0 && q.Role.Has(aikit.RoleScout|aikit.RoleAir) && !q.Role.Has(aikit.RoleCombat):
 				// An air scout sees what land scouts cannot reach.
-				if scoutWait || s.airScouts > 0 || s.minutes < 2 || pr.airScouts >= maxScouts || (b.EnemyKnown && s.minutes >= 10) {
+				if scoutWait || s.airScouts > 0 || s.minutes < 2 || pr.airScouts >= pc.MaxScouts || (b.EnemyKnown && s.minutes >= 10) {
 					break
 				}
 				need := int64(one)
@@ -437,7 +415,7 @@ func (pr *Production) produce(b *core.Board, budget int) {
 				c.score = mul(int64(sp.WScout)*10, need)
 				c.f = [4]int64{need, 0, 0, 0}
 			case q.Role.Has(aikit.RoleScout) && q.Role.Has(aikit.RoleCombat):
-				if scoutWait || s.scouts > 0 || s.minutes < 1 || pr.scouts >= maxScouts || (b.EnemyKnown && s.minutes >= 10) {
+				if scoutWait || s.scouts > 0 || s.minutes < 1 || pr.scouts >= pc.MaxScouts || (b.EnemyKnown && s.minutes >= 10) {
 					// breadth: beyond the scout allowance it is a combat
 					// candidate, up to a share of the factory's combat units.
 					if !s.bpart(bFast) || pr.br.kind[q.Index]&kCombat == 0 || (ext && noArmy) {
@@ -470,7 +448,10 @@ func (pr *Production) produce(b *core.Board, budget int) {
 				c.score, c.f = pr.combatScore(q, bestEff, armyF, gate, facMix)
 			}
 			if c.score > 0 {
-				d.offer(&c)
+				c.score = c.score * q.WeightScale() / 1000
+				if c.score > 0 {
+					d.offer(&c)
+				}
 			}
 		}
 		if brOn && !threatened && !armyFirst {
@@ -485,17 +466,23 @@ func (pr *Production) produce(b *core.Board, budget int) {
 						q = fb.jam
 					}
 					if c := pr.supportCand(b, q, sk, armyF, gate, freach); c.score > 0 {
-						d.offer(&c)
+						c.score = c.score * q.WeightScale() / 1000
+						if c.score > 0 {
+							d.offer(&c)
+						}
 					}
 				}
 			}
 			if s.bpart(bAssist) {
 				if c := pr.assistCand(b, fb.assist, consGate); c.score > 0 {
-					d.offer(&c)
+					c.score = c.score * fb.assist.WeightScale() / 1000
+					if c.score > 0 {
+						d.offer(&c)
+					}
 				}
 			}
 		}
-		if d.n == 0 || d.top[0].score < minScore {
+		if d.n == 0 || d.top[0].score < s.config().Utility.Economy.MinScore {
 			continue
 		}
 		best := &d.top[0]

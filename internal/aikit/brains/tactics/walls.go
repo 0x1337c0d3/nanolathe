@@ -45,12 +45,6 @@ const (
 	wallLinger     = 300  // ticks a squad stays walled once nothing holds it
 )
 
-// heldTicks is how long a squad at a wall must make no progress to count as
-// held: 260 ticks at skill 20 (easy), 130 at 85 (hard).
-func heldTicks(skill int32) uint32 {
-	return uint32(300 - 2*min(max(skill, 0), 100))
-}
-
 // walls runs the squad's wall handling during an engagement. It reports
 // whether the squad is walled (its breakers carry their own orders) and
 // whether it retreated.
@@ -103,21 +97,23 @@ func (a *Army) walls(b *core.Board, s *squad) (walled, retreated bool) {
 			}
 		}
 	}
+	wc := &a.config().Tactics.Walls
 	dF := int32(isqrt(frontD))
 	if n > 0 && nearV*4 >= s.present.value {
-		if s.nearSince == 0 || dF+breachProgress < s.nearD {
+		if s.nearSince == 0 || dF+wc.BreachProgress < s.nearD {
 			s.nearSince, s.nearD = b.Tick, dF // progress starts the clock again
 		}
 	} else {
 		s.nearSince = 0
 	}
-	if s.nearSince != 0 && b.Tick-s.nearSince >= heldTicks(k.Persona.Skill) {
+	ht := uint32(max(wc.HeldTicksBase-wc.HeldTicksSkillCoeff*min(max(k.Persona.Skill, 0), 100), 0))
+	if s.nearSince != 0 && b.Tick-s.nearSince >= ht {
 		if !s.walled {
 			s.walled, s.wallSince, s.wallStr, s.breachLast = true, b.Tick, s.total.strength(), b.Tick
 			a.stats.walled++
 		}
 		s.wallSeen = b.Tick
-	} else if s.walled && !s.wallPiece && b.Tick-s.wallSeen > wallLinger {
+	} else if s.walled && !s.wallPiece && b.Tick-s.wallSeen > uint32(wc.WallLinger) {
 		s.walled = false
 	}
 	if !s.walled {
@@ -125,11 +121,11 @@ func (a *Army) walls(b *core.Board, s *squad) (walled, retreated bool) {
 	}
 	// Bleeding at the wall, or no piece falling: pull back and cool the
 	// target, as an engagement lost.
-	if s.total.strength()*100 < s.wallStr*(100-breachLoss) || b.Tick-s.breachLast > breachGiveUp {
+	if s.total.strength()*100 < s.wallStr*(100-wc.BreachLoss) || b.Tick-s.breachLast > uint32(wc.BreachGiveUp) {
 		s.why = whyWall
 		if s.target >= 0 {
 			z := &a.zones[s.target]
-			z.coolUntil = b.Tick + coolTicks
+			z.coolUntil = b.Tick + uint32(a.config().Tactics.Squad.CoolTicks)
 			z.coolStrength = s.total.strength()
 		}
 		s.walled, s.wallPiece, s.nearSince = false, false, 0
@@ -207,9 +203,11 @@ func (a *Army) breachPiece(b *core.Board, s *squad, hx, hz int32) (int32, int32,
 // it that cannot damage it and stand in enemy fire back behind it, away
 // from the target.
 func (a *Army) breachFire(b *core.Board, s *squad) {
+	wc := &a.config().Tactics.Walls
 	o := b.O
 	a.tmp = a.tmp[:0]
 	a.tmp2 = a.tmp2[:0]
+	hb := int64(wc.HoldBack + wc.HeldNear)
 	for _, list := range [2][]int32{s.members, s.stuck} {
 		for _, i := range list {
 			u := &o.Own[i]
@@ -219,10 +217,10 @@ func (a *Army) breachFire(b *core.Board, s *squad) {
 			}
 			d := aikit.Dist2(u.X, u.Z, s.wallX, s.wallZ)
 			if a.cls(info).wallDPS > 0 {
-				if r := int64(info.Range + breachReach); d <= r*r {
+				if r := int64(info.Range + wc.BreachReach); d <= r*r {
 					a.tmp = append(a.tmp, i)
 				}
-			} else if d <= (holdBack+heldNear)*(holdBack+heldNear) && a.danger.At(u.X, u.Z) > 0 {
+			} else if d <= hb*hb && a.danger.At(u.X, u.Z) > 0 {
 				a.tmp2 = append(a.tmp2, i)
 			}
 		}
@@ -239,8 +237,8 @@ func (a *Army) breachFire(b *core.Board, s *squad) {
 	dx, dz := int64(s.wallX-s.tx), int64(s.wallZ-s.tz)
 	l := max(isqrt(dx*dx+dz*dz), 1)
 	m := b.K.Map
-	hx := min(max(s.wallX+int32(dx*holdBack/l), 0), m.WorldW)
-	hz := min(max(s.wallZ+int32(dz*holdBack/l), 0), m.WorldH)
+	hx := min(max(s.wallX+int32(dx*int64(wc.HoldBack)/l), 0), m.WorldW)
+	hz := min(max(s.wallZ+int32(dz*int64(wc.HoldBack)/l), 0), m.WorldH)
 	a.collect(b, a.tmp2, okHold, hx, hz, 0, 0)
 	if len(a.buf) > 0 && a.spend(true) {
 		b.K.Move(a.buf, hx, hz, false)

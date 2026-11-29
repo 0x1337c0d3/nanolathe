@@ -165,6 +165,7 @@ func domainOf(si *staticInfo) int {
 // per-think economic and enemy model, commitments and the action budget.
 type shared struct {
 	p    Params
+	cfg  *content.ModernAIConfig
 	k    *aikit.Kit
 	init bool
 
@@ -320,7 +321,17 @@ type shared struct {
 	interceptorQueued bool // factory work reserves the strategic defense budget
 }
 
+func (s *shared) config() *content.ModernAIConfig {
+	if s != nil && s.cfg != nil {
+		return s.cfg
+	}
+	return configOrStock(nil)
+}
+
 func (s *shared) setup(k *aikit.Kit) {
+	if s.cfg == nil {
+		s.cfg = configOrStock(nil)
+	}
 	if s.init {
 		return
 	}
@@ -1005,7 +1016,7 @@ func (s *shared) observePlaces(b *core.Board) {
 			}
 		}
 		s.haveWater = best >= 0
-		s.comReach = spotReach(m, hx, hz, comLeashSpots)
+		s.comReach = spotReach(m, hx, hz, int(s.config().Utility.Economy.ComLeashSpots))
 	}
 	// Danger at own buildings and the building nearest the enemy.
 	s.dangerNow = 0

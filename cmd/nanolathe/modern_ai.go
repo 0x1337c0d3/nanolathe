@@ -13,6 +13,7 @@ import (
 	"slices"
 	"strconv"
 
+	"github.com/nanolathe-gg/nanolathe/internal/aikit/brains/utiltac"
 	"github.com/nanolathe-gg/nanolathe/internal/session"
 	"github.com/nanolathe-gg/nanolathe/internal/settings"
 	aikitmod "github.com/nanolathe-gg/nanolathe/mods/aikit"
@@ -31,27 +32,30 @@ func aiParamsError(logical string, err error) error {
 	}, err)
 }
 
-// resolveStartupAIOverrides applies the mutators' precedence (§6.6 of
-// docs/DESIGN_MODS_MUTATORS.md): --ai flags win over the saved block, and
-// set every computer player's parameters; captures, benchmarks and
-// displayless runs never read the block, so they reproduce from their
-// command line. A bad key or value in the block is a start-up error.
+// resolveStartupAIOverrides layers `--ai` flags key-by-key after the saved
+// modernAI block (`All -> Difficulty -> Players -> CLI`); captures, benchmarks
+// and displayless runs ignore the saved block so they reproduce from the
+// command line alone. A bad key or value in the block is a start-up error.
 func resolveStartupAIOverrides(opts Options) (session.AIOverrides, error) {
+	var out session.AIOverrides
+	if !opts.ignoresSavedSelection() {
+		// A file that cannot be read starts from the defaults; the window's own
+		// settings load reports it.
+		stored, _ := settings.Load()
+		path, _ := settings.Path()
+		var err error
+		if out, err = aiOverridesFromSettings(stored.ModernAI, path); err != nil {
+			return session.AIOverrides{}, err
+		}
+	}
 	if len(opts.AIArgs) > 0 {
-		all, err := session.CanonicalAIParams(opts.AIArgs)
+		cli, err := session.CanonicalAIParams(opts.AIArgs)
 		if err != nil {
 			return session.AIOverrides{}, aiParamsError("--ai", err)
 		}
-		return session.AIOverrides{All: all}, nil
+		out.CLI = cli
 	}
-	if opts.ignoresSavedSelection() {
-		return session.AIOverrides{}, nil
-	}
-	// A file that cannot be read starts from the defaults; the window's own
-	// settings load reports it.
-	stored, _ := settings.Load()
-	path, _ := settings.Path()
-	return aiOverridesFromSettings(stored.ModernAI, path)
+	return out, nil
 }
 
 // aiOverridesFromSettings checks and canonicalizes the saved block. Its
@@ -90,7 +94,7 @@ func aiOverridesFromSettings(block settings.ModernAI, path string) (session.AIOv
 // canonically.
 func canonicalAILayer(layer settings.AIParams, path, logical string) (string, error) {
 	where := logical + " in " + path
-	if err := aikitmod.ValidateParams(layer); err != nil {
+	if err := utiltac.ValidateParams(layer); err != nil {
 		return "", aiParamsError(where, err)
 	}
 	text, err := session.CanonicalAIParams(layer)
@@ -108,7 +112,7 @@ func validateRecordedAIOverrides(rec *session.AIControllers) error {
 		return nil
 	}
 	for _, o := range rec.Overrides {
-		if _, err := aikitmod.ValidateParamsText(o.Params); err != nil {
+		if _, err := aikitmod.ValidateParamsTextWithConfig(rec.ModernAI, o.Params); err != nil {
 			return refuseLoad("This game was saved with Modern AI parameters this build does not know (player %d): %v", int(o.Player)+1, err)
 		}
 	}

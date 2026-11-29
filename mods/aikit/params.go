@@ -1,17 +1,30 @@
 package aikit
 
 import (
-	"fmt"
-	"maps"
-	"slices"
-	"strconv"
+	"sync"
 
-	"github.com/nanolathe-gg/nanolathe/internal/aikit/brains/survival"
 	"github.com/nanolathe-gg/nanolathe/internal/aikit/brains/tactics"
 	"github.com/nanolathe-gg/nanolathe/internal/aikit/brains/utility"
+	"github.com/nanolathe-gg/nanolathe/internal/aikit/brains/utiltac"
 	"github.com/nanolathe-gg/nanolathe/internal/aikit/core"
+	"github.com/nanolathe-gg/nanolathe/internal/content"
 	"github.com/nanolathe-gg/nanolathe/internal/session"
 )
+
+var (
+	stockCfgOnce sync.Once
+	stockCfg     *content.ModernAIConfig
+)
+
+func configOrStock(cfg *content.ModernAIConfig) *content.ModernAIConfig {
+	if cfg != nil {
+		return cfg
+	}
+	stockCfgOnce.Do(func() {
+		stockCfg = content.DefaultModernAIConfig()
+	})
+	return stockCfg
+}
 
 // The util+tac brain's parameters: one key vocabulary for the arena's player
 // specs, the settings file's modernAI block, the desktop --ai flag and a
@@ -48,21 +61,29 @@ type UtilTac struct {
 // style and a personality drawn per game with jitter, and every tactics
 // component on, tempered by the personality.
 func NewUtilTac(params map[string]string) (UtilTac, error) {
-	p, err := utility.ParseParams(UtilityParams(params))
+	return NewUtilTacWithConfig(nil, params)
+}
+
+// NewUtilTacWithConfig builds the util+tac brain from cfg and player-spec
+// parameters. Keys no layer defines are ignored; a value a layer rejects is
+// an error.
+func NewUtilTacWithConfig(cfg *content.ModernAIConfig, params map[string]string) (UtilTac, error) {
+	cfg = configOrStock(cfg)
+	p, err := utility.ParseParamsWithConfig(cfg, UtilityParamsWithConfig(cfg, params))
 	if err != nil {
 		return UtilTac{}, err
 	}
-	v, err := utility.VarietyFrom(params)
+	v, err := utility.VarietyFromWithConfig(cfg, params)
 	if err != nil {
 		return UtilTac{}, err
 	}
-	st, ec, pr := utility.Policies(p)
+	st, ec, pr := utility.PoliciesWithConfig(cfg, p)
 	if err := st.SetVariety(v); err != nil {
 		return UtilTac{}, err
 	}
-	tp := tactics.ParamsFrom(params)
+	tp := tactics.ParamsFromWithConfig(cfg, params)
 	tp.Temper = armyTemper{st}
-	army := tactics.New(tp)
+	army := tactics.NewWithConfig(cfg, tp)
 	return UtilTac{Brain: core.New("util+tac", st, ec, army, pr), Strategy: st, Economy: ec, Production: pr, Army: army}, nil
 }
 
@@ -76,146 +97,33 @@ func (t armyTemper) ArmyTemper() tactics.Temper {
 	return tactics.Temper{Engage: a.Engage, RaidPct: a.RaidPct, HarassPct: a.HarassPct}
 }
 
-// UtilityParams keeps the keys the utility layers define.
-func UtilityParams(params map[string]string) map[string]string {
+// UtilityParamsWithConfig keeps the keys cfg's utility parameter specs define.
+func UtilityParamsWithConfig(cfg *content.ModernAIConfig, params map[string]string) map[string]string {
+	cfg = configOrStock(cfg)
 	out := map[string]string{}
-	for i := range utility.Specs {
-		if v, ok := params[utility.Specs[i].Name]; ok {
-			out[utility.Specs[i].Name] = v
+	for i := range cfg.Utility.Params {
+		name := cfg.Utility.Params[i].Name
+		if v, ok := params[name]; ok {
+			out[name] = v
 		}
 	}
 	return out
 }
 
-// varietyKeys are the keys utility.VarietyFrom reads, which validates their
-// values itself: the switches, then the personality's trait keys
-// (utility.TraitKeys).
-var varietyKeys = append([]string{"style", "jitter", "att_curve", "att_share", "att_floor", "att_lag", "att_build", "tower_time", "wide_base", "open_reclaim", "open_reclaim_hi", "open_reclaim_end", "open_army", "open_fam", "open_follow",
-	"personality"}, utility.TraitKeys[:]...)
-
-// wordKeys take a word rather than an integer: a style, a personality, or
-// pv's "main".
-var wordKeys = [...]string{"style", "personality", "pv"}
-
-// tacticsKey is one key tactics.ParamsFrom reads and the values that it
-// acts on. ParamsFrom ignores a value it cannot use, so the strict check
-// names what it accepts: a switch is 0 or 1; a knob is a 32-bit integer of
-// at least min; pv takes "main".
-type tacticsKey struct {
-	name string
-	knob bool
-	min  int64
-}
-
-// tacticsKeys lists them in tactics.Params field order. air and naval are
-// also utility switches (utility.Specs), which check them first.
-var tacticsKeys = [...]tacticsKey{
-	{name: "route"}, {name: "micro"}, {name: "raid"}, {name: "defend"}, {name: "escort"}, {name: "budget"},
-	{name: "air"}, {name: "naval"},
-	{name: "em", knob: true, min: minKnob}, {name: "rm", knob: true, min: minKnob}, {name: "nm", knob: true, min: minKnob},
-	{name: "posture"}, {name: "pv"}, {name: "pagg", knob: true, min: minKnob},
-	{name: "passage"}, {name: "unseen"}, {name: "harass"},
-	{name: "hn", knob: true, min: 1}, {name: "hv", knob: true, min: 0},
-	{name: "probe"}, {name: "tour"},
-	{name: "sm", knob: true, min: 1}, {name: "raidv", knob: true, min: 1},
-	{name: "warn"}, {name: "walls"},
-}
-
-// minKnob is the least signed 32-bit value: the margin and aggression knobs
-// take either sign.
-const minKnob = -1 << 31
-
-// ValidateParams checks a parameter set strictly, for a configuration: every
-// key must be one a util+tac layer reads, and every value one that layer
-// uses as written — a utility parameter an integer inside its documented
-// range (ParseParams would clamp it), a switch 0 or 1. The arena's lenient
-// reading is NewUtilTac's. Keys are checked in order, so the first error is
-// always the same one.
-func ValidateParams(params map[string]string) error {
-	for _, k := range slices.Sorted(maps.Keys(params)) {
-		if err := validateParam(k, params[k]); err != nil {
-			return err
-		}
-	}
-	return nil
-}
-
-func validateParam(key, value string) error {
-	// Every value but a style, a personality or pv's word is an integer,
-	// spelled plainly: "+1" or "01" would read as 1 in one layer and not in
-	// another (a tactics switch is off only for exactly "0").
-	n, err := strconv.ParseInt(value, 10, 32)
-	plain := err == nil && strconv.FormatInt(n, 10) == value
-	if !plain && !slices.Contains(wordKeys[:], key) && knownParam(key) {
-		return fmt.Errorf("aikit: %s=%q: want an integer", key, value)
-	}
-	for i := range utility.Specs {
-		sp := &utility.Specs[i]
-		if sp.Name != key {
-			continue
-		}
-		if n < int64(sp.Min) || n > int64(sp.Max) {
-			return fmt.Errorf("aikit: %s=%q: want an integer in %d..%d (%s)", key, value, sp.Min, sp.Max, sp.Doc)
-		}
-		return nil
-	}
-	if slices.Contains(varietyKeys, key) {
-		_, err := utility.VarietyFrom(map[string]string{key: value})
-		return err
-	}
-	for i := range survival.Specs {
-		if survival.Specs[i].Name == key {
-			_, err := survival.ParamsFrom(map[string]string{key: value})
-			return err
-		}
-	}
-	for i := range tacticsKeys {
-		tk := &tacticsKeys[i]
-		if tk.name != key {
-			continue
-		}
-		switch {
-		case key == "pv":
-			if value != "main" {
-				return fmt.Errorf("aikit: pv=%q: want main (measure the main squad alone)", value)
-			}
-		case tk.knob:
-			if n < tk.min {
-				return fmt.Errorf("aikit: %s=%q: want an integer of at least %d", key, value, tk.min)
-			}
-		default:
-			if n != 0 && n != 1 {
-				return fmt.Errorf("aikit: %s=%q: want 0 or 1", key, value)
-			}
-		}
-		return nil
-	}
-	return fmt.Errorf("aikit: unknown parameter %q (the keys are utility.Specs, the variety switches, the tactics switches and survival.Specs; docs/DESIGN_SESSIONS_AI_SAVE.md \"Modern AI computer player\")", key)
-}
-
-// knownParam reports a key some util+tac layer reads.
-func knownParam(key string) bool {
-	for i := range utility.Specs {
-		if utility.Specs[i].Name == key {
-			return true
-		}
-	}
-	for i := range tacticsKeys {
-		if tacticsKeys[i].name == key {
-			return true
-		}
-	}
-	for i := range survival.Specs {
-		if survival.Specs[i].Name == key {
-			return true
-		}
-	}
-	return slices.Contains(varietyKeys, key)
+// ValidateParamsWithConfig checks a parameter set strictly against cfg.
+func ValidateParamsWithConfig(cfg *content.ModernAIConfig, params map[string]string) error {
+	return utiltac.ValidateParamsWithConfig(cfg, params)
 }
 
 // ValidateParamsText parses canonical or flag text (session.ParseAIParams)
 // and validates it; it returns the pairs as a map.
 func ValidateParamsText(text string) (map[string]string, error) {
+	return ValidateParamsTextWithConfig(nil, text)
+}
+
+// ValidateParamsTextWithConfig parses canonical or flag text and validates it
+// against cfg; it returns the pairs as a map.
+func ValidateParamsTextWithConfig(cfg *content.ModernAIConfig, text string) (map[string]string, error) {
 	pairs, err := session.ParseAIParams(text)
 	if err != nil {
 		return nil, err
@@ -224,7 +132,7 @@ func ValidateParamsText(text string) (map[string]string, error) {
 	for _, p := range pairs {
 		out[p.Key] = p.Value
 	}
-	if err := ValidateParams(out); err != nil {
+	if err := ValidateParamsWithConfig(cfg, out); err != nil {
 		return nil, err
 	}
 	return out, nil

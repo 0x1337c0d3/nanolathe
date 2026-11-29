@@ -85,7 +85,7 @@ func (s *shared) openJobs(o *aikit.Obs) []openJob {
 	}
 	r.ok, r.tick = true, s.tick
 	r.jobs = r.jobs[:0]
-	R := int32(openClearR)
+	R := s.config().Utility.Opening.OpenClearR
 	var x0, z0, x1, z1 int32
 	first := true
 	for i := range o.Features {
@@ -172,10 +172,11 @@ func (s *shared) openJobs(o *aikit.Obs) []openJob {
 }
 
 // recentAt reports whether a pile at (x, z) was sent to lately.
-func (r *openReclaim) recentAt(x, z int32, tick uint32) bool {
+func (r *openReclaim) recentAt(cfgRecentTicks, cfgClearR int32, x, z int32, tick uint32) bool {
+	rr := int64(cfgClearR)
 	for i := range r.recent {
 		c := &r.recent[i]
-		if c.tick != 0 && tick-c.tick < openRecentTicks && aikit.Dist2(c.x, c.z, x, z) <= openClearR*openClearR {
+		if c.tick != 0 && tick-c.tick < uint32(cfgRecentTicks) && aikit.Dist2(c.x, c.z, x, z) <= rr*rr {
 			return true
 		}
 	}
@@ -193,8 +194,9 @@ func (r *openReclaim) sent(x, z int32, tick uint32, metal int64) {
 // evalOpenReclaim offers the builder's best opening Clear.
 func (e *Economy) evalOpenReclaim(b *core.Board, u *aikit.OwnUnit, d *decision) {
 	s := e.s
+	oc := &s.config().Utility.Opening
 	r := &s.open.rec
-	end, full := int64(openReclaimEnd), int64(openReclaimFull)
+	end, full := int64(oc.OpenReclaimEnd), int64(oc.OpenReclaimFull)
 	if r.end > 0 {
 		end, full = int64(r.end)*1800, int64(r.end)*900
 	}
@@ -208,7 +210,7 @@ func (e *Economy) evalOpenReclaim(b *core.Board, u *aikit.OwnUnit, d *decision) 
 	// share it, while a Clear adds metal.
 	var gate int64
 	if s.mCap > 0 && s.mInc < s.mExp {
-		hi := int64(openStallHi)
+		hi := oc.OpenStallHi
 		if r.hi > 0 {
 			hi = int64(r.hi)
 		}
@@ -220,19 +222,19 @@ func (e *Economy) evalOpenReclaim(b *core.Board, u *aikit.OwnUnit, d *decision) 
 	}
 	com := u.Info.Role.Has(aikit.RoleCommander)
 	speed := speedOf(u.Info)
-	best := cand{kind: cClear, spot: -1, spacing: openClearR}
+	best := cand{kind: cClear, spot: -1, spacing: oc.OpenClearR}
 	for _, j := range s.openJobs(b.O) {
 		if com && s.comOff(b, j.x, j.z) {
 			continue
 		}
-		if r.recentAt(j.x, j.z, s.tick) {
+		if r.recentAt(oc.OpenRecentTicks, oc.OpenClearR, j.x, j.z, s.tick) {
 			continue
 		}
 		dist := int64(aikit.Dist(u.X, u.Z, j.x, j.z))
 		// Seconds: the walk there and between the picks, and the work.
 		secs := (dist+int64(j.walk))/speed + int64(j.work)/30
 		rate := int64(j.metal) * 1000 / max64(secs, 1)
-		q := min64(rate*one/openRefRate, openRateCap)
+		q := min64(rate*one/oc.OpenRefRate, oc.OpenRateCap)
 		sc := mul(base, q)
 		if sc <= best.score {
 			continue

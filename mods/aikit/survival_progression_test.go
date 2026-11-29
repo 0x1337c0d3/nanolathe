@@ -27,7 +27,7 @@ func TestSurvivalProgressionDefaultsAndOverrides(t *testing.T) {
 	if p.TechTime != 20 || p.Tech != 0 || p.WCons != 80 || p.WAssist != 30 || p.VRef != 100 {
 		t.Fatalf("configured progression was overridden: %+v", p)
 	}
-	v, err := utility.VarietyFrom(kv)
+	v, err := utility.VarietyFromWithConfig(nil, kv)
 	if err != nil || v.OpenArmy != 0 {
 		t.Fatalf("configured opening was overridden: %+v %v", v, err)
 	}

@@ -29,15 +29,6 @@ import "github.com/nanolathe-gg/nanolathe/internal/aikit/core"
 // own launch rules. posture=0 restores the army that launched on its own prediction
 // alone: every decision below is then skipped and the games are identical.
 
-// defaultAggrSlope is the margin shift per point of aggression away from 50
-// (permille of square-law strength). A slope of 4 measured the same as none
-// against the unshifted army (README, Results → Attack posture), so the
-// shift is off unless pagg= asks for it.
-const defaultAggrSlope = 0
-
-// aggrMaxShift bounds the engage-margin shift (permille).
-const aggrMaxShift = 150
-
 // softMargin is the predicted ratio at which a target counts as clearly
 // undefended: the raid squad's margin.
 const softMargin = raidMargin
@@ -74,7 +65,7 @@ func (a *Army) applyTemper() {
 	if t.RaidPct > 0 && t.RaidPct != 100 {
 		on := a.P.RaidOn
 		if on <= 0 {
-			on = raidOnValue
+			on = a.config().Tactics.Army.RaidOnValue
 		}
 		a.P.RaidOn = max(on*t.RaidPct/100, 1)
 	}
@@ -88,7 +79,7 @@ func (a *Army) softTargetMargin() int64 {
 	if a.P.SoftMargin > 0 {
 		return a.P.SoftMargin
 	}
-	return softMargin
+	return a.config().Tactics.Army.RaidMargin
 }
 
 // offStats counts main-squad offensives for Report and Explain; no decision
@@ -130,11 +121,12 @@ func (a *Army) aggrShift(b *core.Board) int64 {
 	if !a.P.Posture || a.P.AggrSlope == 0 {
 		return 0
 	}
+	maxShift := a.config().Tactics.Army.AggrMaxShift
 	d := (int64(b.Posture.Aggression) - 50) * a.P.AggrSlope
-	if d > aggrMaxShift {
-		d = aggrMaxShift
-	} else if d < -aggrMaxShift {
-		d = -aggrMaxShift
+	if d > maxShift {
+		d = maxShift
+	} else if d < -maxShift {
+		d = -maxShift
 	}
 	return d
 }

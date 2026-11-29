@@ -45,7 +45,7 @@ const (
 // then the harass launch rule's).
 func (a *Army) mayExplore(s *squad) bool {
 	if !s.held {
-		return s.total.value >= exploreValue
+		return s.total.value >= a.config().Tactics.Squad.ExploreValue
 	}
 	return a.P.Probe && a.P.Harass && s.id == sqMain
 }

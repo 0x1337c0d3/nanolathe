@@ -22,10 +22,6 @@ import (
 // do — their effects are all in scripts — so the order is a fixed planning
 // choice, not a judgement of their worth.
 
-// moduleWeight is an upgrade module's base score: a nominal weight of 100,
-// scaled as the economy's weights are (w_factory and the rest, ×10).
-const moduleWeight = 1000
-
 // A built module of ours stands, this think, as one of these.
 const (
 	modFree  uint8 = iota // idle and holding nothing: may make one upgrade
@@ -177,7 +173,7 @@ func (e *Economy) evalModule(b *core.Board, u *aikit.OwnUnit, p *aikit.UnitInfo)
 		return c
 	}
 	aff := e.afford(p)
-	c.score = mul(mul(mul(moduleWeight, aff), travel), thr)
+	c.score = mul(mul(mul(s.config().Utility.Upgrades.ModuleWeight, aff), travel), thr)
 	c.f = [4]int64{int64(need - avail), aff, travel, thr}
 	return c
 }

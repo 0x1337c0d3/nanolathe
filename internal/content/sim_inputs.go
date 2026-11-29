@@ -56,6 +56,9 @@ type SimulationInputRequest struct {
 	// ModernAI is set when a Modern computer player plays: its candidates
 	// read each builder's InstalledProducts, which then join the AI family.
 	ModernAI bool
+	// ModernAIOverridden suppresses checkCatalogCapture for gamedata/modern_ai.lua
+	// when a replay or agreed match config explicitly supplies ModernAI.
+	ModernAIOverridden bool
 }
 
 // SimulationInputs is one battle's frozen simulation content. Its accessors
@@ -317,6 +320,15 @@ func FreezeSimulationInputs(sources *SimulationSources, r SimulationInputRequest
 	if r.ModernAI {
 		f.entries = append(f.entries, installedProductsEntry(r.Catalog))
 	}
+	if r.Catalog != nil && r.Catalog.ModernAI != nil && !r.Catalog.ModernAI.IsStockDefault() {
+		f.entries = append(f.entries, SimulationInput{
+			Family:         SimulationFamilyAI,
+			Presence:       SimulationInputPresent,
+			Key:            "modern/config",
+			SemanticDigest: modernAISemanticDigest(r.Catalog.ModernAI),
+		})
+		f.addProvenance(SimulationFamilyAI, "modern/config", 0, r.Catalog.modernAIDeps...)
+	}
 	community := newSemanticDigest("nanolathe/sim-content/community/1")
 	community.digest(r.CommunityDigest)
 	mutators := newSemanticDigest("nanolathe/sim-content/mutators/1")
@@ -519,6 +531,16 @@ func (f *freezer) checkCatalogCapture(r SimulationInputRequest) error {
 			return reject(scriptPath, fmt.Sprintf("the program unit %q was compiled with", u.UnitName))
 		case usableProgram(captured) && programSemanticDigest(u.Script) != programSemanticDigest(captured):
 			return reject(scriptPath, fmt.Sprintf("the program unit %q was compiled with", u.UnitName))
+		}
+	}
+	if !r.ModernAIOverridden {
+		modernCfg, deps, err := compileModernAIWithDeps(f.view)
+		if err != nil || !modernCfg.Equal(f.cat.ModernAI) {
+			path := modernAILogicalPath
+			if len(deps) > 0 {
+				path = deps[0]
+			}
+			return reject(path, "the Modern AI configuration the catalog carries")
 		}
 	}
 	if strings.TrimSpace(r.MapOTA) == "" {

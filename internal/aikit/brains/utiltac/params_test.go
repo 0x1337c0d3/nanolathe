@@ -104,8 +104,8 @@ func TestTheVocabularyIsWhatTheLayersRead(t *testing.T) {
 		varietySample[k] = "40"
 	}
 	for _, k := range varietyKeys {
-		v, err := utility.VarietyFrom(map[string]string{k: varietySample[k]})
-		if err != nil || v == utility.DefaultVariety() {
+		v, err := utility.VarietyFromWithConfig(nil, map[string]string{k: varietySample[k]})
+		if err != nil || v == utility.DefaultVarietyWithConfig(nil) {
 			t.Fatalf("variety key %s=%s is not read (%v)", k, varietySample[k], err)
 		}
 	}
@@ -117,7 +117,7 @@ func TestTheVocabularyIsWhatTheLayersRead(t *testing.T) {
 		case k.knob:
 			value = "7"
 		}
-		if reflect.DeepEqual(tactics.ParamsFrom(map[string]string{k.name: value}), tactics.DefaultParams()) {
+		if reflect.DeepEqual(tactics.ParamsFrom(map[string]string{k.name: value}), tactics.DefaultParamsWithConfig(nil)) {
 			t.Fatalf("tactics key %s=%s is not read", k.name, value)
 		}
 	}
@@ -125,14 +125,14 @@ func TestTheVocabularyIsWhatTheLayersRead(t *testing.T) {
 	for _, k := range tacticsKeys {
 		listed = append(listed, k.name)
 	}
-	for _, found := range readerKeys(t, "utility", "VarietyFrom", "random") {
+	for _, found := range readerKeys(t, "utility", "VarietyFromWithConfig", "random") {
 		if !slices.Contains(listed, found) {
-			t.Errorf("utility.VarietyFrom reads %q, which ValidateParam does not name", found)
+			t.Errorf("utility.VarietyFromWithConfig reads %q, which ValidateParam does not name", found)
 		}
 	}
-	for _, found := range readerKeys(t, "tactics", "ParamsFrom", "false", "main") {
+	for _, found := range readerKeys(t, "tactics", "ParamsFromWithConfig", "false", "main") {
 		if !slices.Contains(listed, found) {
-			t.Errorf("tactics.ParamsFrom reads %q, which ValidateParam does not name", found)
+			t.Errorf("tactics.ParamsFromWithConfig reads %q, which ValidateParam does not name", found)
 		}
 	}
 }

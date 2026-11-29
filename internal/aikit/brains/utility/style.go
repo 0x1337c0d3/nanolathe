@@ -6,6 +6,7 @@ import (
 
 	"github.com/nanolathe-gg/nanolathe/internal/aikit"
 	"github.com/nanolathe-gg/nanolathe/internal/aikit/core"
+	"github.com/nanolathe-gg/nanolathe/internal/content"
 )
 
 // Variety and ambition. Both are expressed only as perturbations of
@@ -126,17 +127,6 @@ var Styles = [...]Style{
 		lead: leadAll, attLag: 63},
 }
 
-// modalLead is the most likely lead of a style (used without jitter).
-func (st *Style) modalLead() int32 {
-	best := int32(0)
-	for i := range st.lead {
-		if st.lead[i] > st.lead[best] {
-			best = int32(i)
-		}
-	}
-	return best
-}
-
 // ambitionScale: at ambition 0 a parameter is low percent of its value,
 // rising linearly to 100% at ambition 100 (quadratically for quad).
 type ambitionScale struct {
@@ -230,11 +220,17 @@ func buildValue(s *shared, p *Params) int64 {
 // attackValue is this think's launch value before the enemy estimate and
 // the wave jitter. With AttLinear it is the build value, as before the
 // launch followed the tier curve.
+func curveAt(c content.ModernAITierCurve, ambition int32, tick uint32) int64 {
+	return (c.A + c.B*int64(tick)/1800) * int64(ambition) / 100
+}
+
 func (vr *variety) attackValue(s *shared, p *Params) int64 {
 	if vr.v.AttLinear {
 		return buildValue(s, p)
 	}
-	share, floor := int64(waveShare), int64(waveFloor)
+	cfg := s.config()
+	wv := &cfg.Utility.Wave
+	share, floor := int64(wv.WaveShare), int64(wv.WaveFloor)
 	if vr.v.AttShare > 0 {
 		share = int64(vr.v.AttShare)
 	}
@@ -242,41 +238,29 @@ func (vr *variety) attackValue(s *shared, p *Params) int64 {
 		floor = int64(vr.v.AttFloor)
 	}
 	// The personality's aggression moves the launch share (personality.go).
-	share = share * vr.pers.launchPct() / 100
+	share = share * vr.pers.launchPct(cfg) / 100
 	t := int64(s.tick)
-	if !vr.v.AttNoLag {
-		t += int64(Styles[vr.style].attLag) * 30
+	if !vr.v.AttNoLag && vr.style >= 0 && vr.style < len(cfg.Utility.Styles) {
+		t += int64(cfg.Utility.Styles[vr.style].AttLag) * 30
 	}
 	if t < 0 {
 		t = 0
 	}
 	a := int64(ambition(&s.k.Persona))
-	v := (topArmy.a + topArmy.b*t/1800) * a * share / (100 * 100 * 1000)
+	tc := cfg.Utility.TierCurves.Army
+	v := (tc.A + tc.B*t/1800) * a * share / (100 * 100 * 1000)
 	if p.Play&playAttackIncome != 0 {
 		v = v * incomeScale(s) / one
 	}
 	return max64(v, floor)
 }
 
-// incomeScale (permille, attackIncomeLo..1000) is our metal income over
-// the income the human army curve was played on at this minute: the top
-// tier's extractors (topExtractors) at attackSpotIncome each, and the
-// commander's own. The army curve is a clock, so at half income the army
-// never caught the launch value and stood at home all game while the
-// enemy took the middle (the play review, README §15); a richer game keeps
-// the curve as it was.
 func incomeScale(s *shared) int64 {
-	ref := max64(topExtractors.at(100, s.tick), 0)*attackSpotIncome/1000 + 1000
-	return clamp(s.mInc*1000/max64(ref, 1), attackIncomeLo, one)
+	cfg := s.config()
+	wv := &cfg.Utility.Wave
+	ref := max64(curveAt(cfg.Utility.TierCurves.Extractors, 100, s.tick), 0)*wv.AttackSpotIncome/1000 + 1000
+	return clamp(s.mInc*1000/max64(ref, 1), wv.AttackIncomeLo, one)
 }
-
-// attackSpotIncome is metal per second (milli) of a typical extractor, as
-// ARM's mirrors at full income measure it (14 metal/s on 8 extractors and
-// the commander's 1 at minute 10); attackIncomeLo is the least scale.
-const (
-	attackSpotIncome = 1600
-	attackIncomeLo   = 400
-)
 
 // Floors: every persona may own one factory and one extractor, and an army
 // worth 200 before the curve allows more.
@@ -290,23 +274,12 @@ const (
 // expense is banking; the capped plan then spends it on towers and army.
 const bankPercent = 60
 
-// openingTicks bounds the opening lead: after three minutes extractors are
-// never held back for energy.
-const openingTicks = 5400
-
 // openingJitter is the ± percent each named parameter varies per game when
 // jitter is on.
 var openingJitter = [...]perturb{
 	{"fac_time", 25}, {"eco_early", 8}, {"w_cons", 15}, {"w_energy", 10}, {"w_metal", 10},
 	{"v_ref", 30}, {"w_mix", 20}, {"w_defense", 20}, {"eco_ramp", 15},
 }
-
-// Wave jitter: each wave's attack sizing is this percent range of the
-// strategy's value.
-const (
-	waveJitLo = 80
-	waveJitHi = 125
-)
 
 // Variety selects the style and whether the brain jitters, and holds the
 // attack-value switches (attackValue). The zero value of each attack switch
@@ -361,47 +334,42 @@ type Variety struct {
 	Pinned uint16
 }
 
-// DefaultVariety plays the balanced style, jitters and draws a personality
-// around it per game (README §13.15): the drawn styles lost to balanced
-// (expand and tower, the most drawn, took 44% of the points in 40-minute
-// games), so a style is played only when configured (style=<name|random>).
-// Tower timing is off by default: on the integrated tip it still cost
-// points against the same brain without it (README §12.4); tower_time=1
-// turns it on. The early reclaim (at weight openReclaimW) and both
-// early-army parts are on (README §13.13); the first-factory family draw
-// is off: it held the 20-minute gate, but its kbot openings lose about two
-// games in three to the same brain (open_fam=1 turns it on).
-func DefaultVariety() Variety {
-	return Variety{Style: "balanced", Jitter: true, NoTowerTime: true,
-		OpenReclaim: openReclaimW, OpenArmy: armyScouts | armyAfterCons, Personality: persRandom}
+// DefaultVarietyWithConfig returns the default Variety switches from cfg
+// (or the stock defaults when cfg is nil).
+func DefaultVarietyWithConfig(cfg *content.ModernAIConfig) Variety {
+	cfg = configOrStock(cfg)
+	vd := &cfg.Utility.VarietyDefaults
+	return Variety{
+		Style:       vd.Style,
+		Jitter:      vd.Jitter,
+		NoTowerTime: !vd.TowerTime,
+		NoWideBase:  !vd.WideBase,
+		OpenReclaim: vd.OpenReclaim,
+		OpenArmy:    vd.OpenArmy,
+		Personality: vd.Personality,
+	}
 }
 
-// VarietyFrom reads player-spec switches style=<name|random>, jitter=0|1,
-// the attack-value switches att_curve=0|1, att_share=<percent>,
-// att_floor=<value>, att_lag=0|1 and att_build=0|1, the front-rule
-// switches tower_time=0|1 and wide_base=0|1, the opening switches
-// open_reclaim=<weight>, open_reclaim_hi=<permille>,
-// open_reclaim_end=<minutes>, open_army=<parts>, open_fam=0|1 and
-// open_follow=0..2, and the personality personality=<name|random|off> and
-// its traits trait_<name>=-100..100 (TraitKeys) over the default; other
-// keys are ignored.
-func VarietyFrom(kv map[string]string) (Variety, error) {
-	v := DefaultVariety()
+// VarietyFromWithConfig parses variety switches over cfg's variety defaults,
+// styles, and personalities.
+func VarietyFromWithConfig(cfg *content.ModernAIConfig, kv map[string]string) (Variety, error) {
+	cfg = configOrStock(cfg)
+	v := DefaultVarietyWithConfig(cfg)
 	if s, ok := kv["style"]; ok {
-		if s != "random" && styleIndex(s) < 0 {
+		if s != "random" && styleIndexIn(cfg, s) < 0 {
 			return v, fmt.Errorf("utility: unknown style %q", s)
 		}
 		v.Style = s
 	}
 	if s, ok := kv["personality"]; ok {
-		if s == "" || !validPersonality(s) {
+		if s == "" || !validPersonalityIn(cfg, s) {
 			return v, fmt.Errorf("utility: unknown personality %q", s)
 		}
 		v.Personality = s
 	}
 	for i, key := range TraitKeys {
 		if s, ok := kv[key]; ok {
-			t, err := traitFrom(key, s)
+			t, err := traitFromIn(cfg, key, s)
 			if err != nil {
 				return v, err
 			}
@@ -457,9 +425,9 @@ func VarietyFrom(kv map[string]string) (Variety, error) {
 	return v, nil
 }
 
-func styleIndex(name string) int {
-	for i := range Styles {
-		if Styles[i].Name == name {
+func styleIndexIn(cfg *content.ModernAIConfig, name string) int {
+	for i := range cfg.Utility.Styles {
+		if cfg.Utility.Styles[i].Name == name {
 			return i
 		}
 	}
@@ -479,49 +447,60 @@ func paramIndex(name string) int {
 
 // scaleParam multiplies slot i by pct percent (rounded) and clamps it into
 // its documented range.
-func scaleParam(p *Params, i int, pct int64) {
+func scaleParamWithSpecs(p *Params, specs []content.ModernAIParamSpec, i int, pct int64) {
 	if i < 0 {
 		return
 	}
 	s := p.slots()
-	sp := &Specs[i]
-	v := (int64(*s[i])*pct + 50) / 100
-	if v < int64(sp.Min) {
-		v = int64(sp.Min)
+	lo, hi := Specs[i].Min, Specs[i].Max
+	if i < len(specs) {
+		lo, hi = specs[i].Min, specs[i].Max
 	}
-	if v > int64(sp.Max) {
-		v = int64(sp.Max)
+	v := (int64(*s[i])*pct + 50) / 100
+	if v < int64(lo) {
+		v = int64(lo)
+	}
+	if v > int64(hi) {
+		v = int64(hi)
 	}
 	*s[i] = int32(v)
 }
 
-// applyAmbition scales Params by the persona's ambition (1..100; see
-// ambition).
-func applyAmbition(p *Params, amb int32) {
+func applyAmbitionWithConfig(cfg *content.ModernAIConfig, p *Params, amb int32) {
 	if amb >= 100 || amb <= 0 {
 		return
 	}
 	a := int64(amb)
-	for _, m := range ambitionScales {
+	for _, m := range cfg.Utility.AmbitionScales {
 		f := a
-		if m.quad {
+		if m.Quad {
 			f = a * a / 100
 		}
-		pct := int64(m.low) + (100-int64(m.low))*f/100
-		scaleParam(p, paramIndex(m.name), pct)
+		pct := int64(m.Low) + (100-int64(m.Low))*f/100
+		scaleParamWithSpecs(p, cfg.Utility.Params, paramIndex(m.Name), pct)
 	}
 }
 
-// applyStyle scales Params by a style's perturbations.
-func applyStyle(p *Params, st *Style) {
-	for _, m := range st.mods {
-		scaleParam(p, paramIndex(m.name), int64(m.pct))
+func applyStyleWithConfig(cfg *content.ModernAIConfig, p *Params, st *content.ModernAIStyle) {
+	for _, m := range st.Mods {
+		scaleParamWithSpecs(p, cfg.Utility.Params, paramIndex(m.Name), int64(m.Pct))
 	}
+}
+
+func modalLeadFromStyle(st *content.ModernAIStyle) int32 {
+	best := int32(0)
+	for i := range st.Lead {
+		if st.Lead[i] > st.Lead[best] {
+			best = int32(i)
+		}
+	}
+	return best
 }
 
 // variety is the strategy's per-game state for styles, jitter and
 // ambition.
 type variety struct {
+	cfg     *content.ModernAIConfig
 	v       Variety
 	style   int // index into Styles
 	waveJit int64
@@ -567,18 +546,27 @@ const (
 
 var labelNames = [numLabels]string{"pressure", "defend", "opening", "build-up", "expand"}
 
+func (vr *variety) config() *content.ModernAIConfig {
+	if vr != nil && vr.cfg != nil {
+		return vr.cfg
+	}
+	return configOrStock(nil)
+}
+
 // SetVariety selects the style and jitter; it must be called before the
 // brain's first think.
 func (st *Strategy) SetVariety(v Variety) error {
-	if v.Style != "" && v.Style != "random" && styleIndex(v.Style) < 0 {
+	cfg := st.s.config()
+	if v.Style != "" && v.Style != "random" && styleIndexIn(cfg, v.Style) < 0 {
 		return fmt.Errorf("utility: unknown style %q", v.Style)
 	}
-	if !validPersonality(v.Personality) {
+	if !validPersonalityIn(cfg, v.Personality) {
 		return fmt.Errorf("utility: unknown personality %q", v.Personality)
 	}
+	tMax := cfg.Utility.Personalities.TraitMax
 	for i := range v.Traits {
-		if t := v.Traits[i]; v.Pinned&(1<<i) != 0 && (t < -traitMax || t > traitMax) {
-			return fmt.Errorf("utility: %s=%d is not in %d..%d", TraitKeys[i], t, -traitMax, traitMax)
+		if t := v.Traits[i]; v.Pinned&(1<<i) != 0 && (t < -tMax || t > tMax) {
+			return fmt.Errorf("utility: %s=%d is not in %d..%d", TraitKeys[i], t, -tMax, tMax)
 		}
 	}
 	st.vr.v = v
@@ -589,34 +577,42 @@ func (st *Strategy) SetVariety(v Variety) error {
 // ambition, the style (named or drawn), its opening lead and the opening
 // jitter.
 func (vr *variety) begin(k *aikit.Kit, p *Params) {
-	applyAmbition(p, ambition(&k.Persona))
-	vr.style = styleIndex(vr.v.Style)
+	cfg := vr.config()
+	applyAmbitionWithConfig(cfg, p, ambition(&k.Persona))
+	styles := cfg.Utility.Styles
+	vr.style = styleIndexIn(cfg, vr.v.Style)
 	if vr.style < 0 {
-		var w [len(Styles)]int32
-		for i := range Styles {
-			w[i] = Styles[i].Weight
+		var wBuf [32]int32
+		var w []int32
+		if len(styles) <= len(wBuf) {
+			w = wBuf[:len(styles)]
+		} else {
+			w = make([]int32, len(styles))
 		}
-		vr.style = k.Rand.Pick(w[:])
+		for i := range styles {
+			w[i] = styles[i].Weight
+		}
+		vr.style = k.Rand.Pick(w)
 		if vr.style < 0 {
 			vr.style = 0
 		}
 	}
-	st := &Styles[vr.style]
-	applyStyle(p, st)
-	vr.lead = st.modalLead()
+	st := &styles[vr.style]
+	applyStyleWithConfig(cfg, p, st)
+	vr.lead = modalLeadFromStyle(st)
 	vr.waveJit = 100
 	if vr.v.Jitter {
-		if l := k.Rand.Pick(st.lead[:]); l >= 0 {
+		if l := k.Rand.Pick(st.Lead[:]); l >= 0 {
 			vr.lead = int32(l)
 		}
-		for _, m := range openingJitter {
-			j := int64(k.Rand.Range(-m.pct, m.pct))
-			scaleParam(p, paramIndex(m.name), 100+j)
+		for _, m := range cfg.Utility.OpeningJitter {
+			j := int64(k.Rand.Range(-m.Pct, m.Pct))
+			scaleParamWithSpecs(p, cfg.Utility.Params, paramIndex(m.Name), 100+j)
 		}
-		vr.waveJit = int64(k.Rand.Range(waveJitLo, waveJitHi))
+		vr.waveJit = int64(k.Rand.Range(cfg.Utility.Wave.WaveJitLo, cfg.Utility.Wave.WaveJitHi))
 	}
 	// The personality draws after every draw above (personality.go).
-	vr.pers.draw(k, &vr.v, p)
+	vr.pers.drawWithConfig(cfg, k, &vr.v, p)
 	for i := range vr.labels {
 		if vr.style == 0 {
 			vr.labels[i] = labelNames[i]
@@ -638,7 +634,8 @@ func (vr *variety) index(s *shared) {
 		// turning it on leaves those as they were; without jitter the most
 		// likely family is played and nothing is drawn.
 		s.labelFamilies(s.k)
-		if w := styleShares(&Styles[vr.style]); vr.v.Jitter {
+		cfg := s.config()
+		if w := styleSharesFromConfig(cfg, &cfg.Utility.Styles[vr.style]); vr.v.Jitter {
 			s.firstFam = s.drawFamily(s.k, w)
 		} else {
 			s.firstFam = s.modalFamily(s.k, w)
@@ -686,7 +683,10 @@ func (vr *variety) countOf(s *shared, idx []int32) int64 {
 func (vr *variety) limit(b *core.Board, s *shared, pr *Production) {
 	s.metalThink(b) // econ_metal.go
 	p := &s.p
-	if vr.lead > 0 && s.tick < openingTicks && vr.countOf(s, vr.energyIdx) < int64(vr.lead) {
+	cfg := s.config()
+	wv := &cfg.Utility.Wave
+	tc := &cfg.Utility.TierCurves
+	if vr.lead > 0 && int32(s.tick) < wv.OpeningTicks && vr.countOf(s, vr.energyIdx) < int64(vr.lead) {
 		// The opening lead: energy before the first extractors (and before
 		// the factory, which humans place fifth to eighth).
 		p.WMetal, p.WMaker, p.WFactory = 0, 0, 0
@@ -703,11 +703,11 @@ func (vr *variety) limit(b *core.Board, s *shared, pr *Production) {
 		return
 	}
 	t := s.tick
-	if vr.countOf(s, vr.facIdx)*1000 >= max64(topFactories.at(a, t), floorFactories) {
+	if vr.countOf(s, vr.facIdx)*1000 >= max64(curveAt(tc.Factories, a, t), wv.FloorFactories) {
 		p.WFactory = 0
 		vr.capped[0]++
 	}
-	if vr.countOf(s, vr.mexIdx)*1000 >= max64(topExtractors.at(a, t), floorExtractors) {
+	if vr.countOf(s, vr.mexIdx)*1000 >= max64(curveAt(tc.Extractors, a, t), wv.FloorExtractors) {
 		s.capExtractors() // metal: spots near home stay in the plan (econ_metal.go)
 		vr.capped[1]++
 	}
@@ -728,7 +728,7 @@ func (vr *variety) limit(b *core.Board, s *shared, pr *Production) {
 	if queued > s.consPending {
 		n += int64(queued - s.consPending)
 	}
-	if n*1000 >= topConstructors.at(a, t) {
+	if n*1000 >= curveAt(tc.Constructors, a, t) {
 		p.WCons = 0
 		vr.capped[2]++
 	}
@@ -738,7 +738,7 @@ func (vr *variety) limit(b *core.Board, s *shared, pr *Production) {
 		vr.bankTowers(s, a)
 		return
 	}
-	if b.NearHomeThreat == 0 && int64(b.ArmyValue)*1000 >= max64(topArmy.at(a, t), floorArmy) {
+	if b.NearHomeThreat == 0 && int64(b.ArmyValue)*1000 >= max64(curveAt(tc.Army, a, t), wv.FloorArmy) {
 		p.WArmy = 0
 		vr.capped[3]++
 	}
@@ -747,14 +747,16 @@ func (vr *variety) limit(b *core.Board, s *shared, pr *Production) {
 // banking reports whether the metal store banks: at least bankPercent
 // full while income covers expense.
 func (vr *variety) banking(s *shared) bool {
-	return s.mCap > 0 && s.mStock*100 >= s.mCap*bankPercent && s.mInc >= s.mExp
+	bp := int64(s.config().Utility.Wave.BankPercent)
+	return s.mCap > 0 && s.mStock*100 >= s.mCap*bp && s.mInc >= s.mExp
 }
 
 // bankTowers is the banking rule's towers: while the towers are below the
 // tier's defense curve, w_defense is tripled (at least 180) for this think.
 func (vr *variety) bankTowers(s *shared, a int32) {
 	vr.capped[4]++
-	if vr.countOf(s, vr.defIdx)*1000 < topDefenses.at(a, s.tick) {
+	cfg := s.config()
+	if vr.countOf(s, vr.defIdx)*1000 < curveAt(cfg.Utility.TierCurves.Defenses, a, s.tick) {
 		p := &s.p
 		p.WDefense = max32(p.WDefense*3, 180)
 	}
@@ -772,7 +774,8 @@ func (vr *variety) wave(k *aikit.Kit, army, attack int64) int64 {
 		vr.ready = false
 		vr.waves++
 		if vr.v.Jitter {
-			vr.waveJit = int64(k.Rand.Range(waveJitLo, waveJitHi))
+			wv := &vr.config().Utility.Wave
+			vr.waveJit = int64(k.Rand.Range(wv.WaveJitLo, wv.WaveJitHi))
 			target = attack * vr.waveJit / 100
 		}
 	}
@@ -824,8 +827,11 @@ func (vr *variety) watch(b *core.Board, s *shared) {
 // (host-side, after the match).
 func (st *Strategy) Report(add func(name string, value int64)) {
 	vr := &st.vr
+	cfg := st.s.config()
 	add("style", int64(vr.style))
-	add("style_"+Styles[vr.style].Name, 1)
+	if vr.style >= 0 && vr.style < len(cfg.Utility.Styles) {
+		add("style_"+cfg.Utility.Styles[vr.style].Name, 1)
+	}
 	add("ambition", int64(ambition(&st.s.k.Persona)))
 	add("waves", int64(vr.waves))
 	add("first_push_tick", int64(vr.firstPush))
@@ -836,7 +842,7 @@ func (st *Strategy) Report(add func(name string, value int64)) {
 	add("banking", int64(vr.capped[4]))
 	add("open_lead", int64(vr.lead))
 	add("lead_thinks", int64(vr.capped[5]))
-	vr.pers.report(add)
+	vr.pers.reportWithConfig(cfg, add)
 	if s := st.s; s.init {
 		s.reportOpen(add)
 		s.mt.report(add)

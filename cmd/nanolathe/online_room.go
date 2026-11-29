@@ -167,6 +167,10 @@ func onlineFrozenOf(cs *contentSet, r session.MatchConfigRequest) onlineFrozen {
 	for _, d := range p.Directories {
 		dirs[d.From] = d.To
 	}
+	var modernAI *content.ModernAIConfig
+	if r.ModernAI != nil && !r.ModernAI.IsStockDefault() {
+		modernAI = r.ModernAI.Clone()
+	}
 	return onlineFrozen{
 		seeds: [2]uint32{r.SimulationSeed, r.CRTSeed},
 		options: session.SkirmishEntryOptions{
@@ -178,7 +182,8 @@ func onlineFrozenOf(cs *contentSet, r session.MatchConfigRequest) onlineFrozen {
 			UnitRestrictions: append([]session.MatchUnitRestriction(nil), r.UnitRestrictions...),
 			RoomContent:      append([]session.MatchContentEntry(nil), r.RoomContent...),
 			PlayerView:       r.PlayerView, SpectatorView: r.SpectatorView, ReplayView: r.ReplayView, Policies: r.Policies,
-			GeneratedMap: bytes.Clone(r.GeneratedMap)},
+			GeneratedMap: bytes.Clone(r.GeneratedMap),
+			ModernAI:     modernAI},
 	}
 }
 

@@ -98,10 +98,15 @@ type UnitInfo struct {
 
 	Builds []*UnitInfo // products, authored order, filtered by the session's build rules
 
+	// WeightPermille scales candidate scores for this definition (default 1000)
+	// when customWeight is set by ModernAI unit_overrides.
+	WeightPermille int32
+
 	// capSlot is 1 + the definition's index in Table.Capped (and so in
 	// Obs.Capped), 0 when the table does not cap it. Only BuildTable sets
 	// it, so an info a test builds by hand is never capped.
-	capSlot int32
+	capSlot      int32
+	customWeight bool
 	// banned marks an economy producer the content forbids to computer
 	// players; no build list holds it (Table.banForbidden).
 	banned bool
@@ -216,13 +221,6 @@ func BuildTable(cat *content.Catalog, rules construction.Rules) *Table {
 	for _, u := range t.Units {
 		scaleDPSByHint(u, u.Def)
 	}
-	t.computeDepth()
-	for _, u := range t.Units {
-		if u.Cap >= 0 {
-			t.Capped = append(t.Capped, u)
-			u.capSlot = int32(len(t.Capped))
-		}
-	}
 	// Anti-air credited from the damage table is known only now: an armed
 	// aircraft that is mostly anti-air is a fighter, not a bomber — unless
 	// it drops bombs, which makes it a bomber whatever else it carries (the
@@ -230,6 +228,14 @@ func BuildTable(cat *content.Catalog, rules construction.Rules) *Table {
 	for _, u := range t.Units {
 		if u.Role.Has(RoleAir|RoleCombat) && !dropsBombs(u.Def) && u.AirDPS > 0 && u.AirDPS*2 >= u.DPS {
 			u.Role = u.Role&^RoleBomber | RoleFighter
+		}
+	}
+	t.applyModernAIOverrides(cat)
+	t.computeDepth()
+	for _, u := range t.Units {
+		if u.Cap >= 0 {
+			t.Capped = append(t.Capped, u)
+			u.capSlot = int32(len(t.Capped))
 		}
 	}
 	t.snapshotCheckpointBindings(cat, rules)
@@ -449,6 +455,7 @@ func summarize(key string, def *content.UnitDef, commander bool) *UnitInfo {
 		u.Cap = limit
 	}
 	u.Metal = numeric.TruncateFloat32ToLow32(def.BuildCostMetal)
+	u.WeightPermille = 1000
 	u.Energy = numeric.TruncateFloat32ToLow32(def.BuildCostEnergy)
 	u.BuildTime = def.BuildTime
 	u.Value = u.Metal + u.Energy/EnergyPerMetal
@@ -679,6 +686,14 @@ func (t *Table) computeDepth() {
 		}
 		frontier = next
 	}
+}
+
+// WeightScale returns this unit's score weight multiplier in permille (1000 default).
+func (u *UnitInfo) WeightScale() int64 {
+	if u != nil && u.customWeight {
+		return int64(u.WeightPermille)
+	}
+	return 1000
 }
 
 // Buildable reports whether builder can produce p.

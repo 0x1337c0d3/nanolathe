@@ -5,6 +5,7 @@ import (
 	"fmt"
 
 	"github.com/nanolathe-gg/nanolathe/internal/ai"
+	"github.com/nanolathe-gg/nanolathe/internal/content"
 )
 
 // AIControllers is what a save records of the battle's Modern AI controllers
@@ -39,6 +40,10 @@ type AIControllers struct {
 	// every computer player Classic (docs/DESIGN_SESSIONS_AI_SAVE.md
 	// "Modern AI computer player", "Per-player selection").
 	Modern []uint8 `json:"modern,omitempty"`
+	// ModernAI holds the battle's resolved ModernAIConfig when it differs
+	// from the embedded stock default, so restored battles keep their exact
+	// tuning even if disk gamedata/modern_ai.lua later changes.
+	ModernAI *content.ModernAIConfig `json:"modernAI,omitempty"`
 }
 
 // SidecarAIControllers decodes a sidecar's `ai` record; nil when it has
@@ -111,6 +116,9 @@ func RecordAIControllers(s *Session) *AIControllers {
 		if mgr.Controller == ai.ControllerModern {
 			out.Modern = append(out.Modern, uint8(player))
 		}
+	}
+	if out != nil && s.Catalog != nil && s.Catalog.ModernAI != nil && !s.Catalog.ModernAI.IsStockDefault() {
+		out.ModernAI = s.Catalog.ModernAI.Clone()
 	}
 	return out
 }
