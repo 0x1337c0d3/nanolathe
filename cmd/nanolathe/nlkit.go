@@ -51,6 +51,9 @@ type nlKit struct {
 
 	toast     string
 	toastLeft float64
+
+	errScroll    int
+	errMaxScroll int
 }
 
 func newNLKit() *nlKit {

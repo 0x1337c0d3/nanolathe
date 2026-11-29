@@ -190,9 +190,22 @@ func Run(request Request) (Report, error) {
 	view, profile := contentView(fs, request.Content)
 	request.ContentProfile = profile.Name
 
-	for _, required := range []string{"gamedata/moveinfo.tdf", "gamedata/sidedata.tdf"} {
-		if _, err := view.Stat(required); err != nil {
-			return Report{}, diagnostic("required content is missing", required, fs.ProviderIDs(), "a mounted archive or loose file supplying it")
+	for _, required := range []struct {
+		logical    string
+		candidates []string
+	}{
+		{logical: "gamedata/moveinfo.lua or gamedata/moveinfo.tdf", candidates: []string{"gamedata/moveinfo.lua", "gamedata/moveinfo.tdf"}},
+		{logical: "gamedata/sidedata.lua or gamedata/sidedata.tdf", candidates: []string{"gamedata/sidedata.lua", "gamedata/sidedata.tdf"}},
+	} {
+		found := false
+		for _, candidate := range required.candidates {
+			if info, err := view.Stat(candidate); err == nil && !info.IsDir {
+				found = true
+				break
+			}
+		}
+		if !found {
+			return Report{}, diagnostic("required content is missing", required.logical, fs.ProviderIDs(), "a mounted archive or loose file supplying it")
 		}
 	}
 	// The catalog compiles here rather than inside composition because the

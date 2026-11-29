@@ -103,3 +103,28 @@ func TestLocalPackageIsPlainContent(t *testing.T) {
 		t.Fatalf("ResolveProfileDefaults changed the mod: %+v", kept.Metadata)
 	}
 }
+
+func TestInstallLocalAcceptsLuaBaseContentAndPreservesTDFErrorOnMissingBoth(t *testing.T) {
+	base := t.TempDir()
+	writeTree(t, base, map[string]string{
+		"gamedata/moveinfo.lua": `return { { name = "KBOT2" } }`,
+		"gamedata/sidedata.lua": `return { sides = { { name = "ARM" } } }`,
+	})
+	lib := openTestLibrary(t)
+	folder := filepath.Join(t.TempDir(), "LuaPack")
+	writeTree(t, folder, map[string]string{"units/unit.lua": `return { unitname = "UNIT" }`})
+	if _, err := lib.InstallLocal(folder, []string{base}); err != nil {
+		t.Fatalf("InstallLocal against pure-.lua base failed: %v", err)
+	}
+
+	noSidedata := t.TempDir()
+	writeTree(t, noSidedata, map[string]string{"gamedata/moveinfo.lua": `return { { name = "KBOT2" } }`})
+	refused := openTestLibrary(t)
+	_, err := refused.InstallLocal(folder, []string{noSidedata})
+	if err == nil {
+		t.Fatal("expected refusal when both sidedata.lua and sidedata.tdf are missing")
+	}
+	if !strings.Contains(err.Error(), "gamedata/sidedata.tdf") || !strings.Contains(err.Error(), "gamedata/sidedata.lua") {
+		t.Fatalf("missing-both error = %q, want both .lua and .tdf names", err.Error())
+	}
+}

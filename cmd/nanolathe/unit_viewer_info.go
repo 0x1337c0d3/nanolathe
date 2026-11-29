@@ -145,13 +145,13 @@ func unitViewerSplitInfo(s string) (string, string) {
 	return value, unit
 }
 
-// unitViewerStatsRows is the Stats tab. Costs and the mobile statistics reuse
+// unitViewerStatsRowsWithWarnings is the Stats tab. Costs and the mobile statistics reuse
 // the unit-information conversions [07 R-HUD-03 §8]; buildtime is authored
 // work, not seconds [05 "Construction arithmetic"]; ranges stay in world units
 // [02 "Unit record"]. Economy rates are per settlement pass, which runs every
 // thirty ticks, so they are per second at normal speed [05 "Authoritative
 // settlement order"]. Zero and inapplicable rows are omitted.
-func unitViewerStatsRows(def *content.UnitDef, width float64) []unitViewerRow {
+func unitViewerStatsRowsWithWarnings(def *content.UnitDef, width float64, scriptWarnings []string) []unitViewerRow {
 	b := &unitViewerRows{width: width}
 	if def == nil {
 		return nil
@@ -159,6 +159,14 @@ func unitViewerStatsRows(def *content.UnitDef, width float64) []unitViewerRow {
 	b.heading("Overview", "")
 	if d := strings.TrimSpace(def.Description); d != "" {
 		b.wrapped(unitViewerRowText, d, unitViewerBodySize)
+	}
+	if def.Script == nil && len(scriptWarnings) > 0 {
+		b.heading("Script warning", "")
+		for _, w := range scriptWarnings {
+			for _, line := range unitViewerWrapDiagnosticLines(w, screenkit.Style{Size: unitViewerNoteSize}, false, b.width) {
+				b.add(unitViewerRow{Kind: unitViewerRowNote, Label: line})
+			}
+		}
 	}
 	if def.DiscoveryOnly {
 		// The secondary parse never populated the gameplay fields; their

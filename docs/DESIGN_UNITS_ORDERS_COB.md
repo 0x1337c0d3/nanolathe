@@ -1835,6 +1835,27 @@ shade flags alongside its animation state, position and angles. The reader
 restores those flags with positive polarity; serialization has no caller-owned
 scratch argument or replacement flag defaults `[08 R-SAVE-02 §9]`.
 
+**Native BOS authoring and in-engine compilation (`internal/cob/bos`).**
+`internal/cob/bos` provides an integer-deterministic BOS compiler and COB
+decompiler with zero `float64` arithmetic or non-deterministic map iteration:
+- *Preprocessing (`#define`, `#undef`, `#ifdef`, `#ifndef`, `#if`, `#elif`,
+  `#else`, `#endif`, `#include`).* Macros and angle/linear unit expressions
+  (`<deg>`, `[dist]`) evaluate with fixed-point integer scaling. Missing
+  `"sfxtype.h"` or `"exptype.h"` includes fall back to embedded virtual headers
+  derived from `research/formats/cob.md` when not shadowed by the mounted VFS.
+- *VFS `.bos` vs `.cob` precedence and dependency tracking.* `ResolveUnitScript`
+  prefers `.bos` over `.cob` on `"directory"` providers (preserving hot-reload of
+  edited scripts) and prefers `.cob` over `.bos` on `"hpi"` providers (keeping
+  retail archive bytecode precedence). `LoadUnitScript` compiles `.bos` directly
+  to canonical COB v4 bytes parsed through `cob.Load`, recording `#include`
+  dependencies in `ScriptLoadResult.Includes`.
+- *Strict 3.1 guard.* `BindStrict` refuses uncompiled `.bos` definitions unless a
+  `.cob` binary is bound, keeping Strict 3.1 on precompiled retail scripts.
+- *Structured diagnostics (`*bos.Error`).* Parse, preprocess, and codegen
+  failures carry the logical path, providers searched (falling back to
+  `ProviderIDs()` on include lookups), 1-based line and column, and offending
+  source line without misreporting broken `.bos` sources as missing scripts.
+
 ### 2.4 `internal/model`
 
 `Piece` is one compiled 3DO object: name, parent, children, the authored parent

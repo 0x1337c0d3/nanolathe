@@ -66,7 +66,7 @@ func applyCommandLineSides(cfg *session.SkirmishConfig, cs *contentSet, choices 
 	}
 	sides, err := content.CompileSides(cs.fs)
 	if err != nil {
-		return fmt.Errorf("nanolathe: skirmish sides did not compile: logical path gamedata/sidedata.tdf, providers searched [sides], expected the mounted content's side table: %w", err)
+		return fmt.Errorf("nanolathe: skirmish sides did not compile: logical path %s, providers searched [sides], expected the mounted content's side table: %w", sidedataLogicalPath(cs.fs, err), err)
 	}
 	for row, choice := range choices {
 		ordinal, ok := sideOrdinal(sides, choice)

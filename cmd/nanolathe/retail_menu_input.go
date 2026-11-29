@@ -36,6 +36,14 @@ func (g *gameShell) menuInput(cl *client.Client) {
 	if g.openUnitViewerPreview(in) {
 		return
 	}
+	if g.modsPanelActive() && p.EditorIndex() < 0 && in.Kbd != nil {
+		if (in.Kbd.KeyHeld(input.KeyCtrl) && in.Kbd.KeyDown(input.KeyR) && !in.Kbd.HasShift() && !in.Kbd.KeyHeld(input.KeyAlt)) ||
+			(in.Kbd.KeyDown(input.KeyF5) && !in.Kbd.KeyHeld(input.KeyAlt) && !in.Kbd.HasShift() && !in.Kbd.KeyHeld(input.KeyCtrl)) {
+			in.DiscardTokens(in.PendingTokens())
+			g.triggerModsScreenReload()
+			return
+		}
+	}
 	// The Place Starts window takes every event while it is open.
 	if g.startPlacer != nil && g.frontend.Mode == modeMenuSkirmish {
 		g.serviceStartPlacer(in)
@@ -251,7 +259,11 @@ func (g *gameShell) modalInput(cl *client.Client) {
 		if gad, ok := modalGadget(m, result.FiredIndex); ok {
 			g.frontend.Panels.CloseModal()
 			if !g.finishReplayDeleteConfirmation(m, gad.Name) {
+				wasMapConfirm := pendingMapRemoval != nil && pendingMapRemoval.panel == m
 				g.finishMapRemovalConfirmation(m, gad.Name)
+				if !wasMapConfirm && len(g.retailMessageQueue) > 0 {
+					g.advanceRetailMessageQueue()
+				}
 			}
 		}
 	}

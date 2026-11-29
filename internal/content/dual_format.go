@@ -161,6 +161,10 @@ type luaSectionEntry struct {
 	isArray bool
 }
 
+func luaTableContext(fs vfs.FSOps, tbl *luadata.Table, err error, logicalPath string) error {
+	return luadata.WithContext(fs, luadata.WithTableSource(err, tbl), logicalPath)
+}
+
 // namedLuaSections unpacks a collection of named definition sections from a
 // Lua root table, supporting `{ NAME = { ... } }`, `{ <wrapperKey> = { ... } }`,
 // and ordered array `{ { key = "NAME", ... }, ... }` forms in insertion order.
@@ -192,7 +196,7 @@ func namedLuaSections(fs vfs.FSOps, tbl *luadata.Table, logicalPath, wrapperKey 
 		}
 		sub, ok := e.Value.AsTable()
 		if !ok {
-			return nil, luadata.WithContext(fs, &luadata.Error{
+			return nil, luaTableContext(fs, tbl, &luadata.Error{
 				Kind:        luadata.ErrType,
 				LogicalPath: logicalPath,
 				Line:        e.Line,
@@ -209,7 +213,7 @@ func namedLuaSections(fs vfs.FSOps, tbl *luadata.Table, logicalPath, wrapperKey 
 				name, ok = luaString(sub, "section", "")
 			}
 			if !ok {
-				return nil, luadata.WithContext(fs, &luadata.Error{
+				return nil, luaTableContext(fs, tbl, &luadata.Error{
 					Kind:        luadata.ErrType,
 					LogicalPath: logicalPath,
 					Line:        e.Line,
@@ -219,7 +223,7 @@ func namedLuaSections(fs vfs.FSOps, tbl *luadata.Table, logicalPath, wrapperKey 
 			}
 			out = append(out, luaSectionEntry{name: name, table: sub, isArray: true})
 		default:
-			return nil, luadata.WithContext(fs, &luadata.Error{
+			return nil, luaTableContext(fs, tbl, &luadata.Error{
 				Kind:        luadata.ErrType,
 				LogicalPath: logicalPath,
 				Line:        e.Line,

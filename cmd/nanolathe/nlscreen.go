@@ -102,6 +102,10 @@ type nlScreen struct {
 	addonScroll       nlScrollList // the Add-ons card's rows
 	catalogScroll     nlScrollList // the Get more mods dialog's rows
 	dialog            string
+	errorTitle        string
+	errorMessage      string
+	errorScroll       int
+	errorMaxScroll    int
 	pendingV          int
 	resolutionModes   []retailDisplayMode
 	resolutionNative  retailDisplayMode
@@ -256,6 +260,9 @@ func (s *nlScreen) warm(g *gameShell) {
 // the old content.
 func (s *nlScreen) releasePreview(wait bool) {
 	s.art.pauseLoader()
+	if wait {
+		s.stats.wait()
+	}
 	p := s.preview
 	if p == nil {
 		return
@@ -556,7 +563,11 @@ func (s *nlScreen) apply() {
 			// The reload mounts the drafted add-ons and saves them (§5.7).
 			request.addons = &addons
 		}
-		s.reload = &nlReload{request: request, name: name, draft: s.draft, touched: s.touched, presets: s.pendingPresets}
+		rl := &nlReload{request: request, name: name, draft: s.draft, touched: s.touched, presets: s.pendingPresets}
+		rl.request.onComplete = func(_ *gameShell, err error) {
+			rl.err = err
+		}
+		s.reload = rl
 		s.releasePreview(true)
 		g.playMenuCue("BigButton")
 		return
@@ -681,10 +692,11 @@ func (s *nlScreen) Update() {
 		dt = min(0.1, now.Sub(s.lastInput).Seconds())
 	}
 	s.lastInput = now
-	s.updateInput(screenkit.ReadInput(), dt)
+	shortcut := ebiten.IsKeyPressed(ebiten.KeyControl) || ebiten.IsKeyPressed(ebiten.KeyMeta)
+	s.updateInputWithShortcut(screenkit.ReadInput(), dt, shortcut)
 }
 
-func (s *nlScreen) updateInput(in screenkit.Input, dt float64) {
+func (s *nlScreen) updateInputWithShortcut(in screenkit.Input, dt float64, shortcut bool) {
 	if in.Pressed || !in.Down {
 		s.contentDragging = false
 		s.addonScroll.dragging, s.catalogScroll.dragging = false, false
@@ -740,6 +752,26 @@ func (s *nlScreen) updateInput(in screenkit.Input, dt float64) {
 		}
 		return
 	}
+	if s.dialog == "error" {
+		if in.KeyPressed(ebiten.KeyEscape) || (in.KeyPressed(ebiten.KeyEnter) && !ebiten.IsKeyPressed(ebiten.KeyAlt)) {
+			s.dialog, s.errorMessage, s.errorScroll = "", "", 0
+			return
+		}
+		switch {
+		case in.KeyPressed(ebiten.KeyArrowUp):
+			s.errorScroll = max(0, s.errorScroll-1)
+		case in.KeyPressed(ebiten.KeyArrowDown):
+			s.errorScroll = min(s.errorMaxScroll, s.errorScroll+1)
+		case in.KeyPressed(ebiten.KeyPageUp):
+			s.errorScroll = max(0, s.errorScroll-5)
+		case in.KeyPressed(ebiten.KeyPageDown):
+			s.errorScroll = min(s.errorMaxScroll, s.errorScroll+5)
+		}
+		if in.WheelY != 0 {
+			s.errorScroll = max(0, min(s.errorMaxScroll, s.errorScroll-int(in.WheelY)))
+		}
+		return
+	}
 	if s.dialog != "" {
 		if in.KeyPressed(ebiten.KeyEscape) {
 			s.dialog = ""
@@ -750,6 +782,10 @@ func (s *nlScreen) updateInput(in screenkit.Input, dt float64) {
 		return
 	}
 	if page.key == "controls" && s.updateControls(in) {
+		return
+	}
+	if s.capture.id == "" && ((shortcut && in.KeyPressed(ebiten.KeyR)) || in.KeyPressed(ebiten.KeyF5)) {
+		s.triggerContentReload()
 		return
 	}
 	if page.key == "controls" && in.WheelY != 0 && s.ctlTable.Contains(in.X, in.Y) {
@@ -1011,6 +1047,8 @@ func (s *nlScreen) Draw(screen *ebiten.Image) {
 		s.drawCatalog(screen)
 	case "remove":
 		s.drawRemoveConfirm(screen)
+	case "error":
+		s.drawErrorDialog(screen)
 	default:
 		s.drawDialog(screen)
 	}
@@ -1866,6 +1904,8 @@ func (s *nlScreen) drawHero(screen *ebiten.Image, page nlPage, card *nlCard, idx
 	}
 	if card.kind == nlContent {
 		s.button(screen, "get-mods", screenkit.Rect{X: cx, Y: y - 4*u, W: 200 * u, H: 36 * u}, "Get more mods", false, false, s.openCatalog)
+		canReload, _ := s.shell().canReloadContent()
+		s.settingButton(screen, "reload-content", screenkit.Rect{X: cx + 212*u, Y: y - 4*u, W: 200 * u, H: 36 * u}, "Reload Content", !canReload, s.triggerContentReload)
 	}
 	if card.compare != nil {
 		if _, ok := card.compare(&s.draft, v); ok {
@@ -2972,6 +3012,79 @@ type nlReload struct {
 	presets   []json.RawMessage
 	shown     bool // the loading plate has been drawn
 	requested bool // the window loop has the request
+	err       error
+}
+
+func (s *nlScreen) showErrorDialog(title, message string) {
+	s.dialog = "error"
+	s.errorTitle = title
+	s.errorMessage = message
+	s.errorScroll = 0
+	s.errorMaxScroll = 0
+}
+
+func (s *nlScreen) drawErrorDialog(screen *ebiten.Image) {
+	u := s.u()
+	screenkit.Fill(screen, screenkit.Rect{W: s.w(), H: s.h()}, color.RGBA{0, 0, 0, 165})
+	s.hits.Add(screenkit.Region{ID: "nl-error-block", Rect: screenkit.Rect{W: s.w(), H: s.h()}})
+	w := min(780*u, max(320*u, s.w()-80*u))
+	st := screenkit.Style{Size: 13.5 * u, Top: nlBody, Verbatim: true}
+	lines := wrapDiagnosticLines(s.errorMessage, func(str string) float64 { return s.fonts.Body.Measure(str, st) }, w-64*u)
+	lineStep := 13.5 * u * 1.65
+	headerH := 82 * u
+	footerH := 76 * u
+	maxH := max(200*u, s.h()-64*u)
+	maxVisible := max(3, int((maxH-headerH-footerH)/lineStep))
+	visible := min(len(lines), maxVisible)
+	s.errorMaxScroll = max(0, len(lines)-visible)
+	s.errorScroll = max(0, min(s.errorScroll, s.errorMaxScroll))
+	h := max(200*u, headerH+float64(visible)*lineStep+footerH)
+	r := screenkit.Rect{X: s.w()/2 - w/2, Y: s.h()/2 - h/2, W: w, H: h}
+	s.well(screen, r, 1)
+	s.fonts.Display.Draw(screen, s.errorTitle, r.X+32*u, r.Y+52*u, screenkit.Style{Size: 22 * u, Tracking: 0.04, Top: nlAmber, Upper: true})
+	y := r.Y + headerH + 13.5*u
+	for _, line := range lines[s.errorScroll : s.errorScroll+visible] {
+		s.fonts.Body.Draw(screen, line, r.X+32*u, y, st)
+		y += lineStep
+	}
+	if s.errorMaxScroll > 0 {
+		hint := fmt.Sprintf("Lines %d-%d of %d (Up/Down or wheel to scroll)", s.errorScroll+1, s.errorScroll+visible, len(lines))
+		s.fonts.Body.Draw(screen, hint, r.X+32*u, r.Y+h-38*u, screenkit.Style{Size: 11 * u, Top: nlDim, Verbatim: true})
+	}
+	bw := 160 * u
+	s.button(screen, "nl-error-ok", screenkit.Rect{X: r.X + w - 32*u - bw, Y: r.Y + h - 64*u, W: bw, H: 42 * u}, "OK", true, false, func() {
+		s.dialog, s.errorMessage, s.errorScroll = "", "", 0
+	})
+}
+
+func (s *nlScreen) triggerContentReload() {
+	if s == nil || s.reload != nil || s.capture.id != "" || s.dialog != "" {
+		return
+	}
+	g := s.shell()
+	if ok, reason := g.canReloadContent(); !ok {
+		s.showErrorDialog("Content Reload Unavailable", reason)
+		return
+	}
+	name := "Total Annihilation"
+	if g.cs != nil && g.cs.mod != nil {
+		name = g.cs.mod.Name
+	} else if g.cs != nil && g.cs.manualRoots {
+		name = "Custom content"
+	}
+	rl := &nlReload{
+		request: contentReloadRequest{
+			selector:   g.cs.modSelector(),
+			reloadSame: true,
+		},
+		name: name,
+	}
+	rl.request.onComplete = func(_ *gameShell, err error) {
+		rl.err = err
+	}
+	s.reload = rl
+	s.releasePreview(true)
+	g.playMenuCue("BigButton")
 }
 
 // updateReload drives a content switch: once the plate is on screen it
@@ -2991,6 +3104,10 @@ func (s *nlScreen) updateReload() {
 		g := s.shell()
 		if g != s.bound {
 			s.bindShell(g)
+			if r.request.reloadSame {
+				s.toast, s.toastLeft = "Content reloaded", 2.5
+				return
+			}
 			if len(r.touched) > 0 || len(r.presets) > 0 || r.draft.controls != 0 {
 				s.applyDraft(g, r.draft, r.touched, r.presets)
 				s.draft = s.freshDraft(g)
@@ -3000,11 +3117,19 @@ func (s *nlScreen) updateReload() {
 			return
 		}
 		s.bindShell(g)
+		if r.err != nil {
+			title := "Mod Switch Failed"
+			if r.request.reloadSame {
+				title = "Content Reload Failed"
+			}
+			s.showErrorDialog(title, formatDiagnostic(r.err))
+			return
+		}
 		notice := "The switch failed"
 		if g.cs != nil && g.cs.modNotice != "" {
 			notice = g.cs.modNotice
 		}
-		s.toast, s.toastLeft = notice, 4
+		s.showErrorDialog("Content Switch Failed", notice)
 	}
 }
 

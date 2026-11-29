@@ -104,7 +104,7 @@ func CompileDownloadMenus(fs vfs.FSOps, units map[string]*UnitDef) ([]DownloadMe
 				} else {
 					tbl, isTbl := mEntry.Value.AsTable()
 					if !isTbl {
-						return nil, luadata.WithContext(fs, &luadata.Error{
+						return nil, luaTableContext(fs, root, &luadata.Error{
 							Kind:        luadata.ErrType,
 							LogicalPath: entry.Path,
 							Line:        mEntry.Line,
@@ -121,7 +121,7 @@ func CompileDownloadMenus(fs vfs.FSOps, units map[string]*UnitDef) ([]DownloadMe
 				for itemOrder, e := range menusTbl.IPairs() {
 					itemTbl, isTbl := e.Value.AsTable()
 					if !isTbl {
-						return nil, luadata.WithContext(fs, &luadata.Error{
+						return nil, luaTableContext(fs, menusTbl, &luadata.Error{
 							Kind:        luadata.ErrType,
 							LogicalPath: entry.Path,
 							Line:        e.Line,

@@ -1,6 +1,10 @@
 package content
 
 import (
+	"errors"
+	"fmt"
+	"strings"
+
 	"github.com/nanolathe-gg/nanolathe/internal/cob"
 	"github.com/nanolathe-gg/nanolathe/internal/cob/bos"
 	"github.com/nanolathe-gg/nanolathe/vfs"
@@ -123,12 +127,35 @@ func fillUnitRecordScripts(fs vfs.FSOps, records []*UnitDef) []string {
 		}
 		u.Script = nil
 		u.ScriptProvenance = res.prov
-		if !res.found || res.err != nil || res.prog == nil || len(res.prog.Code) == 0 {
+		if !res.found {
 			warning := unitScriptMissingError(fs, res.prov.LogicalPath).Error()
 			if res.err != nil {
 				warning += ": " + res.err.Error()
 			}
 			warnings = append(warnings, warning)
+			continue
+		}
+		if res.err != nil {
+			// A found .bos script that failed compilation/preprocessing must
+			// surface its provenance/line/snippet error without mislabeling it
+			// as "unit script missing". Legacy .cob load failures preserve the
+			// existing unitScriptMissingError prefix expected by retail tests.
+			var bosErr *bos.Error
+			if errors.As(res.err, &bosErr) {
+				warnings = append(warnings, res.err.Error())
+				continue
+			}
+			if strings.HasSuffix(strings.ToLower(res.prov.LogicalPath), ".bos") {
+				providers := searchedProviderIDs(fs, res.prov.LogicalPath)
+				warnings = append(warnings, fmt.Sprintf("nanolathe: unit script compile failed: logical path %s, providers searched [%s]: %v",
+					res.prov.LogicalPath, strings.Join(providers, ", "), res.err))
+				continue
+			}
+			warnings = append(warnings, unitScriptMissingError(fs, res.prov.LogicalPath).Error()+": "+res.err.Error())
+			continue
+		}
+		if res.prog == nil || len(res.prog.Code) == 0 {
+			warnings = append(warnings, unitScriptMissingError(fs, res.prov.LogicalPath).Error())
 			continue
 		}
 		u.Script = res.prog

@@ -119,6 +119,14 @@ allocating presentation geometry or sorting a second time.
 | `LoadPCX`, `PCX` | The run-length image used by the front end | `[fmt pcx]` `[02 §7]` |
 | `LoadWAV`, `LoadAudio`, `WAV` | PCM metadata for canonical RIFF/WAVE and the legacy container, sample bytes left in the VFS | `[fmt wav]` `[02 §7]` |
 | `zrb.New`, `Decoder.Next`, `Decoder.DecodeAudio` | Smacker 2 movie frames, palette history, static and dynamic Huffman trees, PCM/DPCM soundtrack; bounded state and explicit unsupported-codec rejection | `[fmt zrb]` |
+| `luadata.Eval`, `luadata.EvalFS`, `luadata.Table`, `luadata.Limits` | Sandboxed deterministic Lua 5.4 data/config evaluator: ordered `*luadata.Table` preserving insertion order for `pairs()`, explicit `float64(...)` rounding barriers, `internal/sim/numeric`-backed `math.{sin,cos,tan,atan,acos}`, sandboxed `require` over `vfs.FSOps`, and structured `*luadata.Error` diagnostics | Nanolathe native data |
+
+`formats/luadata` omits `io`, `os`, `debug`, `loadfile`, wall-clock access, and
+random state. `luadata.DefaultLimits()` sets `MaxBytes = 16 MiB`,
+`MaxSteps = 8M`, `MaxAllocCells = 1M`, and `MaxCallDepth = 256`; `require("<mod>")`
+normalizes `"."` to `"/"`, reads `<mod>.lua` through `vfs.FSOps`, detects cycles
+via the active loading stack, and charges cumulative module bytes against the
+same `MaxBytes` budget.
 
 `formats/zrb` retains encoded movie bytes and one indexed image. `Next` returns
 reusable palette/image/audio buffers; callers copy any data they retain beyond
@@ -148,31 +156,35 @@ load-time options — the table limits it enforces and an observer for the
 loading screen — and the zero value makes it exactly `Compile` `[07 §4]`.
 
 The compile is two-stage `[02 §5]`. Stage 1 discovers and parses each family
-into typed records; stage 2 links cross-references. FBI records retain the
+into typed records; stage 2 links cross-references. Every major authored text
+family supports dual-format `.lua` discovery alongside legacy
+`.fbi`/`.tdf`/`.txt` via `dual_format.go` (`selectDualEntries` /
+`resolveDualFile`), and unit scripts compile `.bos` directly alongside `.cob`
+(`ResolveUnitScript` / `LoadUnitScript`). FBI records retain the
 retail sort permutation, including its deterministic equal-name ordering. The order of work inside the compile follows the
 executable's own `[02 R-CAT-01 §5]`:
 
-1. weapons (`weapons/*.tdf`), retaining the same-ID duplicate diagnostics;
-2. units (`units/*.fbi`), then the category registry compiled from their
+1. weapons (`weapons/*.lua` / `weapons/*.tdf`), retaining the same-ID duplicate diagnostics;
+2. units (`units/*.lua` / `units/*.fbi`), supporting `unit { ... }`, `unitname` fallback to `id`, optional inline `canbuild = { ... }`, `<Language>` overrides, and the category registry compiled from their
    category and target strings `[02 R-P0-03]`;
-3. features (`features/<group>/*.tdf`, recursive), with successor links
+3. features (`features/**/*.lua` / `features/<group>/*.tdf`, recursive), with successor links
    resolved inside the family;
-4. movement classes (`gamedata/moveinfo.tdf`), then the footprint fields
+4. movement classes (`gamedata/moveinfo.lua` / `gamedata/moveinfo.tdf`), then the footprint fields
    applied to unit definitions before any placement consumer sees one;
-5. sides (`gamedata/sidedata.tdf`), sounds (`gamedata/sound.tdf` and the
-   aliases in `gamedata/allsound.tdf`), map headers (`maps/*.ota` paired with
-   `maps/*.tnt`), AI profiles (`ai/*.txt`);
+5. sides (`gamedata/sidedata.lua` / `gamedata/sidedata.tdf`), sounds (`gamedata/sound.lua` / `gamedata/sound.tdf` and the
+   aliases in `gamedata/allsound.lua` / `gamedata/allsound.tdf`), map headers (`maps/*.ota` paired with
+   `maps/*.tnt`), AI profiles (`ai/*.lua` / `ai/*.txt`), and `gamedata/modern_ai.lua` overlay onto embedded defaults;
 6. battle tables (`gamedata/los.tdf`, `gamedata/meteor.tdf`) and the authored
    sight shapes `[03 §3.2]`;
 7. link: unit weapon slots resolve against the finished weapon table; build
-   menus compile from the side data; the model catalog is sorted and per-unit
+   menus compile from the side data and unit `canbuild` lists; the model catalog is sorted and per-unit
    model tops and page-count probes are filled `[02 R-CAT-01 §5]`
-   `[02 R-CAT-01 §7]`; generated download pages compile and apply, and the
+   `[02 R-CAT-01 §7]`; generated download pages (`download/*.lua` / `download/*.tdf`) compile and apply, and the
    downloadable enforcement walks their records' first products there — never
-   the build menus' button names `[02 R-CAT-01 §8]`; unit scripts are
-   resolved;
+   the build menus' button names `[02 R-CAT-01 §8]`; unit scripts (`scripts/<unit>.bos` or `.cob`) are
+   resolved and compiled to canonical COB v4 bytes with `#include` dependencies recorded;
 8. the manifest hash is taken from the VFS and `Catalog.Hash` is computed over
-   canonical bytes.
+   canonical bytes (including `ModernAI` only when it differs from stock defaults).
 
 | Type | What it is |
 |---|---|
@@ -455,10 +467,23 @@ still determines same-ID replacement and the point where a missing `UNITINFO`
 ends unit parsing `[02 R-CONTENT-02]` `[02 R-CAT-01 §4]`.
 
 The VFS winner is retained throughout discovery (SC24): loose FBI winners are
-parsed before the archive gate drops them; loose weapon winners are skipped
-before parsing. A shadowed archive is never substituted. Unit files require
-`UNITINFO`; there is no first-section fallback. An absent `UNITINFO` ends the
-stage, leaving later enumerated files unparsed `[02 R-CAT-01 §4]`.
+parsed before the archive gate drops them; loose weapon TDF winners are skipped
+before parsing. Native `.lua` winners (`units/*.lua`, `weapons/*.lua`, etc.)
+bypass `SC24`'s archive-only gate and are admitted from loose directory mounts as
+well as archives. Across all data families, higher VFS `(Priority, MountOrder)`
+wins regardless of format; at equal `(Priority, MountOrder)`, `.lua` wins over
+legacy `.fbi`/`.tdf`/`.txt` (`dual_format.go`; unit scripts follow their own
+mount-type rule in `DESIGN_UNITS_ORDERS_COB`). A shadowed archive is never
+substituted. Unit `.fbi` files require `UNITINFO`; there is no first-section
+fallback. An absent `UNITINFO` ends the stage, leaving later enumerated files
+unparsed `[02 R-CAT-01 §4]`.
+
+Canonical simulation-input manifests (`sim_inputs.go`) freeze `.lua` AI
+profiles (and their `require` dependencies), `.bos` scripts (and their
+`#include` header dependencies), and non-stock `ModernAIConfig` entries while
+omitting stock-default `ModernAIConfig` to preserve retail `Catalog.Hash` locks.
+`online_content.go` permits `.lua` and `.bos` inside mounted mods while keeping
+base loose files excluded online (`NoLoose: true`).
 
 **C2 — weapon identity.** The `ID` key is read **first**, as an integer with
 default −1, and selects the record; the section name becomes the catalog name
@@ -715,8 +740,22 @@ nanolathe: <what failed>: logical path <path>, providers searched [<a>, <b>], ex
 
 `requiredContentError` and `unitScriptMissingError` in `internal/content` build
 it; the provider list comes from `FS.Sources` when the overlay offers it and
-from a single `Stat` otherwise, and each entry is a `ProviderID` — never a
-host path (C13). Mount-time observations that do not stop the mount — a
+from `Stat` or `ProviderIDs()` otherwise (forwarded through `layoutFS` and
+`recordingFS`), and each entry is a `ProviderID` — never a host path (C13).
+Lua evaluation/schema errors (`*luadata.Error`) and BOS script compile errors
+(`*bos.Error`) carry the same portable provenance alongside `logical path`,
+`line:column`, and the offending source `snippet`:
+
+```
+nanolathe: <what>: logical path <path>, providers searched [<providers>], expected <expected> (<line>:<col>): <msg> | <snippet>
+```
+
+A found `.bos` script that fails preprocessing or compilation surfaces its
+`*bos.Error` provenance and line snippet directly in `Catalog.Warnings` without
+being mislabeled as `"unit script missing"`. On desktop UI surfaces (`nlScreen`,
+Unit Viewer, and retail message modals), full diagnostics are wrapped and
+scrollable/paginated rather than stripped to a one-line summary; startup and
+headless CLI paths print the full diagnostic to standard error. Mount-time observations that do not stop the mount — a
 suppressed duplicate mount and an archive discovery
 rejected (C5) — are collected on `FS.Notes()` for the caller to surface.
 Nothing in this area logs from inside a tick; the compile happens before the
@@ -768,6 +807,31 @@ not repeat its providers. Unit limits reflect the feature-resolved menu
 selection or the active battle's limit, including Strict restore behavior.
 
 ## 5. Divergences
+
+**Lua data formats and dual-format precedence** (Nanolathe native authoring
+format). Alongside intact retail `.fbi`/`.tdf`/`.txt`/`.cob` loading (all
+strict/retail fingerprint locks and `SC24` loose-file exclusions on legacy
+`.fbi`/`.tdf` stay unchanged), Nanolathe natively loads plain-text `.lua`
+definitions across all eight catalog families plus `gamedata/modern_ai.lua` and
+`factions/<id>/*.lua`:
+
+| Family | Logical path(s) | Top-level shape / notes |
+|---|---|---|
+| Units | `units/*.lua` | `unit { ... }` (or returned table); `unitname` defaults to `id`; inline `canbuild = { ... }`; `<Language>name`/`<Language>description`; loose `.lua` admitted |
+| Weapons | `weapons/*.lua`, `factions/<id>/{weapons,damage}.lua` | `namedLuaSections` (`{ NAME = {...} }`, `weapons = {...}`, or ordered `{ { key = "NAME", ... } }`); `ID` read first (default `-1`); nested `damage = { default = 0, ... }` |
+| Features | `features/**/*.lua` | Recursive discovery; `namedLuaSections` (`features` wrapper); preserves `nodrawundergray` overrides, `featurereclamate`, and successor linking |
+| Movement | `gamedata/moveinfo.lua`, `factions/<id>/moveinfo.lua` | `classes = { { Name = "...", ... } }` or top-level array; preserves 8-key read order and clamps |
+| Sides & Build Menus | `gamedata/sidedata.lua`, `factions/<id>/sidedata.lua` | `baseheight`, `sides` array or `SIDE0..N`, mandatory `font` + 30 `anchors`, `canbuild = { BUILDER = { ... } }` |
+| Sounds & Aliases | `gamedata/sound.lua`, `factions/<id>/sound.lua`, `gamedata/allsound.lua` | `categories` wrapper/map/array (`SoundCategoryOrder`); `aliases` wrapper/array/map up to 255 (`AliasOrder`) |
+| Download Menus | `download/*.lua`, `factions/<id>/download.lua` | `menus` wrapper or array of `{ builder/unitmenu, unit/unitname, menu/page, button }`; preserves `downloadable=1` check |
+| Classic AI Profiles | `ai/*.lua` | `{ any/easy/medium/hard = { weights = ..., limits = ... } }` or `{ directives = { ... } }`, fallback `ai/default.lua` |
+| Modern AI Tuning | `gamedata/modern_ai.lua` | `schema_version = 1`; partial overlay on embedded defaults (`personas`, `utility`, `tactics`, `survival`, `unit_overrides`); `require("...")` supported |
+
+Table keys accept ASCII-folded and `snake_case` aliases (`lookupLuaField`). For
+migrating legacy `.fbi`/`.tdf`/`.txt`/`.cob` content trees offline, the
+companion converter CLI (`cmd/nanolathe-convert` / `tools/convert-content` with
+`--root`, `--out`, `--only`, and `--verify`) exports pretty-printed `.lua` and
+`.bos` overlays and checks parity against the source catalog.
 
 **Downloaded community maps** (user-authorized 2026-10-05) live in a separate
 map library. Ordinary desktop mounts put its installed map/feature roots

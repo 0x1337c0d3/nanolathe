@@ -2,6 +2,7 @@ package bos
 
 import (
 	"bytes"
+	"errors"
 	"fmt"
 	"slices"
 	"strings"
@@ -784,5 +785,28 @@ func TestPopNRoundTripAllCountsAndStackedValues(t *testing.T) {
 				t.Fatalf("round-trip Code mismatch for cnt=%d:\ngot:  %v\nwant: %v\nsrc:\n%s", cnt, recomp.Code, prog.Code, bosSrc)
 			}
 		})
+	}
+}
+
+type providerOnlyFS struct{ *memFS }
+
+func (p providerOnlyFS) ProviderIDs() []string { return []string{"dev-dir", "base-hpi"} }
+
+func TestMissingIncludeDiagnosticIncludesProviderIDsFallback(t *testing.T) {
+	fs := providerOnlyFS{newMemFS()}
+	src := "piece base;\n#include \"missing_hdr.h\"\nCreate() { return 0; }\n"
+	_, _, err := Compile([]byte(src), "scripts/inc_missing.bos", fs)
+	if err == nil {
+		t.Fatal("expected error for missing include")
+	}
+	var bosErr *Error
+	if !errors.As(err, &bosErr) {
+		t.Fatalf("expected *bos.Error, got %T (%v)", err, err)
+	}
+	text := bosErr.Error()
+	for _, want := range []string{"scripts/inc_missing.bos", "providers searched [dev-dir, base-hpi]", "2:", "missing_hdr.h"} {
+		if !strings.Contains(text, want) {
+			t.Fatalf("bos error %q missing %q", text, want)
+		}
 	}
 }

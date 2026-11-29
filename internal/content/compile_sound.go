@@ -298,7 +298,7 @@ func compileLuaSoundCategoriesTable(fs vfs.FSOps, root *luadata.Table, logicalPa
 		}
 		tbl, isTbl := entry.Value.AsTable()
 		if !isTbl {
-			return nil, luadata.WithContext(fs, &luadata.Error{
+			return nil, luaTableContext(fs, root, &luadata.Error{
 				Kind:        luadata.ErrType,
 				LogicalPath: logicalPath,
 				Line:        entry.Line,
@@ -315,7 +315,7 @@ func compileLuaSoundCategoriesTable(fs vfs.FSOps, root *luadata.Table, logicalPa
 		}
 		catTbl, isTbl := e.Value.AsTable()
 		if !isTbl {
-			return nil, luadata.WithContext(fs, &luadata.Error{
+			return nil, luaTableContext(fs, catsTbl, &luadata.Error{
 				Kind:        luadata.ErrType,
 				LogicalPath: logicalPath,
 				Line:        e.Line,
@@ -519,7 +519,7 @@ func compileSoundAliasesOrdered(fs vfs.FSOps) (map[string]*SoundAlias, []*SoundA
 			}
 			tbl, isTbl := entry.Value.AsTable()
 			if !isTbl {
-				return nil, nil, luadata.WithContext(fs, &luadata.Error{
+				return nil, nil, luaTableContext(fs, root, &luadata.Error{
 					Kind:        luadata.ErrType,
 					LogicalPath: chosenPath,
 					Line:        entry.Line,
@@ -542,7 +542,7 @@ func compileSoundAliasesOrdered(fs vfs.FSOps) (map[string]*SoundAlias, []*SoundA
 			case luadata.KindInt:
 				itemTbl, isTbl := e.Value.AsTable()
 				if !isTbl {
-					return nil, nil, luadata.WithContext(fs, &luadata.Error{
+					return nil, nil, luaTableContext(fs, aliasesTbl, &luadata.Error{
 						Kind:        luadata.ErrType,
 						LogicalPath: chosenPath,
 						Line:        e.Line,

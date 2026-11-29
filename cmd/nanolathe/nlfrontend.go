@@ -258,6 +258,10 @@ func (f *nlFrontend) showError(msg string) {
 		return
 	}
 	f.errMessage = msg
+	if f.kit != nil {
+		f.kit.errScroll = 0
+		f.kit.errMaxScroll = 0
+	}
 }
 
 func (f *nlFrontend) hideImmediate() {
@@ -435,6 +439,21 @@ func (f *nlFrontend) Update() {
 	if f.errMessage != "" {
 		if in.KeyPressed(ebiten.KeyEscape) || (in.KeyPressed(ebiten.KeyEnter) && !ebiten.IsKeyPressed(ebiten.KeyAlt)) {
 			f.errMessage = ""
+			f.kit.errScroll = 0
+			return
+		}
+		switch {
+		case in.KeyPressed(ebiten.KeyArrowUp):
+			f.kit.errScroll = max(0, f.kit.errScroll-1)
+		case in.KeyPressed(ebiten.KeyArrowDown):
+			f.kit.errScroll = min(f.kit.errMaxScroll, f.kit.errScroll+1)
+		case in.KeyPressed(ebiten.KeyPageUp):
+			f.kit.errScroll = max(0, f.kit.errScroll-5)
+		case in.KeyPressed(ebiten.KeyPageDown):
+			f.kit.errScroll = min(f.kit.errMaxScroll, f.kit.errScroll+5)
+		}
+		if in.WheelY != 0 {
+			f.kit.errScroll = max(0, min(f.kit.errMaxScroll, f.kit.errScroll-int(in.WheelY)))
 		}
 		return
 	}

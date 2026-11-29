@@ -173,15 +173,55 @@ func (e *savedModFallbackError) Error() string {
 
 func (e *savedModFallbackError) Unwrap() []error { return []error{e.err, e.cause} }
 
+// formatDiagnostic returns the full structured error text for modals and
+// overlays without stripping provenance, line:column, or source snippets.
+func formatDiagnostic(err error) string {
+	if err == nil {
+		return ""
+	}
+	return err.Error()
+}
+
 // noticeReason shortens a diagnostic to the failure and the logical path it
-// names, for a one-line notice; the full diagnostic goes to standard error.
+// names, for a one-line notice; the full diagnostic goes to standard error
+// and diagnostic modals.
 func noticeReason(err error) string {
+	if err == nil {
+		return ""
+	}
 	text := strings.TrimPrefix(err.Error(), "nanolathe: ")
 	if what, rest, ok := strings.Cut(text, ": logical path "); ok {
 		logical, _, _ := strings.Cut(rest, ", providers searched")
 		return what + " (" + logical + ")"
 	}
 	return text
+}
+
+// canReloadContent reports whether an in-process content reload is allowed:
+// offline menus or the Unit Viewer only (never during an active battle,
+// online session/lobby, battle load, replay playback, or archive download).
+// Custom --root stacks (manualRoots) ARE eligible so local modders can
+// hot-reload edited .lua and .bos files in place.
+func (g *gameShell) canReloadContent() (bool, string) {
+	if g == nil || g.cs == nil || g.frontend == nil {
+		return false, "no mounted content"
+	}
+	if g.battle != nil {
+		return false, "cannot reload content during an active battle"
+	}
+	if g.online != nil {
+		return false, "cannot reload content while an online screen or lobby is active"
+	}
+	if g.frontend.Mode == modeLoading {
+		return false, "cannot reload content while loading a battle"
+	}
+	if g.opts.Replay != "" {
+		return false, "cannot reload content during replay playback"
+	}
+	if modDownload.view().running || mapDownload.view().running {
+		return false, "wait for active downloads to finish before reloading content"
+	}
+	return true, ""
 }
 
 // modSelectorFor names the running mod for a restart or a remount.
@@ -510,6 +550,11 @@ type contentReloadRequest struct {
 	// resumes on the new shell (DESIGN_MULTIPLAYER §16.6.2). Its mutators
 	// stay the player's own: the room's apply only to its battle.
 	online *onlineRoom
+	// reloadSame reloads the currently mounted roots, mod, config and add-ons
+	// in place (including --root stacks), without changing saved mod/settings
+	// or closing the caller screen.
+	reloadSame bool
+	onComplete func(newShell *gameShell, err error)
 }
 
 // pendingContentReload is the switch a screen asked for. The window loop
@@ -539,9 +584,18 @@ func (h *shellHost) step(delta float64, cl *client.Client) {
 func (h *shellHost) reload(request contentReloadRequest, cl *client.Client) {
 	started := time.Now()
 	old := h.shell
+	label := "mod switch failed"
+	noticePrefix := "Mod switch failed: "
+	if request.reloadSame {
+		label = "content reload failed"
+		noticePrefix = "Content reload failed: "
+	}
 	fail := func(err error) {
-		fmt.Fprintf(os.Stderr, "nanolathe: mod switch failed: %v\n", err)
-		notice := "Mod switch failed: " + noticeReason(err)
+		fmt.Fprintf(os.Stderr, "nanolathe: %s: %v\n", label, err)
+		if request.onComplete != nil {
+			request.onComplete(old, err)
+		}
+		notice := noticePrefix + noticeReason(err)
 		if request.online != nil && old.online != nil {
 			old.onlineIdleStatus("This game's mod could not be loaded: " + noticeReason(err))
 			return
@@ -549,6 +603,12 @@ func (h *shellHost) reload(request contentReloadRequest, cl *client.Client) {
 		if modsUI != nil {
 			modsUI.notice = notice
 			old.refreshModsPanel()
+			if request.onComplete == nil {
+				reportRetailMessageError(old.showRetailMessage(formatDiagnostic(err)))
+			}
+			return
+		}
+		if request.onComplete != nil {
 			return
 		}
 		old.cs.modNotice = notice
@@ -556,13 +616,24 @@ func (h *shellHost) reload(request contentReloadRequest, cl *client.Client) {
 			old.refreshMainMenuModStatus(p)
 		}
 	}
-	if mapDownload.view().running {
-		fail(&missingProductError{what: "wait for the map download to finish before switching content", logical: request.selector, expected: "a completed map install"})
-		return
-	}
-	if modDownload.blocksMount(request.selector) {
-		fail(&missingProductError{what: "wait for the mod update to finish before switching to it", logical: request.selector, expected: "a completed mod install"})
-		return
+	if request.reloadSame {
+		if ok, reason := old.canReloadContent(); !ok {
+			selector := "none"
+			if old != nil && old.cs != nil {
+				selector = old.cs.modSelector()
+			}
+			fail(&missingProductError{what: reason, logical: selector, expected: "offline main menu or unit viewer"})
+			return
+		}
+	} else {
+		if mapDownload.view().running {
+			fail(&missingProductError{what: "wait for the map download to finish before switching content", logical: request.selector, expected: "a completed map install"})
+			return
+		}
+		if modDownload.blocksMount(request.selector) {
+			fail(&missingProductError{what: "wait for the mod update to finish before switching to it", logical: request.selector, expected: "a completed mod install"})
+			return
+		}
 	}
 	// Loading a game leaves the battle it was loaded from, whatever mod
 	// the game needs; leave it before the switch so neither shell's battle
@@ -573,16 +644,31 @@ func (h *shellHost) reload(request contentReloadRequest, cl *client.Client) {
 		old.openMenu(modeMenuMain)
 	}
 	opts := old.opts
-	opts.Roots, opts.Mod, opts.ModSet, opts.modBaseRoots = old.cs.baseRoots, request.selector, true, true
-	if request.addons != nil {
-		opts.Addons, opts.AddonsSet = append([]settings.AddonSelection{}, (*request.addons)...), true
+	opts.LoadSave, opts.Map = "", ""
+	opts.generatedMaps = old.cs.generated
+	if request.reloadSame {
+		opts.ModConfig = old.cs.configPath
+		old.cs.remountAddons(&opts)
+		if old.cs.manualRoots {
+			opts.Root, opts.Roots, opts.modBaseRoots = old.cs.root, append([]string(nil), old.cs.roots...), false
+		} else {
+			opts.Roots, opts.Mod, opts.ModSet, opts.modBaseRoots = append([]string(nil), old.cs.baseRoots...), old.cs.modSelector(), true, true
+			if len(opts.Roots) > 0 {
+				opts.Root = opts.Roots[0]
+			}
+		}
+	} else {
+		opts.Roots, opts.Mod, opts.ModSet, opts.modBaseRoots = old.cs.baseRoots, request.selector, true, true
+		if request.addons != nil {
+			opts.Addons, opts.AddonsSet = append([]settings.AddonSelection{}, (*request.addons)...), true
+		}
+		if len(opts.Roots) > 0 {
+			opts.Root = opts.Roots[0]
+		}
+		// The running set's config file must not follow it to another mod; the
+		// new selection mounts its own (D12).
+		opts.ModConfig = ""
 	}
-	if len(opts.Roots) > 0 {
-		opts.Root = opts.Roots[0]
-	}
-	// The running set's config file must not follow it to another mod; the
-	// new selection mounts its own (D12).
-	opts.ModConfig, opts.LoadSave, opts.Map = "", "", ""
 	cs, err := openContent(opts)
 	if err != nil {
 		fail(err)
@@ -606,6 +692,15 @@ func (h *shellHost) reload(request contentReloadRequest, cl *client.Client) {
 		abandon(err)
 		return
 	}
+	// Pre-validate the full catalog before committing h.shell or tearing down
+	// old.cs so broken .lua/.bos files roll back atomically.
+	if cat, catErr := cs.nlPreviewCatalog(); catErr != nil {
+		abandon(catErr)
+		return
+	} else if valErr := cat.Validate(); valErr != nil {
+		abandon(valErr)
+		return
+	}
 	opts.Root, opts.Roots, opts.ModConfig = cs.root, cs.roots, cs.configPath
 	shell, err := newGameShell(opts, cs)
 	if err != nil {
@@ -620,13 +715,21 @@ func (h *shellHost) reload(request contentReloadRequest, cl *client.Client) {
 	// takes over the running shell's window state, which the window adapter
 	// polls through the host from the next update.
 	shell.fullscreen, shell.windowSize, shell.fpsVisible = old.fullscreen, old.windowSize, old.fpsVisible
-	shell.modSetting = request.mod
-	if request.addons != nil {
-		shell.addonSetting = settings.NormalizeAddons(*request.addons)
-	}
-	shell.opts.Mutators, shell.mutatorSetting = request.mutators, request.mutators.Map()
-	if request.gameplay != "" {
-		shell.setGameplay(request.gameplay)
+	if request.reloadSame {
+		shell.modSetting = old.modSetting
+		shell.addonSetting = append([]settings.AddonSelection(nil), old.addonSetting...)
+		shell.opts.Mutators, shell.mutatorSetting = old.opts.Mutators, maps.Clone(old.mutatorSetting)
+		shell.opts.Restrictions, shell.restrictions = old.opts.Restrictions, old.restrictions
+		shell.setGameplay(old.gameplay)
+	} else {
+		shell.modSetting = request.mod
+		if request.addons != nil {
+			shell.addonSetting = settings.NormalizeAddons(*request.addons)
+		}
+		shell.opts.Mutators, shell.mutatorSetting = request.mutators, request.mutators.Map()
+		if request.gameplay != "" {
+			shell.setGameplay(request.gameplay)
+		}
 	}
 	shell.enforceModGameplayMinimum()
 	shell.cam = &camera.Camera{ViewW: retailScreenW, ViewH: retailScreenH, MapW: retailScreenW, MapH: retailScreenH}
@@ -636,10 +739,12 @@ func (h *shellHost) reload(request contentReloadRequest, cl *client.Client) {
 		abandon(err)
 		return
 	}
-	// Committed. The settings file follows the new shell from here; the
-	// mod's recommended settings are already its layer (modsettings.go,
-	// §4.6), so nothing is offered or written on top of them.
-	shell.saveSettings()
+	// Committed. The settings file follows the new shell from here when
+	// switching mods; in-place reload keeps existing persisted preferences.
+	if !request.reloadSame {
+		shell.saveSettings()
+	}
+	reopenMods := request.reloadSame && modsUI != nil
 	// Release the old set only now: its dialogs, its voices and music, and
 	// its archive handles.
 	if mutatorsUI != nil {
@@ -660,20 +765,30 @@ func (h *shellHost) reload(request contentReloadRequest, cl *client.Client) {
 	saveLoadUI, saveLoadPanel, saveLoadAssets = nil, nil, nil
 	old.releaseAudio()
 	// A settings preview staged while the main menu idled reads the old set's
-	// archives; wait for it, and stop the screen's picture loader, before they
-	// close. A reload from the screen itself has done this already. The map
-	// generator's panel closes too, joining the work that reads them.
+	// archives; wait for it and any background stats/picture loaders before
+	// closing old.cs.
 	if nlScreenInst != nil {
 		nlScreenInst.releasePreview(true)
 	}
 	if nlFrontendInst != nil {
 		nlFrontendInst.releasePreview(true)
 	}
+	if toolsScreenInst != nil && toolsScreenInst.Active() {
+		toolsScreenInst.haltWorkersForReload()
+	}
 	closeMapGenerator()
 	_ = old.cs.Close()
 	h.shell = shell
 	shell.syncFrontendMode()
 	modDownload.rememberMounted(shell.cs.mod)
+	if reopenMods {
+		if err := shell.openModsScreen(); err != nil {
+			reportRetailMessageError(shell.showRetailMessage(formatDiagnostic(err)))
+		}
+	}
+	if request.onComplete != nil {
+		request.onComplete(shell, nil)
+	}
 	if request.loadSave != "" {
 		h.loadAfterReload(request.loadSave)
 	}
@@ -1126,6 +1241,7 @@ func buildModsWindow(window *gui.Window, kind modsWindowKind) {
 		}
 		button("MUTEDIT", "Change...", 357, 228)
 		button("MUTRESET", "Reset", 357, 252)
+		button("RELOAD", "Reload", 357, 278)
 	}
 	window.Gadgets = kept
 }
@@ -1322,6 +1438,8 @@ func (g *gameShell) refreshModsPanel() {
 	retailGreyGadget(p.Window, "LOAD", selected != nil && len(modsUI.missingFor(selected.Metadata)) > 0)
 	retailGreyGadget(p.Window, "REMOVE", selected == nil || running)
 	retailGreyGadget(p.Window, "GETMORE", g.cs.manualRoots)
+	canReload, _ := g.canReloadContent()
+	retailGreyGadget(p.Window, "RELOAD", !canReload)
 	if g.cs.manualRoots && !running {
 		p.SetText("SIZE", "Custom --root stack: restart without extra roots to switch")
 	}
@@ -1412,9 +1530,28 @@ func (g *gameShell) activateModsGadget(name string) bool {
 		}
 	case "MUTRESET":
 		modsUI.mutators = content.Mutators{}
+	case "RELOAD":
+		g.triggerModsScreenReload()
+		return true
 	}
 	g.refreshModsPanel()
 	return true
+}
+
+func (g *gameShell) triggerModsScreenReload() {
+	if g == nil || modsUI == nil {
+		return
+	}
+	if ok, reason := g.canReloadContent(); !ok {
+		modsUI.notice = "Content reload unavailable: " + reason
+		g.refreshModsPanel()
+		reportRetailMessageError(g.showRetailMessage(modsUI.notice))
+		return
+	}
+	if pendingContentReload != nil {
+		return
+	}
+	pendingContentReload = &contentReloadRequest{reloadSame: true}
 }
 
 func (g *gameShell) commitModsListSelection(name string, index int) bool {

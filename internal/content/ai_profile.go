@@ -482,7 +482,7 @@ func ParseLuaAIProfile(fs vfs.FSOps, tbl *luadata.Table, logicalPath, name strin
 	if dirEntry, ok := lookupLuaField(tbl, "directives"); ok && !dirEntry.Value.IsNil() {
 		dirTbl, isTbl := dirEntry.Value.AsTable()
 		if !isTbl {
-			return nil, nil, "", luadata.WithContext(fs, &luadata.Error{
+			return nil, nil, "", luaTableContext(fs, tbl, &luadata.Error{
 				Kind:        luadata.ErrType,
 				LogicalPath: logicalPath,
 				Line:        dirEntry.Line,
@@ -493,7 +493,7 @@ func ParseLuaAIProfile(fs vfs.FSOps, tbl *luadata.Table, logicalPath, name strin
 		for _, item := range dirTbl.IPairs() {
 			rowTbl, isTbl := item.Value.AsTable()
 			if !isTbl {
-				return nil, nil, "", luadata.WithContext(fs, &luadata.Error{
+				return nil, nil, "", luaTableContext(fs, dirTbl, &luadata.Error{
 					Kind:        luadata.ErrType,
 					LogicalPath: logicalPath,
 					Line:        item.Line,
@@ -512,7 +512,7 @@ func ParseLuaAIProfile(fs vfs.FSOps, tbl *luadata.Table, logicalPath, name strin
 			switch kw {
 			case AIDirectivePlan, AIDirectiveWeight, AIDirectiveLimit:
 			default:
-				return nil, nil, "", luadata.WithContext(fs, &luadata.Error{
+				return nil, nil, "", luaTableContext(fs, dirTbl, &luadata.Error{
 					Kind:        luadata.ErrType,
 					LogicalPath: logicalPath,
 					Line:        item.Line,
@@ -539,7 +539,7 @@ func ParseLuaAIProfile(fs vfs.FSOps, tbl *luadata.Table, logicalPath, name strin
 			}
 			planTbl, isTbl := e.Value.AsTable()
 			if !isTbl {
-				return nil, nil, "", luadata.WithContext(fs, &luadata.Error{
+				return nil, nil, "", luaTableContext(fs, tbl, &luadata.Error{
 					Kind:        luadata.ErrType,
 					LogicalPath: logicalPath,
 					Line:        e.Line,
@@ -552,7 +552,7 @@ func ParseLuaAIProfile(fs vfs.FSOps, tbl *luadata.Table, logicalPath, name strin
 			if wEntry, ok := lookupLuaField(planTbl, "weights"); ok && !wEntry.Value.IsNil() {
 				wTbl, isTbl := wEntry.Value.AsTable()
 				if !isTbl {
-					return nil, nil, "", luadata.WithContext(fs, &luadata.Error{
+					return nil, nil, "", luaTableContext(fs, planTbl, &luadata.Error{
 						Kind:        luadata.ErrType,
 						LogicalPath: logicalPath,
 						Line:        wEntry.Line,
@@ -573,7 +573,7 @@ func ParseLuaAIProfile(fs vfs.FSOps, tbl *luadata.Table, logicalPath, name strin
 					case luadata.KindInt:
 						itemTbl, isTbl := we.Value.AsTable()
 						if !isTbl {
-							return nil, nil, "", luadata.WithContext(fs, &luadata.Error{
+							return nil, nil, "", luaTableContext(fs, wTbl, &luadata.Error{
 								Kind:        luadata.ErrType,
 								LogicalPath: logicalPath,
 								Line:        we.Line,
@@ -608,7 +608,7 @@ func ParseLuaAIProfile(fs vfs.FSOps, tbl *luadata.Table, logicalPath, name strin
 			if lEntry, ok := lookupLuaField(planTbl, "limits"); ok && !lEntry.Value.IsNil() {
 				lTbl, isTbl := lEntry.Value.AsTable()
 				if !isTbl {
-					return nil, nil, "", luadata.WithContext(fs, &luadata.Error{
+					return nil, nil, "", luaTableContext(fs, planTbl, &luadata.Error{
 						Kind:        luadata.ErrType,
 						LogicalPath: logicalPath,
 						Line:        lEntry.Line,
@@ -629,7 +629,7 @@ func ParseLuaAIProfile(fs vfs.FSOps, tbl *luadata.Table, logicalPath, name strin
 					case luadata.KindInt:
 						itemTbl, isTbl := le.Value.AsTable()
 						if !isTbl {
-							return nil, nil, "", luadata.WithContext(fs, &luadata.Error{
+							return nil, nil, "", luaTableContext(fs, lTbl, &luadata.Error{
 								Kind:        luadata.ErrType,
 								LogicalPath: logicalPath,
 								Line:        le.Line,

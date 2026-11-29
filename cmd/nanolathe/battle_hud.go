@@ -262,11 +262,11 @@ func loadRetailBattleHUDForOwner(fs vfs.FSOps, sess *session.Session, cat *conte
 	}
 	anchors, err := hud.AnchorsFromSide(side)
 	if err != nil {
-		logical := "gamedata/sidedata.tdf"
+		logical := sidedataLogicalPath(fs, nil)
 		return nil, hudAssetError(fs, logical, fmt.Sprintf("side %s missing anchor %s", side.Name, err), err)
 	}
 	if strings.TrimSpace(side.Font) == "" || strings.TrimSpace(side.FontGUI) == "" {
-		logical := "gamedata/sidedata.tdf"
+		logical := sidedataLogicalPath(fs, nil)
 		return nil, hudAssetError(fs, logical, fmt.Sprintf("side %s has no console/gui font [02 §6]", side.Name), fmt.Errorf("missing font"))
 	}
 	// Mandatory fonts [02 §6][GAP T14] — fail with provider diagnostic.
@@ -421,7 +421,7 @@ func loadRetailBattleHUDForOwner(fs vfs.FSOps, sess *session.Session, cat *conte
 	// Battle entry builds the surviving MAIN2 root before the loading hand-off;
 	// command windows are built at their later open [07 §6][07 R-WGT-01 §3].
 	if side.NamePrefix == "" {
-		return nil, hudAssetError(fs, "gamedata/sidedata.tdf", "selected side has no prefix for the command GUI", fmt.Errorf("empty side prefix"))
+		return nil, hudAssetError(fs, sidedataLogicalPath(fs, nil), "selected side has no prefix for the command GUI", fmt.Errorf("empty side prefix"))
 	}
 	rootName := strings.ToLower(side.NamePrefix) + "main2"
 	h.rootWin, h.rootGAF, err = h.loadWindowRequired(rootName)

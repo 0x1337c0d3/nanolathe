@@ -190,7 +190,7 @@ func compileLuaSideSection(fs vfs.FSOps, tbl *luadata.Table, logicalPath string,
 	if entry, ok := lookupLuaField(tbl, "anchors"); ok && !entry.Value.IsNil() {
 		t, isTbl := entry.Value.AsTable()
 		if !isTbl {
-			return nil, luadata.WithContext(fs, &luadata.Error{
+			return nil, luaTableContext(fs, tbl, &luadata.Error{
 				Kind:        luadata.ErrType,
 				LogicalPath: logicalPath,
 				Line:        entry.Line,
@@ -216,7 +216,11 @@ func compileLuaSideSection(fs vfs.FSOps, tbl *luadata.Table, logicalPath string,
 		}
 		sub, isTbl := subEntry.Value.AsTable()
 		if !isTbl {
-			return nil, luadata.WithContext(fs, &luadata.Error{
+			errTbl := anchorsTbl
+			if errTbl == nil {
+				errTbl = tbl
+			}
+			return nil, luaTableContext(fs, errTbl, &luadata.Error{
 				Kind:        luadata.ErrType,
 				LogicalPath: logicalPath,
 				Line:        subEntry.Line,
@@ -274,7 +278,7 @@ func compileLuaSidesList(fs vfs.FSOps, root *luadata.Table, logicalPath string, 
 		}
 		sidesTbl, isTbl := entry.Value.AsTable()
 		if !isTbl {
-			return nil, luadata.WithContext(fs, &luadata.Error{
+			return nil, luaTableContext(fs, root, &luadata.Error{
 				Kind:        luadata.ErrType,
 				LogicalPath: logicalPath,
 				Line:        entry.Line,
@@ -285,7 +289,7 @@ func compileLuaSidesList(fs vfs.FSOps, root *luadata.Table, logicalPath string, 
 		for _, e := range sidesTbl.IPairs() {
 			sideTbl, isTbl := e.Value.AsTable()
 			if !isTbl {
-				return nil, luadata.WithContext(fs, &luadata.Error{
+				return nil, luaTableContext(fs, sidesTbl, &luadata.Error{
 					Kind:        luadata.ErrType,
 					LogicalPath: logicalPath,
 					Line:        e.Line,
@@ -308,7 +312,7 @@ func compileLuaSidesList(fs vfs.FSOps, root *luadata.Table, logicalPath string, 
 		}
 		sideTbl, isTbl := e.Value.AsTable()
 		if !isTbl {
-			return nil, luadata.WithContext(fs, &luadata.Error{
+			return nil, luaTableContext(fs, root, &luadata.Error{
 				Kind:        luadata.ErrType,
 				LogicalPath: logicalPath,
 				Line:        e.Line,

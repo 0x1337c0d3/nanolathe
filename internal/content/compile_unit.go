@@ -511,7 +511,7 @@ func extractLuaCanBuild(fs vfs.FSOps, tbl *luadata.Table, logicalPath string) ([
 	}
 	cbTbl, isTbl := e.Value.AsTable()
 	if !isTbl {
-		return nil, false, luadata.WithContext(fs, &luadata.Error{
+		return nil, false, luaTableContext(fs, tbl, &luadata.Error{
 			Kind:        luadata.ErrType,
 			LogicalPath: logicalPath,
 			Line:        e.Line,
@@ -523,7 +523,7 @@ func extractLuaCanBuild(fs vfs.FSOps, tbl *luadata.Table, logicalPath string) ([
 	for _, item := range cbTbl.IPairs() {
 		btn, isStr := item.Value.AsString()
 		if !isStr {
-			return nil, false, luadata.WithContext(fs, &luadata.Error{
+			return nil, false, luaTableContext(fs, cbTbl, &luadata.Error{
 				Kind:        luadata.ErrType,
 				LogicalPath: logicalPath,
 				Line:        item.Line,

@@ -82,6 +82,13 @@ func lookupProviders(fs vfs.FSOps, logicalPaths ...string) []string {
 			addID(id)
 		}
 	}
+	if len(out) == 0 {
+		if idLister, ok := fs.(interface{ ProviderIDs() []string }); ok {
+			for _, id := range idLister.ProviderIDs() {
+				addID(id)
+			}
+		}
+	}
 	return out
 }
 

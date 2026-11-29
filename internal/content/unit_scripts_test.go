@@ -138,3 +138,25 @@ func TestEmptyScriptCodeRetainsWarningAndNoProgram(t *testing.T) {
 		t.Fatalf("empty code admission: warnings=%v program=%v", warnings, u.Script)
 	}
 }
+
+func TestFillUnitScriptsBrokenBOSPreservesCompilerDiagnostic(t *testing.T) {
+	bosSrc := "piece base;\nCreate()\n{\n\tturn missing_piece to y-axis <90> speed <50>;\n}\n"
+	fs := newFixtureFS(t, fixtureFile{path: "scripts/test.bos", data: bosSrc})
+	u := unitScript("TEST")
+	warnings := fillUnitScripts(fs, map[string]*UnitDef{"test": u})
+	if len(warnings) != 1 {
+		t.Fatalf("warnings = %v, want 1", warnings)
+	}
+	w := warnings[0]
+	if strings.Contains(w, "unit script missing") {
+		t.Fatalf("broken .bos warning mislabeled as missing: %q", w)
+	}
+	for _, want := range []string{"scripts/test.bos", "4:", "missing_piece"} {
+		if !strings.Contains(w, want) {
+			t.Fatalf("broken .bos warning %q missing %q", w, want)
+		}
+	}
+	if u.Script != nil || u.ScriptProvenance.LogicalPath != "scripts/test.bos" {
+		t.Fatalf("unexpected unit state after broken .bos: script=%v prov=%+v", u.Script, u.ScriptProvenance)
+	}
+}

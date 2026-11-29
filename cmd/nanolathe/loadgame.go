@@ -93,7 +93,7 @@ func (g *gameShell) openSaveLoadScreen(mode saveLoadMode, source saveLoadSource)
 	// dialog owns its display-name copy until it closes [08 R-SAVE-02 §3].
 	sides, err := content.CompileSides(g.cs.fs)
 	if err != nil {
-		return retailFrontendAssetError(g.cs, "save dialog side table", "gamedata/sidedata.tdf", "the compiled side definitions", err)
+		return retailFrontendAssetError(g.cs, "save dialog side table", sidedataLogicalPath(g.cs.fs, err), "the compiled side definitions", err)
 	}
 	panel, err := g.loadSaveLoadPanel(mode)
 	if err != nil {

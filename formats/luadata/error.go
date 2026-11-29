@@ -172,6 +172,57 @@ func WithContext(fs vfs.FSOps, err error, logicalPath string) error {
 	}
 }
 
+// WithSourceSnippet attaches the offending line snippet from src to err when
+// err is a *Error carrying a line number without an existing snippet.
+func WithSourceSnippet(err error, src []byte) error {
+	if err == nil || len(src) == 0 {
+		return err
+	}
+	var luaErr *Error
+	if !errors.As(err, &luaErr) {
+		return err
+	}
+	if luaErr.Snippet != "" || luaErr.Line <= 0 {
+		return err
+	}
+	snippet := extractSnippet(src, luaErr.Line)
+	if snippet == "" {
+		return err
+	}
+	cloned := *luaErr
+	cloned.Snippet = snippet
+	return &cloned
+}
+
+// WithTableSource enriches err with source path and offending line snippet
+// captured on t when evaluating the chunk that produced it.
+func WithTableSource(err error, t *Table) error {
+	if err == nil || t == nil {
+		return err
+	}
+	var luaErr *Error
+	if !errors.As(err, &luaErr) {
+		return err
+	}
+	cloned := *luaErr
+	changed := false
+	if cloned.LogicalPath == "" && t.sourcePath != "" {
+		cloned.LogicalPath = t.sourcePath
+		changed = true
+	}
+	if cloned.Snippet == "" && cloned.Line > 0 && len(t.source) > 0 &&
+		(cloned.LogicalPath == "" || t.sourcePath == "" || cloned.LogicalPath == t.sourcePath) {
+		if snippet := extractSnippet(t.source, cloned.Line); snippet != "" {
+			cloned.Snippet = snippet
+			changed = true
+		}
+	}
+	if !changed {
+		return err
+	}
+	return &cloned
+}
+
 func lookupProviders(fs vfs.FSOps, logicalPath string) []string {
 	if fs == nil || logicalPath == "" {
 		return nil

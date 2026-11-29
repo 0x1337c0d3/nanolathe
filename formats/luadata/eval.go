@@ -845,6 +845,8 @@ func (st *evalState) evalTable(node *exprTable, env *envFrame, varargs []Value) 
 		return Nil(), err
 	}
 	tbl := NewTable()
+	tbl.sourcePath = st.curPath
+	tbl.source = st.curSrc
 	arrayIdx := int64(1)
 	for i, field := range node.fields {
 		switch field.kind {
