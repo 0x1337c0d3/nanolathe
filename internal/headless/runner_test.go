@@ -2,6 +2,8 @@ package headless
 
 import (
 	"errors"
+	"os"
+	"path/filepath"
 	"reflect"
 	"strings"
 	"testing"
@@ -336,4 +338,29 @@ func (f campaignSelectionFS) ReadFileLimit(name string, limit int64) ([]byte, er
 		return append([]byte(nil), f.campaign...), nil
 	}
 	return f.FSOps.ReadFileLimit(name, limit)
+}
+
+func TestHeadlessProbeAcceptsLuaMoveinfoAndSidedataWithoutTDF(t *testing.T) {
+	root := t.TempDir()
+	gamedata := filepath.Join(root, "gamedata")
+	if err := os.MkdirAll(gamedata, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	// Missing both moveinfo.lua and moveinfo.tdf names both in diagnostic.
+	if _, err := Run(Request{Root: root, Map: "ashap plateau"}); err == nil {
+		t.Fatal("expected error for empty root")
+	} else if !strings.Contains(err.Error(), "gamedata/moveinfo.lua") || !strings.Contains(err.Error(), "gamedata/moveinfo.tdf") {
+		t.Fatalf("missing-both error = %q, want both .lua and .tdf", err.Error())
+	}
+
+	// Pure-.lua moveinfo and sidedata pass the startup content probes without .tdf.
+	if err := os.WriteFile(filepath.Join(gamedata, "moveinfo.lua"), []byte(`return { { name = "KBOT2" } }`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(gamedata, "sidedata.lua"), []byte(`return { sides = { { name = "ARM" } } }`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Run(Request{Root: root, Map: "ashap plateau"}); err != nil && strings.Contains(err.Error(), "required content is missing") {
+		t.Fatalf("pure-.lua root failed startup content probe: %v", err)
+	}
 }

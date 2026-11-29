@@ -64,6 +64,9 @@ func (s *toolsScreen) Draw(dst *ebiten.Image) {
 	}
 	// Decoding continues on the loader's worker; nothing here waits for it.
 	s.picsPending = s.pics.endFrame()
+	if s.reloadErr != nil {
+		s.drawReloadErrorModal(dst)
+	}
 }
 
 func (s *toolsScreen) drawBackground(dst *ebiten.Image) {
@@ -97,8 +100,8 @@ func (s *toolsScreen) drawHeader(dst *ebiten.Image) {
 		title = "UNIT RESTRICTIONS"
 	}
 	ts := screenkit.Style{Size: 20, Tracking: 0.1, Top: nlCream}
-	s.label(dst, title, screenkit.Rect{X: 306, Y: 27, W: 480, H: 29}, ts, true)
-	s.label(dst, s.contentName, screenkit.Rect{X: 306, Y: 58, W: 590, H: 20}, screenkit.Style{Size: 12, Top: nlDim, Verbatim: true}, false)
+	s.label(dst, title, screenkit.Rect{X: 306, Y: 27, W: 410, H: 29}, ts, true)
+	s.label(dst, s.contentName, screenkit.Rect{X: 306, Y: 58, W: 410, H: 20}, screenkit.Style{Size: 12, Top: nlDim, Verbatim: true}, false)
 	screenkit.Fill(dst, s.deviceRect(screenkit.Rect{X: 306, Y: 52, W: math.Round(unitViewerMeasure(title, ts, true)) - 4, H: 2}), nlGreenText)
 	screenkit.Fill(dst, s.deviceRect(screenkit.Rect{X: 32, Y: 84, W: 1136, H: 1}), color.RGBA{123, 119, 86, 100})
 }
@@ -162,39 +165,62 @@ func (s *toolsScreen) drawViewer(dst *ebiten.Image) {
 	if s.animationPaused {
 		status += " (paused)"
 	}
+	if !inField && s.model.err == nil && s.selected != nil && s.selected.Script == nil && len(s.unitScriptWarnings(s.selected)) > 0 {
+		status = "Script error (see Info)"
+	}
 	s.label(dst, status, screenkit.Rect{X: 312, Y: 611, W: 448, H: 24}, screenkit.Style{Size: 12, Top: nlDim}, false)
 	if !inField {
 		// The field's battle camera holds its own zoom.
 		s.label(dst, fmt.Sprintf("%.0f%%", 100*s.zoom), screenkit.Rect{X: 766, Y: 611, W: 68, H: 24}, screenkit.Style{Size: 12, Top: nlKicker, Align: 2}, false)
 	}
-	message := ""
+	var messageLines []string
+	var diagnostic bool
 	switch {
 	case s.loadErr != nil:
-		message = "Catalog unavailable\r" + s.loadErr.Error()
+		diagnostic = true
+		messageLines = append(messageLines, i18n.T("Catalog unavailable"))
+		messageLines = append(messageLines, unitViewerWrapDiagnosticLines(s.loadErr.Error(), screenkit.Style{Size: unitViewerBodySize}, false, 496)...)
 	case s.loading != nil:
-		message = "Loading units..."
+		messageLines = []string{i18n.T("Loading units...")}
 	case s.selected == nil && s.restrict.only:
-		message = "No restricted units match.\rTurn off Restricted only to list every unit."
+		messageLines = []string{i18n.T("No restricted units match."), i18n.T("Turn off Restricted only to list every unit.")}
 	case s.selected == nil:
-		message = "No matching units.\rTry another name or unit ID."
+		messageLines = []string{i18n.T("No matching units."), i18n.T("Try another name or unit ID.")}
 	case s.field.phase == unitViewerFieldStaging:
-		message = "Staging..."
+		messageLines = []string{i18n.T("Staging...")}
 	case s.field.phase == unitViewerFieldFailed:
-		message = "No field for this death\r" + s.field.err
+		diagnostic = true
+		messageLines = append(messageLines, i18n.T("No field for this death"))
+		messageLines = append(messageLines, unitViewerWrapDiagnosticLines(s.field.err, screenkit.Style{Size: unitViewerBodySize}, false, 496)...)
 	case !inField && s.model.err != nil:
-		message = "Model unavailable\r" + s.model.err.Error()
+		diagnostic = true
+		messageLines = append(messageLines, i18n.T("Model unavailable"))
+		messageLines = append(messageLines, unitViewerWrapDiagnosticLines(s.model.err.Error(), screenkit.Style{Size: unitViewerBodySize}, false, 496)...)
 	}
-	if message != "" {
-		// A carriage return starts a new line; each line wraps on its own.
-		var lines []string
-		for _, part := range strings.Split(message, "\r") {
-			lines = append(lines, unitViewerWrapLines(i18n.T(part), screenkit.Style{Size: unitViewerBodySize}, false, 468)...)
+	if len(messageLines) > 0 {
+		step := 22.0
+		topY := s.viewRect.Y + 28
+		align := 1
+		if !diagnostic {
+			topY = 300
+			step = 26
+		} else {
+			align = 0
 		}
-		for i, line := range lines {
-			if i >= 10 {
-				break
+		maxVisible := max(1, int((s.viewRect.Y+s.viewRect.H-20-topY)/step))
+		visible := min(len(messageLines), maxVisible)
+		s.loadErrMaxScroll = max(0, len(messageLines)-visible)
+		s.loadErrScroll = max(0, min(s.loadErrScroll, s.loadErrMaxScroll))
+		for i, line := range messageLines[s.loadErrScroll : s.loadErrScroll+visible] {
+			ink := nlBody
+			if diagnostic && i == 0 && s.loadErrScroll == 0 {
+				ink = nlAmber
 			}
-			s.label(dst, line, screenkit.Rect{X: 336, Y: 300 + float64(i)*26, W: 468, H: 25}, screenkit.Style{Size: unitViewerBodySize, Top: nlBody, Align: 1, Verbatim: true}, false)
+			s.label(dst, line, screenkit.Rect{X: s.viewRect.X + 16, Y: topY + float64(i)*step, W: 496, H: step}, screenkit.Style{Size: unitViewerBodySize, Top: ink, Align: align, Verbatim: true}, false)
+		}
+		if s.loadErrMaxScroll > 0 {
+			hint := fmt.Sprintf("Lines %d-%d of %d (wheel to scroll)", s.loadErrScroll+1, s.loadErrScroll+visible, len(messageLines))
+			s.label(dst, hint, screenkit.Rect{X: s.viewRect.X + 16, Y: s.viewRect.Y + s.viewRect.H - 22, W: 496, H: 18}, screenkit.Style{Size: 10, Top: nlDim, Verbatim: true}, false)
 		}
 	}
 	s.drawRestrictBlock(dst)
@@ -500,4 +526,55 @@ func (s *toolsScreen) drawScrollbar(dst *ebiten.Image, index int, r screenkit.Re
 	if s.panel.Focused() == index || s.panel.Hovered() == index {
 		screenkit.Outline(dst, s.deviceRect(thumb), max(1, s.scale), nlGreenText)
 	}
+}
+
+func (s *toolsScreen) reloadErrorModalGeometry(message string) (modal screenkit.Rect, lines []string, okRect screenkit.Rect) {
+	w := 760.0
+	st := screenkit.Style{Size: unitViewerBodySize, Verbatim: true}
+	lines = unitViewerWrapDiagnosticLines(message, st, false, w-64)
+	lineStep := 22.0
+	headerH := 74.0
+	footerH := 68.0
+	maxVisible := max(3, int((unitViewerHeight-80-headerH-footerH)/lineStep))
+	visible := min(len(lines), maxVisible)
+	h := max(200, headerH+float64(visible)*lineStep+footerH)
+	modal = screenkit.Rect{X: (unitViewerWidth - w) / 2, Y: (unitViewerHeight - h) / 2, W: w, H: h}
+	okRect = screenkit.Rect{X: modal.X + modal.W - 32 - 140, Y: modal.Y + modal.H - 54, W: 140, H: 36}
+	return modal, lines, okRect
+}
+
+func (s *toolsScreen) drawReloadErrorModal(dst *ebiten.Image) {
+	if s.reloadErr == nil {
+		return
+	}
+	screenkit.Fill(dst, s.deviceRect(screenkit.Rect{W: unitViewerWidth, H: unitViewerHeight}), color.RGBA{0, 0, 0, 175})
+	modal, lines, okRect := s.reloadErrorModalGeometry(s.reloadErr.Error())
+	s.reloadErrOK = okRect
+	device := s.deviceRect(modal)
+	screenkit.Fill(dst, device, color.RGBA{8, 12, 8, 244})
+	if s.art != nil && s.art.frame != nil {
+		screenkit.NineSlice(dst, s.art.frame, device, nlFrameEdge, max(1, 0.75*s.scale), false)
+	} else {
+		screenkit.Outline(dst, device, max(1, s.scale), nlAmber)
+	}
+	s.label(dst, "Content reload failed", screenkit.Rect{X: modal.X + 32, Y: modal.Y + 24, W: modal.W - 64, H: 30}, screenkit.Style{Size: 20, Tracking: 0.06, Top: nlAmber, Upper: true}, true)
+	lineStep := 22.0
+	maxVisible := max(3, int((unitViewerHeight-80-74-68)/lineStep))
+	visible := min(len(lines), maxVisible)
+	s.reloadErrMaxScroll = max(0, len(lines)-visible)
+	s.reloadErrScroll = max(0, min(s.reloadErrScroll, s.reloadErrMaxScroll))
+	for i, line := range lines[s.reloadErrScroll : s.reloadErrScroll+visible] {
+		s.label(dst, line, screenkit.Rect{X: modal.X + 32, Y: modal.Y + 74 + float64(i)*lineStep, W: modal.W - 64, H: lineStep}, screenkit.Style{Size: unitViewerBodySize, Top: nlBody, Verbatim: true}, false)
+	}
+	if s.reloadErrMaxScroll > 0 {
+		hint := fmt.Sprintf("Lines %d-%d of %d (Up/Down or wheel to scroll)", s.reloadErrScroll+1, s.reloadErrScroll+visible, len(lines))
+		s.label(dst, hint, screenkit.Rect{X: modal.X + 32, Y: okRect.Y + 10, W: modal.W - 220, H: 18}, screenkit.Style{Size: 11, Top: nlDim, Verbatim: true}, false)
+	}
+	okDev := s.deviceRect(okRect)
+	if s.art == nil || !s.art.drawButton(dst, okDev, s.reloadErrPressed, false) {
+		screenkit.Fill(dst, okDev, color.RGBA{55, 59, 51, 255})
+		screenkit.Bevel(dst, okDev, max(1, 2*s.scale), color.RGBA{139, 141, 121, 255}, color.RGBA{19, 24, 17, 255}, s.reloadErrPressed)
+	}
+	screenkit.Outline(dst, okDev, max(1, s.scale), nlKicker)
+	s.label(dst, "OK", screenkit.Rect{X: okRect.X + 6, Y: okRect.Y + 10, W: okRect.W - 12, H: 18}, unitViewerCaptionStyle(14), true)
 }

@@ -67,6 +67,7 @@ func (s *toolsScreen) buildPanel() {
 		button("RESET", "Reset view", 496, unitViewerControlRowY, 108)
 		button("WEAPON", "Weapon 1", 610, unitViewerControlRowY, 96)
 		button("SEVERITY", "Severity 25", 712, unitViewerControlRowY, 122)
+		button("RELOAD", "Reload Content", 726, 26, 168)
 		button("BACK", "Back", 1040, 26, 128)
 		addRestrictControls(add, button)
 		// The ordinary slider builder synthesizes associated arrow buttons.
@@ -148,7 +149,7 @@ func (s *toolsScreen) refreshInfo() {
 	case unitViewerTabBuild:
 		s.infoRows = s.buildRows(s.selected, width)
 	default:
-		s.infoRows = unitViewerStatsRows(s.selected, width)
+		s.infoRows = unitViewerStatsRowsWithWarnings(s.selected, width, s.unitScriptWarnings(s.selected))
 	}
 	items := make([]string, len(s.infoRows))
 	for i, row := range s.infoRows {
@@ -242,6 +243,8 @@ func (s *toolsScreen) activateTool(name string) {
 	switch name {
 	case "BACK":
 		s.back()
+	case "RELOAD":
+		s.triggerReload()
 	case "VIEWER":
 		s.openViewer()
 	case "SPIN":
@@ -394,6 +397,8 @@ func (s *toolsScreen) refreshControls() {
 	}
 	grey("HISTBACK", len(s.histBack) == 0)
 	grey("HISTFWD", len(s.histForward) == 0)
+	canReload, _ := s.canReload()
+	grey("RELOAD", !canReload || s.reloading)
 	def := s.selected
 	grey("WEAPON", !unitViewerActionShown(def, unitViewerFiring))
 	grey("SEVERITY", def == nil || def.Script == nil)

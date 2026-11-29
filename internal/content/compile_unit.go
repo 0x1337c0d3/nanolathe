@@ -516,7 +516,7 @@ func extractLuaCanBuild(fs vfs.FSOps, tbl *luadata.Table, logicalPath string) ([
 		for _, item := range cbTbl.IPairs() {
 			btn, isStr := item.Value.AsString()
 			if !isStr {
-				return nil, false, luadata.WithContext(fs, &luadata.Error{
+				return nil, false, luaTableContext(fs, cbTbl, &luadata.Error{
 					Kind:        luadata.ErrType,
 					LogicalPath: logicalPath,
 					Line:        item.Line,
@@ -535,7 +535,7 @@ func extractLuaCanBuild(fs vfs.FSOps, tbl *luadata.Table, logicalPath string) ([
 		// inert metadata in UnitDef.Unknown rather than inline build buttons.
 		return nil, false, nil
 	default:
-		return nil, false, luadata.WithContext(fs, &luadata.Error{
+		return nil, false, luaTableContext(fs, tbl, &luadata.Error{
 			Kind:        luadata.ErrType,
 			LogicalPath: logicalPath,
 			Line:        e.Line,

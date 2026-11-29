@@ -132,13 +132,21 @@ func FoldedTable(t *Table, key string) (*Table, bool) {
 // --- Strict schema validation helpers (with line:column diagnostics) ---
 
 func typeErrAt(t *Table, key string, line, col int, msg string) error {
-	_ = t
-	return &Error{
+	err := &Error{
 		Kind:   ErrType,
 		Line:   line,
 		Column: col,
 		Msg:    fmt.Sprintf("field %q: %s", key, msg),
 	}
+	if t != nil {
+		if t.sourcePath != "" {
+			err.LogicalPath = t.sourcePath
+		}
+		if line > 0 && len(t.source) > 0 {
+			err.Snippet = extractSnippet(t.source, line)
+		}
+	}
+	return err
 }
 
 // RequireTable requires t[key] to exist and be a table.

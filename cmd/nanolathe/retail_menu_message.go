@@ -6,6 +6,7 @@ package main
 import (
 	"fmt"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/nanolathe-gg/nanolathe/formats"
 	"github.com/nanolathe-gg/nanolathe/internal/gui"
@@ -32,12 +33,34 @@ const retailMessageWrapWidth = 500
 // and re-centres the window and moves `OK` into its bottom-right corner
 // [07 R-FE-01 §9]. The authored file is the frame; the controls are runtime.
 func (g *gameShell) showRetailMessage(message string) error {
+	g.retailMessageQueue = nil
+	return g.openRetailMessageBox(message)
+}
+
+func (g *gameShell) advanceRetailMessageQueue() {
+	if g == nil || len(g.retailMessageQueue) == 0 {
+		return
+	}
+	next := g.retailMessageQueue[0]
+	g.retailMessageQueue = g.retailMessageQueue[1:]
+	if len(g.retailMessageQueue) == 0 {
+		g.retailMessageQueue = nil
+	}
+	reportRetailMessageError(g.openRetailMessageBox(next))
+}
+
+func (g *gameShell) openRetailMessageBox(message string) error {
 	const logical = "guis/msgbox.gui"
 	if g == nil || g.assets == nil || g.assets.message == nil || g.assets.message.window == nil {
 		return g.retailMessageError(logical, "an authored MSGBOX window")
 	}
 	if !g.hasRetailTextFont() {
 		return g.retailMessageError(logical, "a loaded frontend text font to measure the message with")
+	}
+	pages := g.paginateRetailMessage(g.assets.message.window, message)
+	if len(pages) > 1 {
+		message = pages[0]
+		g.retailMessageQueue = append(g.retailMessageQueue, pages[1:]...)
 	}
 	built := g.buildRetailMessageWindow(g.assets.message.window, message)
 	if built == nil {
@@ -51,6 +74,45 @@ func (g *gameShell) showRetailMessage(message string) error {
 	g.frontend.Panels.PushModal(m)
 	flushWindowTokens(clPtr)
 	return nil
+}
+
+func (g *gameShell) paginateRetailMessage(authored *gui.Window, message string) []string {
+	lines := retailMessageWrap(message, g.retailTextWidth, retailMessageWrapWidth)
+	step := g.retailMessageLineStep()
+	okH := int32(42)
+	if authored != nil && len(authored.Gadgets) > 1 && authored.Gadgets[1].Rect.H > 0 {
+		okH = authored.Gadgets[1].Rect.H
+	}
+	const maxPanelH = int32(retailScreenH - 16)
+	if int32(len(lines)*25+40)+okH <= maxPanelH {
+		return []string{message}
+	}
+	minStep := max(g.retailTextHeight()+2, 16)
+	maxBody := int(maxPanelH - 40 - okH)
+	if minStep > 0 && len(lines)*minStep <= maxBody {
+		return []string{message}
+	}
+	perPage := max(1, maxBody/max(1, step)-1)
+	if len(lines) <= perPage {
+		return []string{message}
+	}
+	total := (len(lines) + perPage - 1) / perPage
+	pages := make([]string, 0, total)
+	for i := 0; i < total; i++ {
+		start := i * perPage
+		end := min(len(lines), start+perPage)
+		chunk := make([]string, 0, end-start+1)
+		for _, l := range lines[start:end] {
+			chunk = append(chunk, strings.TrimSuffix(l, "\r"))
+		}
+		if i+1 < total {
+			chunk = append(chunk, fmt.Sprintf("(Page %d/%d - OK for next)", i+1, total))
+		} else {
+			chunk = append(chunk, fmt.Sprintf("(Page %d/%d)", i+1, total))
+		}
+		pages = append(pages, strings.Join(chunk, "\n"))
+	}
+	return pages
 }
 
 // buildRetailMessageWindow reproduces the `MSGBOX` opener's layout
@@ -89,6 +151,34 @@ func (g *gameShell) buildRetailMessageWindow(authored *gui.Window, message strin
 	}
 	built.Gadgets = append(built.Gadgets, authored.Gadgets...)
 
+	var ownArt *formats.GAF
+	if g != nil && g.assets != nil && g.assets.message != nil {
+		ownArt = g.assets.message.art
+	}
+	// Resolve button height on a probe slice before capping lines to 480px.
+	g.installRetailWindowButtonArt(built, ownArt)
+	var okH int32
+	if len(built.Gadgets) > 1 {
+		okH = built.Gadgets[1].Rect.H
+	}
+	const maxPanelH = int32(retailScreenH - 16)
+	height := int32(len(lines)*25+40) + okH
+	if height > maxPanelH {
+		maxBody := int(maxPanelH - 40 - okH)
+		minStep := max(g.retailTextHeight()+2, 16)
+		if maxBody > 0 && len(lines)*minStep <= maxBody {
+			step = max(minStep, maxBody/len(lines))
+			height = maxPanelH
+		} else {
+			maxLines := max(1, maxBody/max(1, step))
+			if len(lines) > maxLines {
+				lines = lines[:maxLines]
+			}
+			height = maxPanelH
+		}
+	}
+
+	built.Gadgets = append([]gui.Gadget(nil), authored.Gadgets...)
 	for i, line := range lines {
 		built.Gadgets = append(built.Gadgets, gui.Gadget{
 			Kind:       gui.KindLabel,
@@ -101,36 +191,16 @@ func (g *gameShell) buildRetailMessageWindow(authored *gui.Window, message strin
 			Text:       line,
 		})
 	}
-	// The builder sees the runtime-appended message labels before it installs
-	// the button record whose resolved size this opener reads below
-	// [07 R-WGT-01 §3].
-	var ownArt *formats.GAF
-	if g != nil && g.assets != nil && g.assets.message != nil {
-		ownArt = g.assets.message.art
-	}
 	g.installRetailWindowButtonArt(built, ownArt)
-	// The first authored paint precedes message sizing; the rebuilt paint
-	// below keeps any label X that this visit resolves [07 R-WGT-01 §7].
 	g.initializeRetailLabels(built)
 
-	// Every retail call site but one passes `autoWidth` — the panel is sized to
-	// its widest line plus 20 and the wrap width only bounds the lines
-	// [07 R-FE-01 §9]. The shell's diagnostics do the same.
 	widest := 0
 	for _, line := range lines {
 		if w := g.retailTextWidth(line); w > widest {
 			widest = w
 		}
 	}
-	width := int32(widest + 20)
-	height := int32(len(lines)*25 + 40)
-	if len(built.Gadgets) > 1 {
-		// titleHeight is gadget 1's height field read at the point the
-		// opener runs — after the builder's art-size resolution above, so
-		// this is the (possibly resolved) runtime value, not necessarily
-		// the raw authored one [07 R-FE-01 §9].
-		height += built.Gadgets[1].Rect.H
-	}
+	width := min(int32(retailScreenW-16), int32(widest+20))
 	built.Rect.W, built.Rect.H = width, height
 	built.Rect.X = (retailScreenW - width) / 2
 	built.Rect.Y = (retailScreenH - height) / 2
@@ -220,7 +290,60 @@ func retailMessageWrap(text string, measure func(string) int, limit int) []strin
 		lineStart = len(out)
 		i = back
 	}
-	return splitRetailMessageLines(string(out))
+	return splitOverlongRetailLines(splitRetailMessageLines(string(out)), measure, limit)
+}
+
+func splitOverlongRetailLines(lines []string, measure func(string) int, limit int) []string {
+	if measure == nil || limit <= 0 {
+		return lines
+	}
+	out := make([]string, 0, len(lines))
+	for _, raw := range lines {
+		hasCR := strings.HasSuffix(raw, "\r")
+		s := strings.TrimSuffix(raw, "\r")
+		if measure(s) <= limit {
+			out = append(out, raw)
+			continue
+		}
+		for s != "" {
+			if measure(s) <= limit {
+				if hasCR {
+					out = append(out, s+"\r")
+				} else {
+					out = append(out, s)
+				}
+				break
+			}
+			cut := -1
+			lastDelim := -1
+			for i, r := range s {
+				_, size := utf8.DecodeRuneInString(s[i:])
+				end := i + size
+				if measure(s[:end]) > limit {
+					break
+				}
+				cut = end
+				switch r {
+				case ' ', '/', '\\', '_', ',', '.', ':', '-', '|':
+					lastDelim = end
+				}
+			}
+			if lastDelim > 0 {
+				cut = lastDelim
+			}
+			if cut <= 0 {
+				_, size := utf8.DecodeRuneInString(s)
+				cut = max(1, size)
+			}
+			piece := strings.TrimRight(s[:cut], " ")
+			if piece == "" {
+				piece = s[:cut]
+			}
+			out = append(out, piece+"\r")
+			s = strings.TrimLeft(s[cut:], " ")
+		}
+	}
+	return out
 }
 
 func splitRetailMessageLines(text string) []string {

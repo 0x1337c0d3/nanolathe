@@ -342,3 +342,32 @@ func TestLayoutPreservesRetailEnumerationCapabilityAndOrder(t *testing.T) {
 		}
 	}
 }
+
+type providerListFS struct{ *recordingFS }
+
+func (p providerListFS) ProviderIDs() []string { return []string{"base", "mod-layer"} }
+
+type rangedProviderListFS struct{ rangedFS }
+
+func (p rangedProviderListFS) ProviderIDs() []string { return []string{"base", "mod-layer"} }
+
+func TestLayoutForwardsProviderIDs(t *testing.T) {
+	inner := providerListFS{newRecordingFS("unitse/armcom.fbi")}
+	view := escalationLayout().Apply(inner)
+	prober, ok := view.(interface{ ProviderIDs() []string })
+	if !ok {
+		t.Fatal("layoutFS does not implement ProviderIDs()")
+	}
+	got := prober.ProviderIDs()
+	if len(got) != 2 || got[0] != "base" || got[1] != "mod-layer" {
+		t.Fatalf("ProviderIDs() = %v, want [base mod-layer]", got)
+	}
+	rangedView := escalationLayout().Apply(rangedProviderListFS{rangedFS{richFS(inner)}})
+	if gotRanged := rangedView.(interface{ ProviderIDs() []string }).ProviderIDs(); len(gotRanged) != 2 {
+		t.Fatalf("ranged layoutFS ProviderIDs() = %v, want 2", gotRanged)
+	}
+	plain := escalationLayout().Apply(newRecordingFS("unitse/armcom.fbi"))
+	if gotPlain := plain.(interface{ ProviderIDs() []string }).ProviderIDs(); len(gotPlain) != 0 {
+		t.Fatalf("plain layoutFS ProviderIDs() = %v, want nil/empty", gotPlain)
+	}
+}

@@ -171,7 +171,7 @@ func CompileMovement(fs vfs.FSOps) (map[string]*MovementClass, error) {
 			} else {
 				tbl, isTbl := entry.Value.AsTable()
 				if !isTbl {
-					return nil, luadata.WithContext(fs, &luadata.Error{
+					return nil, luaTableContext(fs, root, &luadata.Error{
 						Kind:        luadata.ErrType,
 						LogicalPath: chosenPath,
 						Line:        entry.Line,
@@ -188,7 +188,7 @@ func CompileMovement(fs vfs.FSOps) (map[string]*MovementClass, error) {
 			for _, e := range classesTbl.IPairs() {
 				clsTbl, isTbl := e.Value.AsTable()
 				if !isTbl {
-					return nil, luadata.WithContext(fs, &luadata.Error{
+					return nil, luaTableContext(fs, classesTbl, &luadata.Error{
 						Kind:        luadata.ErrType,
 						LogicalPath: chosenPath,
 						Line:        e.Line,
@@ -268,7 +268,7 @@ func appendFactionMovement(fs vfs.FSOps, result map[string]*MovementClass) (map[
 				} else {
 					tbl, isTbl := entry.Value.AsTable()
 					if !isTbl {
-						return nil, luadata.WithContext(fs, &luadata.Error{
+						return nil, luaTableContext(fs, froot, &luadata.Error{
 							Kind:        luadata.ErrType,
 							LogicalPath: chosenPath,
 							Line:        entry.Line,
@@ -286,7 +286,7 @@ func appendFactionMovement(fs vfs.FSOps, result map[string]*MovementClass) (map[
 					}
 					clsTbl, isTbl := e.Value.AsTable()
 					if !isTbl {
-						return nil, luadata.WithContext(fs, &luadata.Error{
+						return nil, luaTableContext(fs, listTbl, &luadata.Error{
 							Kind:        luadata.ErrType,
 							LogicalPath: chosenPath,
 							Line:        e.Line,

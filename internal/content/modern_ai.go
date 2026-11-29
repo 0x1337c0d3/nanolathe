@@ -673,6 +673,20 @@ func (r *recordingFS) CacheStamp(name string) (string, error) {
 	return r.inner.CacheStamp(name)
 }
 
+func (r *recordingFS) Sources(name string) []vfs.EntryInfo {
+	if lister, ok := r.inner.(interface{ Sources(string) []vfs.EntryInfo }); ok {
+		return lister.Sources(name)
+	}
+	return nil
+}
+
+func (r *recordingFS) ProviderIDs() []string {
+	if lister, ok := r.inner.(interface{ ProviderIDs() []string }); ok {
+		return lister.ProviderIDs()
+	}
+	return nil
+}
+
 func (r *recordingFS) sortedDeps() []string {
 	if r == nil || len(r.reads) == 0 {
 		return nil
@@ -732,6 +746,10 @@ func decodeModernAIBytes(src []byte, fs vfs.FSOps, limits luadata.Limits, base *
 		base = &ModernAIConfig{SchemaVersion: 1}
 	}
 	if err := decodeModernAIRoot(tbl, base, allowPartial); err != nil {
+		var luaErr *luadata.Error
+		if errors.As(err, &luaErr) && (luaErr.LogicalPath == "" || luaErr.LogicalPath == modernAILogicalPath) {
+			err = luadata.WithSourceSnippet(err, src)
+		}
 		return nil, luadata.WithContext(fs, err, modernAILogicalPath)
 	}
 	return base, nil

@@ -31,9 +31,11 @@ type tableKey struct {
 // Table is an insertion-ordered Lua table supporting deterministic pairs(),
 // ipairs(), O(1) lookup, and O(log N) #t sequence length.
 type Table struct {
-	entries   []tableEntry
-	byKey     map[tableKey]int
-	deadCount int
+	entries    []tableEntry
+	byKey      map[tableKey]int
+	deadCount  int
+	sourcePath string
+	source     []byte
 }
 
 // NewTable allocates an empty ordered Lua table.

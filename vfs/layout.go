@@ -221,6 +221,15 @@ func (f *layoutFS) ManifestHash() (string, error) {
 	return f.manifest.ManifestHash()
 }
 
+// ProviderIDs forwards the wrapped view's mounted provider identifiers so
+// diagnostics retain searched providers even when a file is absent.
+func (f *layoutFS) ProviderIDs() []string {
+	if lister, ok := f.inner.(interface{ ProviderIDs() []string }); ok {
+		return lister.ProviderIDs()
+	}
+	return nil
+}
+
 // layoutRangeFS is the view Apply returns over a wrapped view that offers
 // byte-range reads. It is the same read view with one more method, so the
 // redirection is described once.

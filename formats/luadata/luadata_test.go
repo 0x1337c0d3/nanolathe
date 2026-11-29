@@ -1364,3 +1364,46 @@ return {
 		}
 	}
 }
+
+func TestDecodeTypeErrorAttachesSourcePathAndSnippet(t *testing.T) {
+	src := "return {\n\tmaxvelocity = \"fast\",\n\tbad = true,\n}\n"
+	v, err := Eval([]byte(src), "units/bad.lua", nil, DefaultLimits())
+	if err != nil {
+		t.Fatalf("Eval: %v", err)
+	}
+	tbl, ok := v.AsTable()
+	if !ok {
+		t.Fatal("expected table")
+	}
+	if _, err := Int64Or(tbl, "maxvelocity", 0); err == nil {
+		t.Fatal("expected type error for maxvelocity")
+	} else {
+		var luaErr *Error
+		if !errors.As(err, &luaErr) {
+			t.Fatalf("expected *luadata.Error, got %T", err)
+		}
+		if luaErr.Kind != ErrType {
+			t.Fatalf("Kind = %v, want ErrType", luaErr.Kind)
+		}
+		if luaErr.LogicalPath != "units/bad.lua" {
+			t.Fatalf("LogicalPath = %q, want units/bad.lua", luaErr.LogicalPath)
+		}
+		if luaErr.Line != 2 {
+			t.Fatalf("Line = %d, want 2", luaErr.Line)
+		}
+		if luaErr.Snippet == "" || !strings.Contains(luaErr.Snippet, "maxvelocity") {
+			t.Fatalf("Snippet = %q, want line containing maxvelocity", luaErr.Snippet)
+		}
+	}
+
+	wrapped := WithContext(nil, WithSourceSnippet(
+		&Error{Kind: ErrType, Line: 2, Column: 1, Msg: "bad field", Providers: []string{"dev-dir"}},
+		[]byte(src),
+	), "units/bad.lua")
+	text := wrapped.Error()
+	for _, want := range []string{"units/bad.lua", "providers searched [dev-dir]", "(2:1):", "maxvelocity"} {
+		if !strings.Contains(text, want) {
+			t.Fatalf("diagnostic %q missing %q", text, want)
+		}
+	}
+}

@@ -1,8 +1,11 @@
 package main
 
 import (
+	"fmt"
 	"image/color"
 	"math"
+	"strings"
+	"unicode/utf8"
 
 	"github.com/hajimehoshi/ebiten/v2"
 	"github.com/nanolathe-gg/nanolathe/internal/platform/screenkit"
@@ -206,15 +209,92 @@ func (k *nlKit) drawHintsBar(screen *ebiten.Image, hints [][2]string) {
 	}
 }
 
+func wrapDiagnosticLines(text string, measure func(string) float64, width float64) []string {
+	text = strings.ReplaceAll(text, "\r\n", "\n")
+	text = strings.ReplaceAll(text, "\r", "\n")
+	paras := strings.Split(text, "\n")
+	if len(paras) == 0 {
+		return []string{""}
+	}
+	var out []string
+	for _, p := range paras {
+		if p == "" {
+			out = append(out, "")
+			continue
+		}
+		if measure == nil || width <= 0 || measure(p) <= width {
+			out = append(out, p)
+			continue
+		}
+		s := p
+		for s != "" {
+			if measure(s) <= width {
+				out = append(out, s)
+				break
+			}
+			cut := -1
+			lastDelim := -1
+			for i, r := range s {
+				_, size := utf8.DecodeRuneInString(s[i:])
+				end := i + size
+				if measure(s[:end]) > width {
+					break
+				}
+				cut = end
+				switch r {
+				case ' ', '/', '\\', '_', ',', '.', ':', '-', '|':
+					lastDelim = end
+				}
+			}
+			if lastDelim > 0 {
+				cut = lastDelim
+			}
+			if cut <= 0 {
+				_, size := utf8.DecodeRuneInString(s)
+				cut = max(1, size)
+			}
+			piece := strings.TrimRight(s[:cut], " ")
+			if piece == "" {
+				piece = s[:cut]
+			}
+			out = append(out, piece)
+			s = strings.TrimLeft(s[cut:], " ")
+		}
+	}
+	if len(out) == 0 {
+		out = append(out, "")
+	}
+	return out
+}
+
 func (k *nlKit) drawErrorModal(screen *ebiten.Image, title, message string, dismiss func()) {
 	u := k.u()
 	screenkit.Fill(screen, screenkit.Rect{W: k.width, H: k.height}, color.RGBA{0, 0, 0, 165})
 	k.hits.Add(screenkit.Region{ID: "nl-error-block", Rect: screenkit.Rect{W: k.width, H: k.height}})
-	w, h := 620*u, 230*u
+	w := min(780*u, max(320*u, k.width-80*u))
+	st := screenkit.Style{Size: 13.5 * u, Top: nlBody, Verbatim: true}
+	lines := wrapDiagnosticLines(message, func(s string) float64 { return k.fonts.Body.Measure(s, st) }, w-64*u)
+	lineStep := 13.5 * u * 1.65
+	headerH := 82 * u
+	footerH := 76 * u
+	maxH := max(200*u, k.height-64*u)
+	maxVisible := max(3, int((maxH-headerH-footerH)/lineStep))
+	visible := min(len(lines), maxVisible)
+	k.errMaxScroll = max(0, len(lines)-visible)
+	k.errScroll = max(0, min(k.errScroll, k.errMaxScroll))
+	h := max(200*u, headerH+float64(visible)*lineStep+footerH)
 	r := screenkit.Rect{X: k.width/2 - w/2, Y: k.height/2 - h/2, W: w, H: h}
 	k.well(screen, r, 1)
-	k.fonts.Display.Draw(screen, title, r.X+32*u, r.Y+54*u, screenkit.Style{Size: 22 * u, Tracking: 0.04, Top: nlAmber, Upper: true})
-	k.fonts.Body.DrawWrapped(screen, message, r.X+32*u, r.Y+82*u, w-64*u, 1.85, screenkit.Style{Size: 13.5 * u, Top: nlBody})
+	k.fonts.Display.Draw(screen, title, r.X+32*u, r.Y+52*u, screenkit.Style{Size: 22 * u, Tracking: 0.04, Top: nlAmber, Upper: true})
+	y := r.Y + headerH + 13.5*u
+	for _, line := range lines[k.errScroll : k.errScroll+visible] {
+		k.fonts.Body.Draw(screen, line, r.X+32*u, y, st)
+		y += lineStep
+	}
+	if k.errMaxScroll > 0 {
+		hint := fmt.Sprintf("Lines %d-%d of %d (Up/Down or wheel to scroll)", k.errScroll+1, k.errScroll+visible, len(lines))
+		k.fonts.Body.Draw(screen, hint, r.X+32*u, r.Y+h-38*u, screenkit.Style{Size: 11 * u, Top: nlDim, Verbatim: true})
+	}
 	bw := 160 * u
 	k.button(screen, "nl-error-ok", screenkit.Rect{X: r.X + w - 32*u - bw, Y: r.Y + h - 64*u, W: bw, H: 42 * u}, "OK", true, false, dismiss)
 }

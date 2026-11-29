@@ -159,7 +159,7 @@ func compileLuaCanBuild(fs vfs.FSOps, root *luadata.Table, logicalPath string, p
 	}
 	cbTbl, isTbl := cbEntry.Value.AsTable()
 	if !isTbl {
-		return luadata.WithContext(fs, &luadata.Error{
+		return luaTableContext(fs, root, &luadata.Error{
 			Kind:        luadata.ErrType,
 			LogicalPath: logicalPath,
 			Line:        cbEntry.Line,
@@ -177,7 +177,7 @@ func compileLuaCanBuild(fs vfs.FSOps, root *luadata.Table, logicalPath string, p
 		}
 		btnTbl, isTbl := e.Value.AsTable()
 		if !isTbl {
-			return luadata.WithContext(fs, &luadata.Error{
+			return luaTableContext(fs, cbTbl, &luadata.Error{
 				Kind:        luadata.ErrType,
 				LogicalPath: logicalPath,
 				Line:        e.Line,
@@ -195,7 +195,7 @@ func compileLuaCanBuild(fs vfs.FSOps, root *luadata.Table, logicalPath string, p
 		for _, item := range btnTbl.IPairs() {
 			btn, isStr := item.Value.AsString()
 			if !isStr {
-				return luadata.WithContext(fs, &luadata.Error{
+				return luaTableContext(fs, btnTbl, &luadata.Error{
 					Kind:        luadata.ErrType,
 					LogicalPath: logicalPath,
 					Line:        item.Line,

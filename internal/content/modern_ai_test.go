@@ -429,3 +429,28 @@ func TestModernAIConfigValidateRejectsCorruptStructs(t *testing.T) {
 		})
 	}
 }
+
+func TestModernAIDiagnosticThroughRecordingFSIncludesProvidersAndSnippet(t *testing.T) {
+	src := "return {\n\tschema_version = 1,\n\tpersonas = { medium = { apm = \"bad\" } },\n}\n"
+	fs := modernAITestFS(t, map[string][]byte{
+		"gamedata/modern_ai.lua": []byte(src),
+	})
+	rec := newRecordingFS(fs)
+	_, _, err := compileModernAIWithDeps(rec)
+	if err == nil {
+		t.Fatal("expected error for non-integer apm")
+	}
+	var lerr *luadata.Error
+	if !errors.As(err, &lerr) {
+		t.Fatalf("expected *luadata.Error, got %T (%v)", err, err)
+	}
+	text := err.Error()
+	for _, want := range []string{"gamedata/modern_ai.lua", "providers searched [", "3:", `apm = "bad"`} {
+		if !strings.Contains(text, want) {
+			t.Fatalf("modern_ai diagnostic %q missing %q", text, want)
+		}
+	}
+	if len(rec.ProviderIDs()) == 0 {
+		t.Fatal("recordingFS.ProviderIDs() returned empty slice for non-empty vfs.FS")
+	}
+}

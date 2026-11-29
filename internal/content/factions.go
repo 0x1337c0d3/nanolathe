@@ -409,7 +409,7 @@ func composeFactionPlacements(fs vfs.FSOps, units map[string]*UnitDef, placement
 				} else {
 					tbl, isTbl := entry.Value.AsTable()
 					if !isTbl {
-						return nil, luadata.WithContext(fs, &luadata.Error{
+						return nil, luaTableContext(fs, root, &luadata.Error{
 							Kind:        luadata.ErrType,
 							LogicalPath: chosenPath,
 							Line:        entry.Line,
@@ -426,7 +426,7 @@ func composeFactionPlacements(fs vfs.FSOps, units map[string]*UnitDef, placement
 				for item, e := range menusTbl.IPairs() {
 					itemTbl, isTbl := e.Value.AsTable()
 					if !isTbl {
-						return nil, luadata.WithContext(fs, &luadata.Error{
+						return nil, luaTableContext(fs, menusTbl, &luadata.Error{
 							Kind:        luadata.ErrType,
 							LogicalPath: chosenPath,
 							Line:        e.Line,

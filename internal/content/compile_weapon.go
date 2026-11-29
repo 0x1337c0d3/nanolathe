@@ -732,7 +732,7 @@ func compileWeaponLuaRecord(fs vfs.FSOps, tbl *luadata.Table, sectionName, logic
 	if dmgEntry, ok := lookupLuaField(tbl, "damage"); ok && !dmgEntry.Value.IsNil() {
 		dmgTbl, isTbl := dmgEntry.Value.AsTable()
 		if !isTbl {
-			return nil, luadata.WithContext(fs, &luadata.Error{
+			return nil, luaTableContext(fs, tbl, &luadata.Error{
 				Kind:        luadata.ErrType,
 				LogicalPath: logicalPath,
 				Line:        dmgEntry.Line,

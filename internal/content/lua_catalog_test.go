@@ -994,3 +994,37 @@ func TestLuaUnitUnknownIDAndScalarCanBuildParity(t *testing.T) {
 		}
 	}
 }
+
+func TestLuaSchemaDiagnosticIncludesLogicalPathProvidersAndSnippet(t *testing.T) {
+	// Schema error inside gamedata/sidedata.lua through layoutFS carries
+	// logical path, providers searched, line:col, and snippet.
+	fs := newFixtureFS(t,
+		fixtureFile{path: "gamedatae/sidedata.lua", data: "return {\n\tsides = \"bad\",\n}\n"},
+	)
+	wrapped := vfs.NewLayout(map[string]string{"gamedata": "gamedataE"}).Apply(fs)
+	_, err := CompileSides(wrapped)
+	if err == nil {
+		t.Fatal("expected error for invalid sides type")
+	}
+	text := err.Error()
+	for _, want := range []string{"gamedata/sidedata.lua", "providers searched [", "2:", `sides = "bad"`} {
+		if !strings.Contains(text, want) {
+			t.Fatalf("sidedata diagnostic %q missing %q", text, want)
+		}
+	}
+
+	// Unit schema error in units/bad.lua carries logical path, providers, line, snippet.
+	unitFS := newFixtureFS(t,
+		fixtureFile{path: "units/bad.lua", data: "return {\n\tunitname = \"BADUNIT\",\n\tcanbuild = { 123 },\n}\n"},
+	)
+	_, uerr := compileUnitsWithLanguage(unitFS, "")
+	if uerr == nil {
+		t.Fatal("expected unit schema error")
+	}
+	utext := uerr.Error()
+	for _, want := range []string{"units/bad.lua", "providers searched [", "3:", "canbuild = { 123 }"} {
+		if !strings.Contains(utext, want) {
+			t.Fatalf("unit diagnostic %q missing %q", utext, want)
+		}
+	}
+}
