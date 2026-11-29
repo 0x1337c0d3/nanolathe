@@ -12,6 +12,7 @@ import (
 	"github.com/nanolathe-gg/nanolathe/internal/cob"
 	"github.com/nanolathe-gg/nanolathe/internal/cob/bos"
 	"github.com/nanolathe-gg/nanolathe/internal/content"
+	"github.com/nanolathe-gg/nanolathe/internal/sim/rng"
 	"github.com/nanolathe-gg/nanolathe/vfs"
 )
 
@@ -31,6 +32,21 @@ const (
 	cobOpJumpIfFalse = uint32(0x10066000)
 	cobOpExplode     = uint32(0x10071000)
 )
+
+type testExplosionSink struct {
+	shatter []cob.ShatterExplosion
+	bitmaps []cob.BitmapExplosion
+}
+
+func (s *testExplosionSink) AdmitWholePiece(cob.WholePieceExplosion) bool { return false }
+func (s *testExplosionSink) AdmitShatter(e cob.ShatterExplosion) bool {
+	s.shatter = append(s.shatter, e)
+	return false
+}
+func (s *testExplosionSink) AdmitBitmap(e cob.BitmapExplosion) bool {
+	s.bitmaps = append(s.bitmaps, e)
+	return false
+}
 
 func runScriptAndCaptureReturn(t *testing.T, prog *cob.Program, name string, args ...int32) int32 {
 	t.Helper()
@@ -192,7 +208,7 @@ func TestCobBosF5Decompiler_Tier1(t *testing.T) {
 	})
 
 	t.Run("explode_symbolic_flags", func(t *testing.T) {
-		const flags = 0x01 | 0x02 | 0x04 | 0x10 | 0x100 // FIRE | SMOKE | SHATTER | EXPLODE_ON_HIT | BITMAP1
+		const flags = 0x01 | 0x02 | 0x08 | 0x10 | 0x100 // SHATTER | EXPLODE_ON_HIT | SMOKE | FIRE | BITMAP1
 		raw := buildCOBBytes(cobBuildSpec{
 			Scripts:       []string{"Killed"},
 			ScriptIndexes: []uint32{0},
@@ -221,8 +237,34 @@ func TestCobBosF5Decompiler_Tier1(t *testing.T) {
 		if err != nil {
 			t.Fatalf("bos.Compile: %v", err)
 		}
-		if !slices.Equal(recompiled.Code, prog.Code) {
-			t.Fatalf("explode recompile Code mismatch:\ngot:  %v\nwant: %v", recompiled.Code, prog.Code)
+		reDecompiled, err := bos.Decompile(recompiled)
+		if err != nil {
+			t.Fatalf("bos.Decompile(recompiled): %v", err)
+		}
+		if reDecompiled != src {
+			t.Fatalf("explode decompile round-trip mismatch:\ngot:\n%s\nwant:\n%s", reDecompiled, src)
+		}
+		runExplode := func(p *cob.Program) ([]cob.ShatterExplosion, []cob.BitmapExplosion) {
+			vm := cob.NewVM(p)
+			sim := rng.NewSimulation(1)
+			vm.SetSimulationRNG(&sim)
+			sink := &testExplosionSink{}
+			vm.SetExplosionSink(sink)
+			if !vm.StartByName("Killed", []int32{0, 0}) {
+				t.Fatal("StartByName(Killed) failed")
+			}
+			vm.Drain(1)
+			return sink.shatter, sink.bitmaps
+		}
+		origShatter, origBitmaps := runExplode(prog)
+		gotShatter, gotBitmaps := runExplode(recompiled)
+		if !slices.Equal(gotShatter, origShatter) || !slices.Equal(gotBitmaps, origBitmaps) {
+			t.Fatalf("explode VM semantics mismatch: shatter %+v vs %+v, bitmaps %+v vs %+v",
+				gotShatter, origShatter, gotBitmaps, origBitmaps)
+		}
+		if len(gotShatter) != 1 || gotShatter[0].Flags != cob.ExplosionFire|cob.ExplosionSmoke|cob.ExplosionShatter|cob.ExplosionShatterOnHit ||
+			len(gotBitmaps) != 1 || gotBitmaps[0].Kind != cob.BitmapExplosionPrimary {
+			t.Fatalf("unexpected explode events: shatter=%+v bitmaps=%+v", gotShatter, gotBitmaps)
 		}
 	})
 
@@ -905,17 +947,28 @@ func TestCobBosF7ScriptPrecedence_Tier2_Boundary(t *testing.T) {
 		}
 	})
 
-	t.Run("load_from_fs_respects_bos_directory_precedence", func(t *testing.T) {
+	t.Run("load_unit_script_respects_bos_directory_precedence", func(t *testing.T) {
 		fs := legacyWithCustomArmflashScripts(t, nil, []dirMountSpec{{
 			Priority: 50,
 			Files:    map[string][]byte{"scripts/armflash.bos": bosSource},
 		}}, map[string][]byte{"scripts/armflash.cob": cobWinBytes})
-		prog, found, err := cob.LoadFromFS(fs, "armflash")
+		prog, prov, _, found, err := content.LoadUnitScript(fs, "armflash")
 		if err != nil || !found || prog == nil {
-			t.Fatalf("cob.LoadFromFS = %v, found=%v, err=%v", prog, found, err)
+			t.Fatalf("content.LoadUnitScript = %v, found=%v, err=%v", prog, found, err)
+		}
+		if prov.ProviderType != "directory" || prov.LogicalPath != "scripts/armflash.bos" {
+			t.Fatalf("unexpected provenance for directory .bos winner: %+v", prov)
 		}
 		if got := runScriptAndCaptureReturn(t, prog, "Create"); got != 202 {
 			t.Fatalf("Create() = %d, want 202", got)
+		}
+		// cob.LoadFromFS loads binary .cob scripts directly.
+		cobProg, cobFound, err := cob.LoadFromFS(fs, "armflash")
+		if err != nil || !cobFound || cobProg == nil {
+			t.Fatalf("cob.LoadFromFS = %v, found=%v, err=%v", cobProg, cobFound, err)
+		}
+		if got := runScriptAndCaptureReturn(t, cobProg, "Create"); got != 101 {
+			t.Fatalf("cob.LoadFromFS Create() = %d, want 101", got)
 		}
 	})
 

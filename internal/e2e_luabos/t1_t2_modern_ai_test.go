@@ -17,13 +17,25 @@ import (
 	"github.com/nanolathe-gg/nanolathe/formats"
 	"github.com/nanolathe-gg/nanolathe/internal/ai"
 	"github.com/nanolathe-gg/nanolathe/internal/content"
+	"github.com/nanolathe-gg/nanolathe/internal/economy"
 	"github.com/nanolathe-gg/nanolathe/internal/gameplay"
 	"github.com/nanolathe-gg/nanolathe/internal/headless"
 	"github.com/nanolathe-gg/nanolathe/internal/replay"
 	"github.com/nanolathe-gg/nanolathe/internal/save"
 	"github.com/nanolathe-gg/nanolathe/internal/session"
 	"github.com/nanolathe-gg/nanolathe/internal/settings"
+	"github.com/nanolathe-gg/nanolathe/internal/units"
 )
+
+type e2eStubModernAIStep struct{}
+
+func (e2eStubModernAIStep) Step(m *ai.Manager, tick uint32, w *units.World, econ *economy.Service) {
+	ai.RetailPlanner{}.Step(m, tick, w, econ)
+}
+
+func (e2eStubModernAIStep) ControlsModernAI(*ai.Manager) bool { return true }
+
+func init() { session.RegisterModernAI(e2eStubModernAIStep{}) }
 
 func repoRootForE2E(t *testing.T) string {
 	t.Helper()
@@ -228,12 +240,12 @@ func TestModernAIF17CatalogLua_Tier1(t *testing.T) {
 
 	t.Run("custom_modern_ai_lua_overrides_personas_and_unit_overrides", func(t *testing.T) {
 		overrideLua := buildLuaModernAI(map[string]luaModernPersonaSpec{
-			"easy":   {ThinkEvery: 45, Reaction: 24, APM: 30, Burst: 4, Attention: 1, Skill: 30, Ambition: 50, IncomePct: 80},
-			"medium": {ThinkEvery: 20, Reaction: 12, APM: 80, Burst: 10, Attention: 3, Skill: 65, Ambition: 90, IncomePct: 100},
-			"hard":   {ThinkEvery: 10, Reaction: 6, APM: 140, Burst: 16, Attention: 4, Skill: 85, Ambition: 110, IncomePct: 115},
-			"max":    {ThinkEvery: 5, Reaction: 2, APM: 220, Burst: 24, Attention: 5, Skill: 100, Ambition: 125, IncomePct: 130},
+			"easy":   {ThinkEvery: 45, Reaction: 24, APM: 30, Burst: 4, Attention: 1, Skill: 30, Ambition: 50},
+			"medium": {ThinkEvery: 20, Reaction: 12, APM: 80, Burst: 10, Attention: 3, Skill: 65, Ambition: 90},
+			"hard":   {ThinkEvery: 10, Reaction: 6, APM: 140, Burst: 16, Attention: 4, Skill: 85, Ambition: 95},
+			"max":    {ThinkEvery: 5, Reaction: 2, APM: 220, Burst: 24, Attention: 5, Skill: 100, Ambition: 100},
 		}, map[string]map[string]int{
-			"ARMFLASH": {"weight_pct": 140},
+			"ARMFLASH": {"weight_permille": 1400},
 		})
 		cat, _ := compilePureLuaCatalog(t, map[string][]byte{
 			"gamedata/modern_ai.lua": []byte(overrideLua),
@@ -249,14 +261,14 @@ func TestModernAIF17CatalogLua_Tier1(t *testing.T) {
 	t.Run("modern_ai_lua_require_submodules_and_tables", func(t *testing.T) {
 		cat, _ := compilePureLuaCatalog(t, map[string][]byte{
 			"ai/modern/personas.lua": []byte(`return {
-	easy = { think_every = 40, reaction = 20, apm = 35, burst = 5, attention = 1, skill = 35, ambition = 55, income_pct = 100 },
-	medium = { think_every = 24, reaction = 14, apm = 70, burst = 9, attention = 2, skill = 60, ambition = 85, income_pct = 100 },
-	hard = { think_every = 12, reaction = 8, apm = 130, burst = 14, attention = 3, skill = 85, ambition = 105, income_pct = 100 },
-	max = { think_every = 6, reaction = 3, apm = 200, burst = 20, attention = 4, skill = 100, ambition = 120, income_pct = 100 },
+	easy = { think_every = 40, reaction = 20, apm = 35, burst = 5, attention = 1, skill = 35, ambition = 55 },
+	medium = { think_every = 24, reaction = 14, apm = 70, burst = 9, attention = 2, skill = 60, ambition = 85 },
+	hard = { think_every = 12, reaction = 8, apm = 130, burst = 14, attention = 3, skill = 85, ambition = 95 },
+	max = { think_every = 6, reaction = 3, apm = 200, burst = 20, attention = 4, skill = 100, ambition = 100 },
 }`),
 			"ai/modern/overrides.lua": []byte(`return {
-	["ARMFLASH"] = { weight_pct = 150, ban = 0 },
-	["ARMCOM"] = { weight_pct = 100 },
+	["ARMFLASH"] = { weight_permille = 1500, ban = false },
+	["ARMCOM"] = { weight_permille = 1000 },
 }`),
 			"gamedata/modern_ai.lua": []byte(`
 local personas = require("ai/modern/personas")
@@ -274,14 +286,14 @@ return {
 
 	t.Run("modern_ai_lua_float_and_percentage_narrowing_deterministic", func(t *testing.T) {
 		src := `
-local mult = float64(1.25)
-local scaled_pct = math.floor(float64(100) * mult + 0.5)
+local mult = 1.25
+local scaled_permille = math.floor(1000.0 * mult + 0.5)
 return {
 	personas = {
-		medium = { think_every = 25, reaction = 12, apm = 75, burst = 9, attention = 2, skill = 65, ambition = 90, income_pct = scaled_pct },
+		medium = { think_every = 25, reaction = 12, apm = 75, burst = 9, attention = 2, skill = 65, ambition = 90 },
 	},
 	unit_overrides = {
-		["ARMFLASH"] = { weight_pct = scaled_pct },
+		["ARMFLASH"] = { weight_permille = scaled_permille },
 	},
 }
 `
@@ -299,9 +311,9 @@ return {
 		bin := buildCmdBinary(t, "./cmd/nanolathe-headless", "nanolathe-headless")
 		root := writeDirTree(t, t.TempDir(), buildPlayablePureLuaMap(t))
 		customAI := buildLuaModernAI(map[string]luaModernPersonaSpec{
-			"medium": {ThinkEvery: 15, Reaction: 8, APM: 90, Burst: 10, Attention: 3, Skill: 70, Ambition: 95, IncomePct: 100},
+			"medium": {ThinkEvery: 15, Reaction: 8, APM: 90, Burst: 10, Attention: 3, Skill: 70, Ambition: 95},
 		}, map[string]map[string]int{
-			"ARMFLASH": {"weight_pct": 160},
+			"ARMFLASH": {"weight_permille": 1600},
 		})
 		if err := os.WriteFile(filepath.Join(root, "gamedata", "modern_ai.lua"), []byte(customAI), 0o644); err != nil {
 			t.Fatal(err)
@@ -423,10 +435,10 @@ func TestModernAIF17CatalogLua_Tier2_Boundary(t *testing.T) {
 	t.Run("directory_overlay_overrides_hpi_modern_ai_lua", func(t *testing.T) {
 		base := buildMinimalLegacyCatalogMap(t)
 		base["gamedata/modern_ai.lua"] = []byte(buildLuaModernAI(map[string]luaModernPersonaSpec{
-			"medium": {ThinkEvery: 40, Reaction: 20, APM: 50, Burst: 6, Attention: 2, Skill: 50, Ambition: 75, IncomePct: 100},
+			"medium": {ThinkEvery: 40, Reaction: 20, APM: 50, Burst: 6, Attention: 2, Skill: 50, Ambition: 75},
 		}, nil))
 		dirOverride := buildLuaModernAI(map[string]luaModernPersonaSpec{
-			"medium": {ThinkEvery: 12, Reaction: 6, APM: 120, Burst: 12, Attention: 4, Skill: 80, Ambition: 110, IncomePct: 100},
+			"medium": {ThinkEvery: 12, Reaction: 6, APM: 120, Burst: 12, Attention: 4, Skill: 80, Ambition: 95},
 		}, nil)
 		fsHPIOnly := mountOverlayVFS(t, []hpiMountSpec{{Name: "base.hpi", Priority: 10, Files: archiveFilesFromMap(base)}}, nil)
 		fsOverlay := mountOverlayVFS(t, []hpiMountSpec{{Name: "base.hpi", Priority: 10, Files: archiveFilesFromMap(base)}}, []dirMountSpec{{
@@ -499,8 +511,8 @@ func TestModernAIF18PrecedenceAndPersistence_Tier1(t *testing.T) {
 
 		catMod, fsMod := compilePureLuaCatalog(t, map[string][]byte{
 			"gamedata/modern_ai.lua": []byte(buildLuaModernAI(map[string]luaModernPersonaSpec{
-				"medium": {ThinkEvery: 18, Reaction: 9, APM: 110, Burst: 12, Attention: 3, Skill: 75, Ambition: 95, IncomePct: 100},
-			}, map[string]map[string]int{"ARMFLASH": {"weight_pct": 140}})),
+				"medium": {ThinkEvery: 18, Reaction: 9, APM: 110, Burst: 12, Attention: 3, Skill: 75, Ambition: 95},
+			}, map[string]map[string]int{"ARMFLASH": {"weight_permille": 1400}})),
 		})
 		srcMod, err := content.CaptureSimulationSources(fsMod, "testmap")
 		if err != nil {
@@ -636,8 +648,8 @@ func TestModernAIF18PrecedenceAndPersistence_Tier1(t *testing.T) {
 	t.Run("replay_header_and_compose_preserves_non_stock_modern_ai", func(t *testing.T) {
 		files := buildPlayablePureLuaMap(t)
 		files["gamedata/modern_ai.lua"] = []byte(buildLuaModernAI(map[string]luaModernPersonaSpec{
-			"medium": {ThinkEvery: 20, Reaction: 10, APM: 95, Burst: 11, Attention: 3, Skill: 70, Ambition: 95, IncomePct: 100},
-		}, map[string]map[string]int{"ARMFLASH": {"weight_pct": 135}}))
+			"medium": {ThinkEvery: 20, Reaction: 10, APM: 95, Burst: 11, Attention: 3, Skill: 70, Ambition: 95},
+		}, map[string]map[string]int{"ARMFLASH": {"weight_permille": 1350}}))
 		fs := mountOverlayVFS(t, nil, []dirMountSpec{{Priority: 20, Files: files}})
 		cat, err := content.CompileWithOptions(fs, content.Options{})
 		if err != nil {
@@ -745,8 +757,8 @@ func TestModernAIF18PrecedenceAndPersistence_Tier2_Boundary(t *testing.T) {
 		if err := os.WriteFile(settingsPath, badSettings, 0o644); err != nil {
 			t.Fatal(err)
 		}
-		// --verify-replay with --mod none exercises resolveStartupAIOverrides reading settings.json (unlike --check-install or --headless).
-		cmd := exec.Command(bin, "--verify-replay", filepath.Join(tmp, "unused.nlrep"), "--mod", "none", "--root", root)
+		// Startup without displayless flags reads settings.json modernAI and rejects invalid difficulty keys before entering the shell.
+		cmd := exec.Command(bin, "--mod", "none", "--root", root)
 		cmd.Env = append(os.Environ(), settings.EnvPath+"="+settingsPath, "XDG_DATA_HOME="+t.TempDir())
 		out, err := cmd.CombinedOutput()
 		if err == nil {
@@ -757,7 +769,7 @@ func TestModernAIF18PrecedenceAndPersistence_Tier2_Boundary(t *testing.T) {
 		}
 	})
 
-	t.Run("replay_compose_rejects_mismatched_modern_ai_content", func(t *testing.T) {
+	t.Run("replay_compose_and_admission_enforce_modern_ai_content_contract", func(t *testing.T) {
 		stockFiles := buildPlayablePureLuaMap(t)
 		fsStock := mountOverlayVFS(t, nil, []dirMountSpec{{Priority: 20, Files: stockFiles}})
 		catStock, err := content.CompileWithOptions(fsStock, content.Options{})
@@ -766,34 +778,109 @@ func TestModernAIF18PrecedenceAndPersistence_Tier2_Boundary(t *testing.T) {
 		}
 		cfg := session.DirectSkirmishConfig("portable")
 		cfg.ApplyDefaults()
-		req := headless.FreshBattleRequest{
+		reqStock := headless.FreshBattleRequest{
 			Kind: headless.ScenarioSkirmish, Map: "portable", Skirmish: cfg, Gameplay: gameplay.Modern,
 			LocalOwner: -1, SimulationSeed: 7, CRTSeed: 11, FS: fsStock, Catalog: catStock,
 		}
-		fb, err := headless.ComposeFreshBattle(req)
+		mcfgStock, err := headless.MatchConfigForFreshBattle(reqStock, session.MatchRoomInputs{})
 		if err != nil {
 			t.Fatal(err)
 		}
-		mcfg, err := headless.MatchConfigForFreshBattle(req, session.MatchRoomInputs{})
+		inputsStock, err := session.FreezeMatchInputs(fsStock, catStock, mcfgStock, nil)
 		if err != nil {
 			t.Fatal(err)
 		}
-		hdr, err := replay.SinglePlayerHeader(fb.Session, mcfg)
+		sessStock, err := session.NewAdmittedSkirmish(inputsStock, mcfgStock, nil)
 		if err != nil {
 			t.Fatal(err)
+		}
+		if err := sessStock.PrepareRecordedBattle(); err != nil {
+			t.Fatal(err)
+		}
+		hdrStock, err := replay.SinglePlayerHeader(sessStock, mcfgStock)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if hdrStock.Identity.Content == ([32]byte{}) {
+			t.Fatal("expected non-zero Identity.Content in SinglePlayerHeader from frozen simulation inputs")
 		}
 
+		// Non-stock ModernAI catalog inputs are rejected when admitted against a stock MatchConfig.
 		modFiles := buildPlayablePureLuaMap(t)
 		modFiles["gamedata/modern_ai.lua"] = []byte(buildLuaModernAI(map[string]luaModernPersonaSpec{
-			"medium": {ThinkEvery: 10, Reaction: 5, APM: 140, Burst: 14, Attention: 4, Skill: 80, Ambition: 110, IncomePct: 100},
+			"medium": {ThinkEvery: 10, Reaction: 5, APM: 140, Burst: 14, Attention: 4, Skill: 80, Ambition: 95},
 		}, nil))
 		fsMod := mountOverlayVFS(t, nil, []dirMountSpec{{Priority: 20, Files: modFiles}})
 		catMod, err := content.CompileWithOptions(fsMod, content.Options{})
 		if err != nil {
 			t.Fatal(err)
 		}
-		if _, err := replay.Compose(hdr, replay.Content{FS: fsMod, Catalog: catMod}); !errors.Is(err, replay.ErrIncompatible) {
-			t.Fatalf("expected replay.ErrIncompatible on mismatched ModernAIConfig, got %v", err)
+		srcMod, err := content.CaptureSimulationSources(fsMod, "portable")
+		if err != nil {
+			t.Fatal(err)
+		}
+		inputsModRaw, err := content.FreezeSimulationInputs(srcMod, content.SimulationInputRequest{
+			Catalog:           catMod,
+			MapOTA:            "maps/portable.ota",
+			MapTNT:            "maps/portable.tnt",
+			AIProfile:         "default",
+			PreparingRuleName: "modern",
+			PreparingRuleBase: "modern",
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := session.ValidateMatchInputs(mcfgStock, inputsModRaw); !errors.Is(err, session.ErrMatchContentMismatch) {
+			t.Fatalf("expected session.ErrMatchContentMismatch for non-stock ModernAI vs stock config, got %v", err)
+		}
+
+		// A replay carrying non-stock ModernAIConfig via extension 21 preserves its ModernAI even on a stock install.
+		reqMod := headless.FreshBattleRequest{
+			Kind: headless.ScenarioSkirmish, Map: "portable", Skirmish: cfg, Gameplay: gameplay.Modern,
+			LocalOwner: -1, SimulationSeed: 7, CRTSeed: 11, FS: fsMod, Catalog: catMod,
+		}
+		mcfgMod, err := headless.MatchConfigForFreshBattle(reqMod, session.MatchRoomInputs{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		inputsMod, err := session.FreezeMatchInputs(fsMod, catMod, mcfgMod, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		sessMod, err := session.NewAdmittedSkirmish(inputsMod, mcfgMod, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := sessMod.PrepareRecordedBattle(); err != nil {
+			t.Fatal(err)
+		}
+		hdrMod, err := replay.SinglePlayerHeader(sessMod, mcfgMod)
+		if err != nil {
+			t.Fatal(err)
+		}
+		composedFromStock, err := replay.Compose(hdrMod, replay.Content{FS: fsStock, Catalog: catStock})
+		if err != nil {
+			t.Fatalf("replay.Compose with extension 21 on stock install failed: %v", err)
+		}
+		if composedFromStock.Catalog.ModernAI == nil || !composedFromStock.Catalog.ModernAI.Equal(catMod.ModernAI) {
+			t.Fatalf("replay.Compose did not preserve recorded ModernAIConfig")
+		}
+
+		// Mismatched non-overridden catalog content (unit stats) still rejects with replay.ErrIncompatible.
+		diffUnitFiles := buildPlayablePureLuaMap(t)
+		diffUnitFiles["units/armflash.lua"] = []byte(buildLuaUnit(luaUnitSpec{
+			UnitName: "ARMFLASH", Name: "Mutated Flash", Side: "ARM", ObjectName: "ARMFLASH",
+			MovementClass: "TANK2", SoundCategory: "ARM_TANK", Weapon1: "LASER_BASE",
+			MaxDamage: 9999, FootprintX: 2, FootprintZ: 2, BuildCostMetal: 100, BuildCostEnergy: 900,
+			CanMove: true, CanAttack: true, Downloadable: true,
+		}))
+		fsDiffUnit := mountOverlayVFS(t, nil, []dirMountSpec{{Priority: 20, Files: diffUnitFiles}})
+		catDiffUnit, err := content.CompileWithOptions(fsDiffUnit, content.Options{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := replay.Compose(hdrStock, replay.Content{FS: fsDiffUnit, Catalog: catDiffUnit}); !errors.Is(err, replay.ErrIncompatible) {
+			t.Fatalf("expected replay.ErrIncompatible on mismatched unit catalog content, got %v", err)
 		}
 	})
 }

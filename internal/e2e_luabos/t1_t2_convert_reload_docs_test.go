@@ -213,10 +213,14 @@ func TestConvertCLIF19_Tier2_Boundary(t *testing.T) {
 			t.Fatal(err)
 		}
 		mutated := strings.Replace(string(raw), "500", "9999", 1)
+		if mutated == string(raw) {
+			t.Fatalf("could not mutate MaxDamage in:\n%s", string(raw))
+		}
 		if err := os.WriteFile(unitPath, []byte(mutated), 0o644); err != nil {
 			t.Fatal(err)
 		}
-		out, err := exec.Command(bin, "--root", legacyRoot, "--out", outDir, "--verify").CombinedOutput()
+		// Use --only mod-manifest --verify so --out's mutated units/armflash.lua is preserved and verified against legacyRoot.
+		out, err := exec.Command(bin, "--root", legacyRoot, "--out", outDir, "--only", "mod-manifest", "--verify").CombinedOutput()
 		if err == nil {
 			t.Fatalf("expected --verify to fail after mutating units/armflash.lua, output:\n%s", string(out))
 		}
@@ -232,7 +236,8 @@ func TestConvertCLIF19_Tier2_Boundary(t *testing.T) {
 		if err := os.WriteFile(bosPath, []byte("piece base, turret, extra;\nCreate() { return (42); }\n"), 0o644); err != nil {
 			t.Fatal(err)
 		}
-		out, err := exec.Command(bin, "--root", legacyRoot, "--out", outDir, "--verify").CombinedOutput()
+		// Use --only mod-manifest --verify so --out's mutated scripts/armflash.bos is preserved and verified against legacyRoot.
+		out, err := exec.Command(bin, "--root", legacyRoot, "--out", outDir, "--only", "mod-manifest", "--verify").CombinedOutput()
 		if err == nil {
 			t.Fatalf("expected --verify to fail after mutating scripts/armflash.bos, output:\n%s", string(out))
 		}
@@ -379,7 +384,7 @@ func TestHotReloadProbesDiagnosticsF20_Tier2_Boundary(t *testing.T) {
 	t.Run("nanolathe_headless_broken_lua_diagnostic", func(t *testing.T) {
 		bin := buildCmdBinary(t, "./cmd/nanolathe", "nanolathe")
 		files := buildPlayablePureLuaMap(t)
-		files["units/armflash.lua"] = []byte("return {\n\tunitname = \"ARMFLASH\",\n\tmaxdamage = \n}\n")
+		files["units/armflash.lua"] = []byte("return {\n\tunitname = \"ARMFLASH\",\n\tmaxdamage = ???,\n}\n")
 		root := writeDirTree(t, t.TempDir(), files)
 		cmd := exec.Command(bin, "--headless", "--root", root, "--map", "portable", "--ticks", "1")
 		cmd.Env = append(os.Environ(), settings.EnvPath+"="+filepath.Join(t.TempDir(), "settings.json"), "XDG_DATA_HOME="+t.TempDir())

@@ -255,6 +255,13 @@ stand-alone config (`modlibrary.ReadConfigFile`) for a manual root stack or a
 displayless run, or in place of an installed mod's own to try a config before
 it is packaged; the settings key `contentProfile` is its saved form.
 
+The offline converter CLI (`cmd/nanolathe-convert` / `tools/convert-content`)
+also consumes `--mod-config` for source layout and limits when exporting legacy
+content to plain-text `.lua` and `.bos`, and emits a validated Schema 2
+`nanolathe-mod.json` in `--out` (honoring `--mod-id`, `--mod-name`, and
+`--mod-version`, and recording `content.limits` whenever active limits exceed
+`RetailLimits()`).
+
 **Schema 1** (`contentProfile`, `minimumGameplay`, `controls` and
 `buildMenuPageSize` beside the identity) stays readable, as identity only:
 the profiles it named no longer exist, so a schema 1 mod mounts as plain

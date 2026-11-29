@@ -1278,7 +1278,8 @@ func TestCatalogF15ClassicAILua_Tier1(t *testing.T) {
 				"any": {Weights: []luaAIWeightDirective{{Type: "ARMFLASH", Factor: 0.9}}},
 			})),
 		})
-		if cat.AIProfiles["rush"] == nil || cat.AIProfiles["rush"].Weight("any", "ARMFLASH") != 90 {
+		// float32(0.9) * 100 truncates toward zero to 89, matching retail float32 weight store.
+		if cat.AIProfiles["rush"] == nil || cat.AIProfiles["rush"].Weight("any", "ARMFLASH") != 89 {
 			t.Fatalf("rush AI profile = %+v", cat.AIProfiles["rush"])
 		}
 	})

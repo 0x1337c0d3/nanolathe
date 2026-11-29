@@ -35,8 +35,8 @@ func TestRealWorldScenarios_Tier4(t *testing.T) {
 		headlessBin := buildCmdBinary(t, "./cmd/nanolathe-headless", "nanolathe-headless")
 		files := buildPlayablePureLuaMap(t)
 		files["gamedata/modern_ai.lua"] = []byte(buildLuaModernAI(map[string]luaModernPersonaSpec{
-			"medium": {ThinkEvery: 20, Reaction: 10, APM: 90, Burst: 10, Attention: 3, Skill: 65, Ambition: 90, IncomePct: 100},
-		}, map[string]map[string]int{"ARMFLASH": {"weight_pct": 125}}))
+			"medium": {ThinkEvery: 20, Reaction: 10, APM: 90, Burst: 10, Attention: 3, Skill: 65, Ambition: 90},
+		}, map[string]map[string]int{"ARMFLASH": {"weight_permille": 1250}}))
 		root := writeDirTree(t, t.TempDir(), files)
 		repPath := filepath.Join(t.TempDir(), "s01_report.json")
 		cmd := exec.Command(headlessBin,
@@ -104,13 +104,13 @@ func TestRealWorldScenarios_Tier4(t *testing.T) {
 	t.Run("S03_layered_modern_ai_and_save_sidecar_roundtrip", func(t *testing.T) {
 		files := buildPlayablePureLuaMap(t)
 		files["ai/modern/tuning.lua"] = []byte(`return {
-	medium = { think_every = 21, reaction = 11, apm = 90, burst = 10, attention = 3, skill = 68, ambition = 92, income_pct = 100 },
+	medium = { think_every = 21, reaction = 11, apm = 90, burst = 10, attention = 3, skill = 68, ambition = 92 },
 }`)
 		files["gamedata/modern_ai.lua"] = []byte(`
 local p = require("ai/modern/tuning")
 return {
 	personas = p,
-	unit_overrides = { ["ARMFLASH"] = { weight_pct = 135 } },
+	unit_overrides = { ["ARMFLASH"] = { weight_permille = 1350 } },
 }
 `)
 		fs := mountOverlayVFS(t, nil, []dirMountSpec{{Priority: 20, Files: files}})
@@ -171,7 +171,7 @@ return {
 	t.Run("S04_replay_recording_and_deterministic_playback_with_lua_bos_and_modern_ai", func(t *testing.T) {
 		files := buildPlayablePureLuaMap(t)
 		files["gamedata/modern_ai.lua"] = []byte(buildLuaModernAI(map[string]luaModernPersonaSpec{
-			"medium": {ThinkEvery: 16, Reaction: 8, APM: 100, Burst: 11, Attention: 3, Skill: 75, Ambition: 95, IncomePct: 100},
+			"medium": {ThinkEvery: 16, Reaction: 8, APM: 100, Burst: 11, Attention: 3, Skill: 75, Ambition: 95},
 		}, nil))
 		fs := mountOverlayVFS(t, nil, []dirMountSpec{{Priority: 20, Files: files}})
 		cat, err := content.CompileWithOptions(fs, content.Options{})

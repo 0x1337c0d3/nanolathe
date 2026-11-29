@@ -2363,7 +2363,7 @@ four ordered steps (`Embedded -> Catalog.ModernAI -> settings.json -> --ai`):
 1. Embedded stock defaults matching the unconfigured baseline.
 2. `gamedata/modern_ai.lua` (with `require(...)` sub-modules resolved via the
    mounted VFS and integer/bool validation narrowed via `formats/luadata`),
-   recorded into `Catalog.ModernAI`.
+   recorded into `Catalog.ModernAI` (`*content.ModernAIConfig`).
 3. Per-user settings overrides (`settings.json`).
 4. Explicit `--ai` command-line overrides.
 

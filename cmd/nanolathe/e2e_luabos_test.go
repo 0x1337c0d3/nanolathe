@@ -13,13 +13,14 @@ import (
 	"time"
 
 	"github.com/nanolathe-gg/nanolathe/formats"
+	"github.com/nanolathe-gg/nanolathe/internal/ai"
 	"github.com/nanolathe-gg/nanolathe/internal/camera"
 	"github.com/nanolathe-gg/nanolathe/internal/client"
 	"github.com/nanolathe-gg/nanolathe/internal/cob"
+	"github.com/nanolathe-gg/nanolathe/internal/content"
 	"github.com/nanolathe-gg/nanolathe/internal/frame"
 	"github.com/nanolathe-gg/nanolathe/internal/gui"
 	"github.com/nanolathe-gg/nanolathe/internal/modlibrary"
-	"github.com/nanolathe-gg/nanolathe/internal/session"
 	"github.com/nanolathe-gg/nanolathe/internal/settings"
 	"github.com/nanolathe-gg/nanolathe/internal/ui"
 	"github.com/nanolathe-gg/nanolathe/vfs"
@@ -174,7 +175,7 @@ func TestOnlineContentHandlesLuaAndBOSFiles(t *testing.T) {
 		vfs.ArchiveFile{Path: "palettes/palette.pal", Data: pal},
 		vfs.ArchiveFile{Path: "palettes/guipal.pal", Data: pal},
 		vfs.ArchiveFile{Path: "gamedata/moveinfo.lua", Data: []byte("return { classes = { { name = \"KBOT2\", footprintx = 2, footprintz = 2 } } }\n")},
-		vfs.ArchiveFile{Path: "gamedata/sidedata.lua", Data: []byte("return { baseheight = 480, sides = { { name = \"ARM\", nameprefix = \"ARM\", commander = \"ARMCOM\", font = \"ARMFONT\", logo = {x1=0,y1=0,x2=1,y2=1}, energybar = {x1=0,y1=0,x2=1,y2=1}, energynum = {x1=0,y1=0,x2=1,y2=1}, energymax = {x1=0,y1=0,x2=1,y2=1}, energy0 = {x1=0,y1=0,x2=1,y2=1}, metalbar = {x1=0,y1=0,x2=1,y2=1}, metalnum = {x1=0,y1=0,x2=1,y2=1}, metalmax = {x1=0,y1=0,x2=1,y2=1}, metal0 = {x1=0,y1=0,x2=1,y2=1}, totalunits = {x1=0,y1=0,x2=1,y2=1}, totaltime = {x1=0,y1=0,x2=1,y2=1}, energyproduced = {x1=0,y1=0,x2=1,y2=1}, energyconsumed = {x1=0,y1=0,x2=1,y2=1}, metalproduced = {x1=0,y1=0,x2=1,y2=1}, metalconsumed = {x1=0,y1=0,x2=1,y2=1}, logo2 = {x1=0,y1=0,x2=1,y2=1}, unitname = {x1=0,y1=0,x2=1,y2=1}, damagebar = {x1=0,y1=0,x2=1,y2=1}, unitmetalmake = {x1=0,y1=0,x2=1,y2=1}, unitmetaluse = {x1=0,y1=0,x2=1,y2=1}, unitenergymake = {x1=0,y1=0,x2=1,y2=1}, unitenergyuse = {x1=0,y1=0,x2=1,y2=1}, missiontext = {x1=0,y1=0,x2=1,y2=1}, unitname2 = {x1=0,y1=0,x2=1,y2=1}, damagebar2 = {x1=0,y1=0,x2=1,y2=1}, name = {x1=0,y1=0,x2=1,y2=1}, description = {x1=0,y1=0,x2=1,y2=1}, reload1 = {x1=0,y1=0,x2=1,y2=1}, reload2 = {x1=0,y1=0,x2=1,y2=1}, reload3 = {x1=0,y1=0,x2=1,y2=1} } }, canbuild = {} }\n")},
+		vfs.ArchiveFile{Path: "gamedata/sidedata.lua", Data: []byte("return { baseheight = 480, sides = { { name = \"ARM\", nameprefix = \"ARM\", commander = \"ARMCOM\", font = \"ARMFONT\", anchors = { logo = {x1=0,y1=0,x2=1,y2=1}, energybar = {x1=0,y1=0,x2=1,y2=1}, energynum = {x1=0,y1=0,x2=1,y2=1}, energymax = {x1=0,y1=0,x2=1,y2=1}, energy0 = {x1=0,y1=0,x2=1,y2=1}, metalbar = {x1=0,y1=0,x2=1,y2=1}, metalnum = {x1=0,y1=0,x2=1,y2=1}, metalmax = {x1=0,y1=0,x2=1,y2=1}, metal0 = {x1=0,y1=0,x2=1,y2=1}, totalunits = {x1=0,y1=0,x2=1,y2=1}, totaltime = {x1=0,y1=0,x2=1,y2=1}, energyproduced = {x1=0,y1=0,x2=1,y2=1}, energyconsumed = {x1=0,y1=0,x2=1,y2=1}, metalproduced = {x1=0,y1=0,x2=1,y2=1}, metalconsumed = {x1=0,y1=0,x2=1,y2=1}, logo2 = {x1=0,y1=0,x2=1,y2=1}, unitname = {x1=0,y1=0,x2=1,y2=1}, damagebar = {x1=0,y1=0,x2=1,y2=1}, unitmetalmake = {x1=0,y1=0,x2=1,y2=1}, unitmetaluse = {x1=0,y1=0,x2=1,y2=1}, unitenergymake = {x1=0,y1=0,x2=1,y2=1}, unitenergyuse = {x1=0,y1=0,x2=1,y2=1}, missiontext = {x1=0,y1=0,x2=1,y2=1}, unitname2 = {x1=0,y1=0,x2=1,y2=1}, damagebar2 = {x1=0,y1=0,x2=1,y2=1}, name = {x1=0,y1=0,x2=1,y2=1}, description = {x1=0,y1=0,x2=1,y2=1}, reload1 = {x1=0,y1=0,x2=1,y2=1}, reload2 = {x1=0,y1=0,x2=1,y2=1}, reload3 = {x1=0,y1=0,x2=1,y2=1} } } }, canbuild = {} }\n")},
 		vfs.ArchiveFile{Path: "gamedata/los.tdf", Data: []byte("[TABLEINFO]\n{\n\tnumtables=0;\n}\n")},
 		vfs.ArchiveFile{Path: "gamedata/sound.lua", Data: []byte("return { categories = { { name = \"ARM_COM\", select1 = \"armcomsel\" } } }\n")},
 		vfs.ArchiveFile{Path: "gamedata/allsound.lua", Data: []byte("return { aliases = { { alias = \"armcomsel\", sound = \"armcomsel\" } } }\n")},
@@ -290,16 +291,24 @@ func TestShellHostReloadRefreshesAndRollsBackOnBrokenLuaBOS(t *testing.T) {
 	defer func() { modsUI = nil }()
 	writeMainTestFile(t, mod.Dir, "units/armcom.lua", []byte("return {\n\tunitname = \"ARMCOM\",\n\tmaxdamage = ???,\n}\n"))
 
+	var gotReloadErr error
 	pendingContentReload = &contentReloadRequest{
 		selector: mod.ID,
 		mod:      settings.ModSelection{ID: mod.ID, Version: mod.Version},
+		onComplete: func(_ *gameShell, err error) {
+			gotReloadErr = err
+		},
 	}
 	host.step(1.0/30, cl)
 	if host.shell != beforeBroken {
 		t.Fatal("failed reload should roll back and keep prior working shell")
 	}
-	if !strings.Contains(modsUI.notice, "units/armcom.lua") || !strings.Contains(modsUI.notice, ":") || (!strings.Contains(modsUI.notice, "maxdamage") && !strings.Contains(modsUI.notice, "???")) {
-		t.Fatalf("expected actionable diagnostic (units/armcom.lua, line:column, snippet) in modsUI.notice, got %q", modsUI.notice)
+	if !strings.Contains(modsUI.notice, "units/armcom.lua") || !strings.Contains(modsUI.notice, "Mod switch failed:") {
+		t.Fatalf("expected shortened notice naming units/armcom.lua in modsUI.notice, got %q", modsUI.notice)
+	}
+	diag := formatDiagnostic(gotReloadErr)
+	if !strings.Contains(diag, "units/armcom.lua") || !strings.Contains(diag, ":") || (!strings.Contains(diag, "maxdamage") && !strings.Contains(diag, "???")) {
+		t.Fatalf("expected actionable diagnostic (units/armcom.lua, line:column, snippet) in formatDiagnostic(err), got %q", diag)
 	}
 
 	// Verify rollback notice also propagates to cs.modNotice when modsUI is nil.
@@ -420,7 +429,8 @@ func TestResolveStartupAIOverridesPrecedenceWithSettingsAndAIFlag(t *testing.T) 
 	}
 
 	// Saved settings.json layers are loaded and canonicalized when --ai is absent.
-	gotSaved, err := resolveStartupAIOverrides(Options{})
+	stockAI := content.DefaultModernAIConfig()
+	gotSaved, err := resolveStartupAIOverrides(Options{}, stockAI)
 	if err != nil {
 		t.Fatalf("resolveStartupAIOverrides(saved): %v", err)
 	}
@@ -433,18 +443,25 @@ func TestResolveStartupAIOverridesPrecedenceWithSettingsAndAIFlag(t *testing.T) 
 	if err != nil {
 		t.Fatalf("parseFlags(--ai): %v", err)
 	}
-	gotCLI, err := resolveStartupAIOverrides(opts)
+	gotCLI, err := resolveStartupAIOverrides(opts, stockAI)
 	if err != nil {
 		t.Fatalf("resolveStartupAIOverrides(--ai): %v", err)
 	}
-	if gotCLI != (session.AIOverrides{All: "style=units,w_army=90"}) {
-		t.Fatalf("--ai did not override settings.json: got %+v", gotCLI)
+	if gotCLI.CLI != "style=units,w_army=90" {
+		t.Fatalf("--ai CLI layer = %q, want style=units,w_army=90", gotCLI.CLI)
+	}
+	merged, err := gotCLI.For(1, ai.DifficultyHard)
+	if err != nil {
+		t.Fatalf("gotCLI.For(1, Hard): %v", err)
+	}
+	if merged != "jitter=0,style=units,w_army=90" {
+		t.Fatalf("--ai did not override settings.json key-by-key: got %q, want %q", merged, "jitter=0,style=units,w_army=90")
 	}
 
 	// Invalid difficulty key in settings.json fails aiOverridesFromSettings with actionable path.
 	_, badErr := aiOverridesFromSettings(settings.ModernAI{
 		Difficulty: map[string]settings.AIParams{"brutal": {"style": "eco"}},
-	}, settingsPath)
+	}, settingsPath, stockAI)
 	if badErr == nil || !strings.Contains(badErr.Error(), "modernAI.difficulty.brutal") {
 		t.Fatalf("expected modernAI.difficulty.brutal error, got %v", badErr)
 	}

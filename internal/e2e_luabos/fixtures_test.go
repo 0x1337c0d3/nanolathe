@@ -817,10 +817,12 @@ func buildLuaSideData(baseHeight int, sides []luaSideSpec, canbuild map[string][
 		}
 		fmt.Fprintf(&b, "\t\t\tenergycolor = %d,\n", s.EnergyColor)
 		fmt.Fprintf(&b, "\t\t\tmetalcolor = %d,\n", s.MetalColor)
+		b.WriteString("\t\t\tanchors = {\n")
 		for idx, anchor := range sideAnchorNamesOrdered {
-			fmt.Fprintf(&b, "\t\t\t%s = { x1 = %d, y1 = %d, x2 = %d, y2 = %d },\n",
+			fmt.Fprintf(&b, "\t\t\t\t%s = { x1 = %d, y1 = %d, x2 = %d, y2 = %d },\n",
 				strings.ToLower(anchor), idx, idx+1, idx+10, idx+11)
 		}
+		b.WriteString("\t\t\t},\n")
 		b.WriteString("\t\t},\n")
 	}
 	b.WriteString("\t},\n")
@@ -996,7 +998,6 @@ type luaModernPersonaSpec struct {
 	Attention  int
 	Skill      int
 	Ambition   int
-	IncomePct  int
 }
 
 func buildLuaModernAI(personas map[string]luaModernPersonaSpec, unitOverrides map[string]map[string]int) string {
@@ -1009,8 +1010,8 @@ func buildLuaModernAI(personas map[string]luaModernPersonaSpec, unitOverrides ma
 	sort.Strings(pnames)
 	for _, k := range pnames {
 		p := personas[k]
-		fmt.Fprintf(&b, "\t\t%s = { think_every = %d, reaction = %d, apm = %d, burst = %d, attention = %d, skill = %d, ambition = %d, income_pct = %d },\n",
-			k, p.ThinkEvery, p.Reaction, p.APM, p.Burst, p.Attention, p.Skill, p.Ambition, p.IncomePct)
+		fmt.Fprintf(&b, "\t\t%s = { think_every = %d, reaction = %d, apm = %d, burst = %d, attention = %d, skill = %d, ambition = %d },\n",
+			k, p.ThinkEvery, p.Reaction, p.APM, p.Burst, p.Attention, p.Skill, p.Ambition)
 	}
 	b.WriteString("\t},\n\tunit_overrides = {\n")
 	ukeys := make([]string, 0, len(unitOverrides))

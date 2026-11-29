@@ -414,9 +414,9 @@ func TestLuaFixtureBuildersSelfCheck(t *testing.T) {
 		},
 	})
 	modernAILua := buildLuaModernAI(map[string]luaModernPersonaSpec{
-		"medium": {ThinkEvery: 30, Reaction: 15, APM: 60, Burst: 8, Attention: 2, Skill: 55, Ambition: 80, IncomePct: 100},
+		"medium": {ThinkEvery: 30, Reaction: 15, APM: 60, Burst: 8, Attention: 2, Skill: 55, Ambition: 80},
 	}, map[string]map[string]int{
-		"ARMFLASH": {"weight_pct": 120},
+		"ARMFLASH": {"weight_permille": 1200},
 	})
 
 	for name, src := range map[string]string{

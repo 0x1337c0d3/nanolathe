@@ -40,7 +40,7 @@ func TestLuadataF1CoreEvaluator_Tier1(t *testing.T) {
 local short = "hello\n\tworld\"\\"
 local long1 = [[plain long string]]
 local long2 = [=[nested [[brackets]] inside]=]
-if #short ~= 15 then error("short len") end
+if #short ~= 14 then error("short len") end
 if long1 ~= "plain long string" then error("long1") end
 if long2 ~= "nested [[brackets]] inside" then error("long2") end
 return { short = short, long1 = long1, long2 = long2 }
@@ -437,13 +437,32 @@ func TestLuadataF3NumericPortability_Tier2_Boundary(t *testing.T) {
 		}
 	})
 
-	t.Run("forbidden_math_transcendentals_absent", func(t *testing.T) {
+	t.Run("forbidden_math_rng_absent_and_trig_deterministic", func(t *testing.T) {
 		src := `
-if math.sin ~= nil or math.cos ~= nil or math.tan ~= nil then error("trig present") end
 if math.random ~= nil or math.randomseed ~= nil then error("rng present") end
-return true
+if math.sin == nil or math.cos == nil or math.tan == nil or math.atan == nil or math.acos == nil then error("trig missing") end
+return { s = math.sin(0), c = math.cos(0), t = math.tan(0), at = math.atan(0, 1), ac = math.acos(1) }
 `
-		mustEvalLua(t, src, "test/f3_notrig.lua", nil, limits)
+		val := mustEvalLua(t, src, "test/f3_trig.lua", nil, limits)
+		tbl, ok := val.AsTable()
+		if !ok {
+			t.Fatalf("expected table, got %s", val.Kind())
+		}
+		checkTrig := func(key string, want float64) {
+			v, exists := tbl.GetString(key)
+			if !exists {
+				t.Fatalf("missing %s", key)
+			}
+			got, ok := v.AsFloat64()
+			if !ok || got != want {
+				t.Fatalf("%s = %v (ok=%v), want %v", key, got, ok, want)
+			}
+		}
+		checkTrig("s", numeric.SinRadians(0))
+		checkTrig("c", numeric.CosRadians(0))
+		checkTrig("t", numeric.TanRadians(0))
+		checkTrig("at", numeric.Atan2Radians(0, 1))
+		checkTrig("ac", numeric.AcosRadians(1))
 	})
 
 	t.Run("div_by_zero_integer_error", func(t *testing.T) {

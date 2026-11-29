@@ -1846,7 +1846,8 @@ decompiler with zero `float64` arithmetic or non-deterministic map iteration:
 - *VFS `.bos` vs `.cob` precedence and dependency tracking.* `ResolveUnitScript`
   prefers `.bos` over `.cob` on `"directory"` providers (preserving hot-reload of
   edited scripts) and prefers `.cob` over `.bos` on `"hpi"` providers (keeping
-  retail archive bytecode precedence). `content.LoadUnitScript(fs, unitName)`
+  retail archive bytecode precedence, e.g. `ARMFLASH` when an archive ships both).
+  `content.LoadUnitScript(fs, unitName)`
   returns `(prog *cob.Program, prov vfs.Provenance, deps []string, found bool, err error)`,
   compiling `.bos` via `bos.CompileWithDeps` (which returns
   `(*cob.Program, []byte, []string, error)` with canonical COB v4 bytes parsed

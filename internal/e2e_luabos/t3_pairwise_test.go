@@ -76,10 +76,10 @@ return {
 		}
 	})
 
-	t.Run("P03_F3_F8_F9_numeric_portability_float64_in_unit_and_weapon", func(t *testing.T) {
+	t.Run("P03_F3_F8_F9_numeric_portability_float_literals_in_unit_and_weapon", func(t *testing.T) {
 		cat, _ := compilePureLuaCatalog(t, map[string][]byte{
 			"weapons/weapons.lua": []byte(`
-local rate = float64(1.5) + float64(0.5)
+local rate = 1.5 + 0.5
 return {
 	LASER_BASE = {
 		id = 1,
@@ -87,7 +87,7 @@ return {
 		range = 320,
 		weaponvelocity = 400,
 		reloadtime = rate,
-		damage = { default = math.floor(float64(33.9)) },
+		damage = { default = math.floor(33.9) },
 	},
 }
 `),
@@ -100,7 +100,7 @@ return {
 	movementclass = "TANK2",
 	soundcategory = "ARM_TANK",
 	weapon1 = "LASER_BASE",
-	maxdamage = math.floor(float64(123.7)),
+	maxdamage = math.floor(123.7),
 	footprintx = 2,
 	footprintz = 2,
 	buildcostmetal = 100,
@@ -166,13 +166,15 @@ return u
 		raw := buildCOBBytes(cobBuildSpec{
 			Statics:       1,
 			Scripts:       []string{"Create", "AimPrimary"},
-			ScriptIndexes: []uint32{0, 4},
+			ScriptIndexes: []uint32{0, 7},
 			Pieces:        []string{"base", "turret"},
 			Code: []uint32{
+				// 0..6: Create()
 				cobOpPushConst, 11,
 				cobOpPopStatic, 0,
 				cobOpPushConst, 0,
 				cobOpReturn,
+				// 7..12: AimPrimary(heading, pitch)
 				cobOpPushStatic, 0,
 				cobOpPushConst, 5,
 				cobOpAdd,
@@ -198,8 +200,22 @@ return u
 		if !bytes.Equal(packed, encoded) {
 			t.Fatalf("bos.Compile packed bytes differ from cob.Encode")
 		}
-		if runScriptAndCaptureReturn(t, recompiled, "AimPrimary", 0, 0) != 16 {
-			t.Fatal("VM execution after decompile->compile did not return 16")
+		vm := cob.NewVM(recompiled)
+		if !vm.StartByName("Create", nil) {
+			t.Fatal("StartByName(Create) failed")
+		}
+		tidCreate := vm.LastStartedThread()
+		vm.Drain(1)
+		if ret, ok := vm.ConsumeReturn(tidCreate); !ok || ret != 0 {
+			t.Fatalf("Create() = %d (ok=%v), want 0", ret, ok)
+		}
+		if !vm.StartByName("AimPrimary", []int32{0, 0}) {
+			t.Fatal("StartByName(AimPrimary) failed")
+		}
+		tidAim := vm.LastStartedThread()
+		vm.Drain(1)
+		if ret, ok := vm.ConsumeReturn(tidAim); !ok || ret != 16 {
+			t.Fatalf("VM execution after decompile->compile returned %d (ok=%v), want 16", ret, ok)
 		}
 	})
 
@@ -322,22 +338,39 @@ return u
 	})
 
 	t.Run("P12_F8_F11_inline_canbuild_with_sidedata_lua_canbuild", func(t *testing.T) {
-		cat, _ := compilePureLuaCatalog(t, map[string][]byte{
-			"units/armcom.lua": []byte(buildLuaUnit(luaUnitSpec{
-				UnitName: "ARMCOM", Name: "Commander", Side: "ARM", ObjectName: "ARMCOM",
-				MovementClass: "KBOT2", SoundCategory: "ARM_COM", Weapon1: "LASER_BASE",
-				MaxDamage: 3000, FootprintX: 2, FootprintZ: 2, BuildCostMetal: 1000, BuildCostEnergy: 5000,
-				WorkerTime: 300, Builder: true, CanMove: true, CanBuild: []string{"ARMEXTRA"},
-			})),
-			"units/armextra.lua": []byte(buildLuaUnit(luaUnitSpec{
-				UnitName: "ARMEXTRA", Name: "Extra", Side: "ARM", ObjectName: "ARMFLASH",
-				MaxDamage: 200, FootprintX: 2, FootprintZ: 2, BuildCostMetal: 50, BuildCostEnergy: 200,
-			})),
-			"scripts/armextra.bos": []byte("piece base;\nCreate() { return (0); }\n"),
+		armcomInline := []byte(buildLuaUnit(luaUnitSpec{
+			UnitName: "ARMCOM", Name: "Commander", Side: "ARM", ObjectName: "ARMCOM",
+			MovementClass: "KBOT2", SoundCategory: "ARM_COM", Weapon1: "LASER_BASE",
+			MaxDamage: 3000, FootprintX: 2, FootprintZ: 2, BuildCostMetal: 1000, BuildCostEnergy: 5000,
+			WorkerTime: 300, Builder: true, CanMove: true, CanBuild: []string{"ARMEXTRA"},
+		}))
+		armextraUnit := []byte(buildLuaUnit(luaUnitSpec{
+			UnitName: "ARMEXTRA", Name: "Extra", Side: "ARM", ObjectName: "ARMFLASH",
+			MaxDamage: 200, FootprintX: 2, FootprintZ: 2, BuildCostMetal: 50, BuildCostEnergy: 200,
+		}))
+		armextraBOS := []byte("piece base;\nCreate() { return (0); }\n")
+
+		// Without download/armcom.lua, unit inline canbuild replaces sidedata canbuild.
+		catReplaced, _ := compilePureLuaCatalog(t, map[string][]byte{
+			"download/armcom.lua":  nil,
+			"units/armcom.lua":     armcomInline,
+			"units/armextra.lua":   armextraUnit,
+			"scripts/armextra.bos": armextraBOS,
 		})
-		menu := cat.BuildMenus["armcom"]
-		if menu == nil || !slices.Contains(menu.Buttons, "ARMFLASH") || !slices.Contains(menu.Buttons, "ARMEXTRA") {
-			t.Fatalf("expected merged sidedata + inline canbuild buttons, got %+v", menu)
+		menuReplaced := catReplaced.BuildMenus["armcom"]
+		if menuReplaced == nil || !slices.Equal(menuReplaced.Buttons, []string{"ARMEXTRA"}) {
+			t.Fatalf("expected inline canbuild to replace sidedata canbuild with [ARMEXTRA], got %+v", menuReplaced)
+		}
+
+		// With download/armcom.lua present, download placement appends ARMFLASH afterward.
+		catWithDL, _ := compilePureLuaCatalog(t, map[string][]byte{
+			"units/armcom.lua":     armcomInline,
+			"units/armextra.lua":   armextraUnit,
+			"scripts/armextra.bos": armextraBOS,
+		})
+		menuWithDL := catWithDL.BuildMenus["armcom"]
+		if menuWithDL == nil || !slices.Contains(menuWithDL.Buttons, "ARMEXTRA") || !slices.Contains(menuWithDL.Buttons, "ARMFLASH") {
+			t.Fatalf("expected inline canbuild [ARMEXTRA] + download append [ARMFLASH], got %+v", menuWithDL)
 		}
 	})
 
@@ -465,7 +498,7 @@ return u
 		bin := buildCmdBinary(t, "./cmd/nanolathe", "nanolathe")
 		root := writeDirTree(t, t.TempDir(), buildPlayablePureLuaMap(t))
 		if err := os.WriteFile(filepath.Join(root, "gamedata", "modern_ai.lua"), []byte(buildLuaModernAI(map[string]luaModernPersonaSpec{
-			"medium": {ThinkEvery: 22, Reaction: 11, APM: 85, Burst: 10, Attention: 2, Skill: 65, Ambition: 90, IncomePct: 100},
+			"medium": {ThinkEvery: 22, Reaction: 11, APM: 85, Burst: 10, Attention: 2, Skill: 65, Ambition: 90},
 		}, nil)), 0o644); err != nil {
 			t.Fatal(err)
 		}
@@ -517,7 +550,7 @@ return u
 		catStock, fsStock := compilePureLuaCatalog(t, nil)
 		catMod, fsMod := compilePureLuaCatalog(t, map[string][]byte{
 			"gamedata/modern_ai.lua": []byte(buildLuaModernAI(map[string]luaModernPersonaSpec{
-				"medium": {ThinkEvery: 14, Reaction: 7, APM: 125, Burst: 14, Attention: 3, Skill: 80, Ambition: 105, IncomePct: 100},
+				"medium": {ThinkEvery: 14, Reaction: 7, APM: 125, Burst: 14, Attention: 3, Skill: 80, Ambition: 95},
 			}, nil)),
 		})
 		if catStock.Hash == catMod.Hash || reflect.DeepEqual(catStock.ModernAI, catMod.ModernAI) {
@@ -539,7 +572,7 @@ return u
 	t.Run("P23_F16_F18_sim_inputs_and_replay_header_with_modern_ai", func(t *testing.T) {
 		files := buildPlayablePureLuaMap(t)
 		files["gamedata/modern_ai.lua"] = []byte(buildLuaModernAI(map[string]luaModernPersonaSpec{
-			"medium": {ThinkEvery: 19, Reaction: 9, APM: 95, Burst: 10, Attention: 3, Skill: 72, Ambition: 95, IncomePct: 100},
+			"medium": {ThinkEvery: 19, Reaction: 9, APM: 95, Burst: 10, Attention: 3, Skill: 72, Ambition: 95},
 		}, nil))
 		fs := mountOverlayVFS(t, nil, []dirMountSpec{{Priority: 20, Files: files}})
 		cat, err := content.CompileWithOptions(fs, content.Options{})
