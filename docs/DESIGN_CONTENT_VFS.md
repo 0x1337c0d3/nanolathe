@@ -165,7 +165,7 @@ retail sort permutation, including its deterministic equal-name ordering. The or
 executable's own `[02 R-CAT-01 §5]`:
 
 1. weapons (`weapons/*.lua` / `weapons/*.tdf`), retaining the same-ID duplicate diagnostics;
-2. units (`units/*.lua` / `units/*.fbi`), supporting `unit { ... }`, `unitname` fallback to `id`, optional inline `canbuild = { ... }`, `<Language>` overrides, and the category registry compiled from their
+2. units (`units/*.lua` / `units/*.fbi`), supporting `return unit { ... }` (or `return { ... }`), `unitname` fallback to `id`, optional inline `canbuild = { ... }`, `<Language>` overrides, and the category registry compiled from their
    category and target strings `[02 R-P0-03]`;
 3. features (`features/**/*.lua` / `features/<group>/*.tdf`, recursive), with successor links
    resolved inside the family;
@@ -817,15 +817,15 @@ definitions across all eight catalog families plus `gamedata/modern_ai.lua` and
 
 | Family | Logical path(s) | Top-level shape / notes |
 |---|---|---|
-| Units | `units/*.lua` | `unit { ... }` (or returned table); `unitname` defaults to `id`; inline `canbuild = { ... }`; `<Language>name`/`<Language>description`; loose `.lua` admitted |
-| Weapons | `weapons/*.lua`, `factions/<id>/{weapons,damage}.lua` | `namedLuaSections` (`{ NAME = {...} }`, `weapons = {...}`, or ordered `{ { key = "NAME", ... } }`); `ID` read first (default `-1`); nested `damage = { default = 0, ... }` |
-| Features | `features/**/*.lua` | Recursive discovery; `namedLuaSections` (`features` wrapper); preserves `nodrawundergray` overrides, `featurereclamate`, and successor linking |
-| Movement | `gamedata/moveinfo.lua`, `factions/<id>/moveinfo.lua` | `classes = { { Name = "...", ... } }` or top-level array; preserves 8-key read order and clamps |
-| Sides & Build Menus | `gamedata/sidedata.lua`, `factions/<id>/sidedata.lua` | `baseheight`, `sides` array or `SIDE0..N`, mandatory `font` + 30 `anchors`, `canbuild = { BUILDER = { ... } }` |
-| Sounds & Aliases | `gamedata/sound.lua`, `factions/<id>/sound.lua`, `gamedata/allsound.lua` | `categories` wrapper/map/array (`SoundCategoryOrder`); `aliases` wrapper/array/map up to 255 (`AliasOrder`) |
-| Download Menus | `download/*.lua`, `factions/<id>/download.lua` | `menus` wrapper or array of `{ builder/unitmenu, unit/unitname, menu/page, button }`; preserves `downloadable=1` check |
-| Classic AI Profiles | `ai/*.lua` | `{ any/easy/medium/hard = { weights = ..., limits = ... } }` or `{ directives = { ... } }`, fallback `ai/default.lua` |
-| Modern AI Tuning | `gamedata/modern_ai.lua` | `schema_version = 1`; partial overlay on embedded defaults (`personas`, `utility`, `tactics`, `survival`, `unit_overrides`); `require("...")` supported |
+| Units | `units/*.lua` | `return unit { ... }` (or `return { ... }`); `unitname` defaults to `id`; inline `canbuild = { ... }`; `<Language>name`/`<Language>description`; loose `.lua` admitted |
+| Weapons | `weapons/*.lua`, `factions/<id>/{weapons,damage}.lua` | `namedLuaSections` (`return { NAME = {...} }`, `return { weapons = {...} }`, or ordered `return { { key = "NAME", ... } }`); `ID` read first (default `-1`); nested `damage = { default = 0, ... }` |
+| Features | `features/**/*.lua` | Recursive discovery; `namedLuaSections` (`return { features = { ... } }`, `return { NAME = { ... } }`, or ordered array); preserves `nodrawundergray` overrides, `featurereclamate`, and successor linking |
+| Movement | `gamedata/moveinfo.lua`, `factions/<id>/moveinfo.lua` | `return { classes = { { Name = "...", ... } } }` or `return { { Name = "...", ... } }` (faction files also accept map keys as `Name`); preserves 8-key read order and clamps |
+| Sides & Build Menus | `gamedata/sidedata.lua`, `factions/<id>/sidedata.lua` | `return { baseheight = ..., sides = { ... }, canbuild = { BUILDER = { ... } } }` (or `SIDE0..N`); mandatory `font` + 30 `anchors` |
+| Sounds & Aliases | `gamedata/sound.lua`, `factions/<id>/sound.lua`, `gamedata/allsound.lua` | `return { categories = { ... } }` or top-level map/array (`SoundCategoryOrder`); `return { aliases = { ... } }` or top-level array/map up to 255 (`AliasOrder`) |
+| Download Menus | `download/*.lua`, `factions/<id>/download.lua` | `return { menus = { ... } }` or array of `{ builder/unitmenu = ..., unit/unitname = ..., menu/page = ..., button = ... }`; preserves `downloadable=1` check |
+| Classic AI Profiles | `ai/*.lua` | `return { any/easy/medium/hard = { weights = ..., limits = ... } }` or `return { directives = { ... } }`, fallback `ai/default.lua` |
+| Modern AI Tuning | `gamedata/modern_ai.lua` | `return { schema_version = 1, ... }`; partial overlay on embedded defaults (`personas`, `utility`, `tactics`, `survival`, `unit_overrides`); `require("...")` supported |
 
 Table keys accept ASCII-folded and `snake_case` aliases (`lookupLuaField`). For
 migrating legacy `.fbi`/`.tdf`/`.txt`/`.cob` content trees offline, the

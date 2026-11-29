@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/binary"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -14,6 +15,8 @@ import (
 	"github.com/nanolathe-gg/nanolathe/internal/content"
 	"github.com/nanolathe-gg/nanolathe/internal/frame"
 	"github.com/nanolathe-gg/nanolathe/internal/gui"
+	"github.com/nanolathe-gg/nanolathe/internal/maplibrary"
+	"github.com/nanolathe-gg/nanolathe/internal/modlibrary"
 	"github.com/nanolathe-gg/nanolathe/internal/platform/screenkit"
 	"github.com/nanolathe-gg/nanolathe/internal/settings"
 	"github.com/nanolathe-gg/nanolathe/internal/ui"
@@ -514,4 +517,243 @@ func (s *nlScreen) updateInput(in screenkit.Input, dt float64) {
 
 func unitViewerStatsRows(def *content.UnitDef, width float64) []unitViewerRow {
 	return unitViewerStatsRowsWithWarnings(def, width, nil)
+}
+
+func TestShellHostReloadManualRootsPreservesMapRoots(t *testing.T) {
+	t.Setenv(settings.EnvPath, filepath.Join(t.TempDir(), "settings.json"))
+	t.Setenv("XDG_DATA_HOME", t.TempDir())
+
+	mapLibRoot, err := maplibrary.DefaultRoot()
+	if err != nil {
+		t.Fatal(err)
+	}
+	mapLib, err := maplibrary.Open(mapLibRoot)
+	if err != nil {
+		t.Fatal(err)
+	}
+	mapSrc := t.TempDir()
+	writeModFixtureFile(t, mapSrc, modlibrary.MetadataFile, `{"schema":1,"id":"fixture-map","name":"Fixture map","version":"1"}`)
+	writeModFixtureFile(t, mapSrc, "maps/Downloaded.ota", `[GlobalHeader]{SCHEMACOUNT=1;[Schema 0]{Type=Network 1;}}`)
+	writeModFixtureFile(t, mapSrc, "maps/Downloaded.tnt", string(updateFixtureTerrain("")))
+	installedMap, err := mapLib.InstallDirectory(mapSrc, modlibrary.InstallOptions{})
+	if err != nil {
+		t.Fatalf("InstallDirectory(map): %v", err)
+	}
+
+	base := t.TempDir()
+	writeLuaRootFixture(t, base,
+		"return unit {\n\tunitname = \"TANK1\",\n\tname = \"Tank Base\",\n}\n",
+		"piece base;\nCreate() { return 0; }\n",
+	)
+	overlay := t.TempDir()
+	writeModFixtureFile(t, overlay, "units/tank1.lua",
+		"return unit {\n\tunitname = \"TANK1\",\n\tname = \"Overlay V1\",\n}\n",
+	)
+
+	opts := Options{
+		Root:        base,
+		Roots:       []string{base, overlay},
+		Frontend:    "native",
+		FrontendSet: true,
+	}
+	cs, err := openContent(opts)
+	if err != nil {
+		t.Fatalf("openContent: %v", err)
+	}
+	if !cs.manualRoots || len(cs.mapRoots) != 1 || cs.mapRoots[0] != installedMap.Dir {
+		cs.Close()
+		t.Fatalf("unexpected initial contentSet: manual=%v mapRoots=%v", cs.manualRoots, cs.mapRoots)
+	}
+	wantRoot := cs.root
+	wantBaseRoots := slices.Clone(cs.baseRoots)
+	wantRoots := slices.Clone(cs.roots)
+	wantMapRoots := slices.Clone(cs.mapRoots)
+
+	shell, err := newGameShell(opts, cs)
+	if err != nil {
+		cs.Close()
+		t.Fatalf("newGameShell: %v", err)
+	}
+	cl, err := client.New(client.Options{Buffer: &frame.Buffer{}, Width: retailScreenW, Height: retailScreenH})
+	if err != nil {
+		cs.Close()
+		t.Fatalf("client.New: %v", err)
+	}
+	host := &shellHost{shell: shell}
+	t.Cleanup(func() {
+		if host.shell != nil && host.shell.cs != nil {
+			host.shell.cs.Close()
+		}
+	})
+
+	for round, wantName := range []string{"Overlay V2", "Overlay V3"} {
+		writeModFixtureFile(t, overlay, "units/tank1.lua",
+			"return unit {\n\tunitname = \"TANK1\",\n\tname = \""+wantName+"\",\n}\n",
+		)
+		var cbErr error
+		host.reload(contentReloadRequest{
+			reloadSame: true,
+			onComplete: func(_ *gameShell, err error) { cbErr = err },
+		}, cl)
+		if cbErr != nil {
+			t.Fatalf("round %d reload failed: %v", round+1, cbErr)
+		}
+		got := host.shell.cs
+		if !got.manualRoots {
+			t.Fatalf("round %d: manualRoots = false, want true", round+1)
+		}
+		if got.root != wantRoot {
+			t.Fatalf("round %d: cs.root = %q, want %q", round+1, got.root, wantRoot)
+		}
+		if !slices.Equal(got.baseRoots, wantBaseRoots) {
+			t.Fatalf("round %d: cs.baseRoots = %v, want %v", round+1, got.baseRoots, wantBaseRoots)
+		}
+		if !slices.Equal(got.roots, wantRoots) {
+			t.Fatalf("round %d: cs.roots = %v, want %v", round+1, got.roots, wantRoots)
+		}
+		if !slices.Equal(got.mapRoots, wantMapRoots) {
+			t.Fatalf("round %d: cs.mapRoots = %v, want %v", round+1, got.mapRoots, wantMapRoots)
+		}
+		cat, err := got.nlPreviewCatalog()
+		if err != nil {
+			t.Fatalf("round %d: nlPreviewCatalog: %v", round+1, err)
+		}
+		if u, ok := cat.Unit("tank1"); !ok || u.Name != wantName {
+			t.Fatalf("round %d: unit tank1 = %+v (ok=%v), want Name=%q", round+1, u, ok, wantName)
+		}
+	}
+}
+
+func TestNLScreenRestrictionEditorReloadRebindsScreenOnBack(t *testing.T) {
+	t.Setenv(settings.EnvPath, filepath.Join(t.TempDir(), "settings.json"))
+	t.Setenv("XDG_DATA_HOME", t.TempDir())
+
+	root := t.TempDir()
+	writeLuaRootFixture(t, root,
+		"return unit {\n\tunitname = \"TANK1\",\n\tname = \"Tank V1\",\n}\n",
+		"piece base;\nCreate() { return 0; }\n",
+	)
+	opts := Options{
+		Root:        root,
+		Frontend:    "native",
+		FrontendSet: true,
+	}
+	cs, err := openContent(opts)
+	if err != nil {
+		t.Fatalf("openContent: %v", err)
+	}
+	shell, err := newGameShell(opts, cs)
+	if err != nil {
+		cs.Close()
+		t.Fatalf("newGameShell: %v", err)
+	}
+	cl, err := client.New(client.Options{Buffer: &frame.Buffer{}, Width: retailScreenW, Height: retailScreenH})
+	if err != nil {
+		cs.Close()
+		t.Fatalf("client.New: %v", err)
+	}
+	host := &shellHost{shell: shell}
+	t.Cleanup(func() {
+		if host.shell != nil && host.shell.cs != nil {
+			host.shell.cs.Close()
+		}
+	})
+
+	prevTools := toolsScreenInst
+	prevNL := nlScreenInst
+	prevPending := pendingContentReload
+	t.Cleanup(func() {
+		toolsScreenInst = prevTools
+		nlScreenInst = prevNL
+		pendingContentReload = prevPending
+	})
+
+	nl := newNLScreen(func() *gameShell { return host.shell })
+	nlScreenInst = nl
+	tools := &toolsScreen{}
+	toolsScreenInst = tools
+	t.Cleanup(func() {
+		nl.releasePreview(true)
+		tools.release()
+	})
+
+	nl.bindShell(shell)
+	nl.open = true
+	if !nl.open || nl.bound != shell || nl.preview == nil {
+		t.Fatalf("nlScreen open state: open=%v bound=%v preview=%v", nl.open, nl.bound, nl.preview)
+	}
+	_ = nl.stats.catalog(shell.cs)
+	nl.stats.wait()
+	if nl.stats.base == nil {
+		t.Fatalf("initial nl.stats.base = nil (err=%v)", nl.stats.err)
+	}
+	if u, ok := nl.stats.base.Unit("tank1"); !ok || u.Name != "Tank V1" {
+		t.Fatalf("initial stats unit = %+v (ok=%v), want Tank V1", u, ok)
+	}
+
+	// Open the restriction editor from nlScreen (nlScreen.open stays true underneath).
+	nl.editRestrictions()
+	for tools.loading != nil {
+		tools.pollLoad()
+	}
+	if !tools.Active() || tools.restrict.route != unitViewerRestrictCard {
+		t.Fatalf("tools restriction editor did not open cleanly: active=%v route=%v", tools.Active(), tools.restrict.route)
+	}
+	if !tools.restrict.setValue("tank1", 5) {
+		t.Fatal("failed to cap tank1 in restriction editor")
+	}
+
+	// Modify units/tank1.lua and trigger Reload Content inside toolsScreen.
+	writeModFixtureFile(t, root, "units/tank1.lua",
+		"return unit {\n\tunitname = \"TANK1\",\n\tname = \"Tank V2\",\n}\n",
+	)
+	pendingContentReload = nil
+	tools.triggerReload()
+	if pendingContentReload == nil || !pendingContentReload.reloadSame {
+		t.Fatalf("tools.triggerReload did not queue reloadSame: %+v", pendingContentReload)
+	}
+	req := *pendingContentReload
+	pendingContentReload = nil
+	host.reload(req, cl)
+	if tools.reloadErr != nil || host.shell == shell {
+		t.Fatalf("reload failed: shell=%v err=%v", host.shell, tools.reloadErr)
+	}
+
+	// nlScreen must stay open and be re-bound to the new shell, preview, and stats.
+	if !nl.open || nl.closing {
+		t.Fatalf("nlScreen unexpectedly closed/closing: open=%v closing=%v", nl.open, nl.closing)
+	}
+	if nl.bound != host.shell {
+		t.Fatalf("nlScreen.bound = %p, want new shell %p", nl.bound, host.shell)
+	}
+	if nl.preview == nil {
+		t.Fatal("nlScreen.preview = nil after reload (Draw would blank-screen on Back)")
+	}
+	if nl.statsCS != host.shell.cs {
+		t.Fatalf("nlScreen.statsCS = %p, want new contentSet %p", nl.statsCS, host.shell.cs)
+	}
+	if nl.stats.base != nil {
+		t.Fatal("nlScreen.stats.base still holds stale old catalog before recompile")
+	}
+
+	// Clicking Back in toolsScreen returns to live nlScreen with edited draft & fresh stats.
+	tools.back()
+	tools.release()
+	if tools.Active() {
+		t.Fatal("toolsScreen still active after Back")
+	}
+	if nl.draft.restrictions != "tank1=5" || !nl.touched["restrictions"] {
+		t.Fatalf("Back lost restriction draft: draft=%q touched=%v", nl.draft.restrictions, nl.touched["restrictions"])
+	}
+	if got := nl.dirty(); got != 1 {
+		t.Fatalf("nlScreen.dirty() = %d, want 1", got)
+	}
+	_ = nl.stats.catalog(host.shell.cs)
+	nl.stats.wait()
+	if nl.stats.base == nil {
+		t.Fatalf("rebound nl.stats.base = nil (err=%v)", nl.stats.err)
+	}
+	if u, ok := nl.stats.base.Unit("tank1"); !ok || u.Name != "Tank V2" {
+		t.Fatalf("rebound stats unit = %+v (ok=%v), want Tank V2", u, ok)
+	}
 }

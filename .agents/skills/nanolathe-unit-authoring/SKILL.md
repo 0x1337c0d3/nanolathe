@@ -87,11 +87,13 @@ blender --background --disable-autoexec /path/to/unit.blend --python-exit-code 1
 When native files or in-game testing are requested, follow
 [integration and verification](references/integration.md). Use the exporter to
 produce named 3DO pieces and palette-indexed GAF textures, alongside native
-`units/<unit>.lua` (`unit { ... }`) + `scripts/<unit>.bos` (or exporter 0.1.2's
+`units/<unit>.lua` (`return unit { ... }` or `return { ... }`) + `scripts/<unit>.bos` (or exporter 0.1.2's
 `.fbi` + `.cob`). On directory mounts (such as `--root` or local mod folders),
 Nanolathe loads `.lua` before `.tdf`/`.fbi` and compiles `scripts/<unit>.bos`
-in-engine with built-in virtual `"sfxtype.h"`/`"exptype.h"` fallbacks (no
-external COB compiler needed unless targeting `.hpi` archives or `Strict 3.1`).
+in-engine with built-in virtual `"sfxtype.h"`/`"exptype.h"` fallbacks across
+every gameplay mode including `Strict 3.1` (no external COB compiler needed
+unless packing `.hpi` archives where `.cob` takes precedence over `.bos` within
+the same archive, or targeting external legacy tools).
 
 Iterate rapidly in the offline Unit Viewer or Nanolathe Settings Content card
 using **Reload Content** (`Ctrl+R` / `F5`) to hot-reload `.lua` and `.bos` edits

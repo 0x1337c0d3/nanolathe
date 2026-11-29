@@ -54,8 +54,10 @@ Inspect the actual outputs and `engine-report.json`, not merely exit status:
   names/indices match, firing queries return correct origins, and existing
   custom responsibilities survive. On directory mounts (`--root` / local mod
   folders), `scripts/<unit>.bos` is preferred over `.cob` and compiled in-engine
-  (with virtual `"sfxtype.h"`/`"exptype.h"` fallbacks); keep `.cob` up to date if
-  targeting `.hpi` archives or `Strict 3.1`.
+  (with virtual `"sfxtype.h"`/`"exptype.h"` fallbacks) across every gameplay
+  mode including `Strict 3.1`; keep `.cob` up to date only when targeting `.hpi`
+  archives (where `.cob` takes precedence over `.bos` within the same archive)
+  or external legacy tools.
 - `<unit>.rigid.json` and report: native decode, pose agreement and applicable
   aim/recoil/walk callback checks pass. Understand each warning; no claim of
   mechanical collision clearance follows from a transform comparison.

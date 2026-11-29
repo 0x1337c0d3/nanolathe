@@ -313,6 +313,42 @@ func (s *nlScreen) bindShell(g *gameShell) {
 	}
 }
 
+// rebindAfterReload re-binds an already-open Nanolathe screen to g when content
+// is reloaded underneath it (for example from the restriction editor),
+// preserving its unsaved draft while replacing stale shell, preview, catalog
+// stats, and picture-loader state.
+func (s *nlScreen) rebindAfterReload(g *gameShell) {
+	if s == nil || g == nil {
+		return
+	}
+	s.bound = g
+	s.bindPointer(g)
+	s.reloadMods(g)
+	s.bindStats(g)
+	if !s.touched["content"] {
+		s.draft.mod = 0
+		for i, m := range s.mods {
+			if sameMod(&m, g.cs.mod) {
+				s.draft.mod = i + 1
+			}
+		}
+		s.revealContent(s.draft.mod)
+	}
+	s.installsSeen = modDownload.view().installs
+	s.restrictSumKey = nlRestrictionSummaryKey{}
+	s.bindSource(g)
+	if s.preview == nil && nlFrontendInst != nil {
+		s.preview = nlFrontendInst.lendPreview(g)
+	}
+	if s.preview == nil {
+		s.preview = newNLPreview(g.opts, g.cs)
+	}
+	s.tendPictures(g)
+	if toolsScreenInst != nil && toolsScreenInst.Active() {
+		s.art.pauseLoader()
+	}
+}
+
 // reloadMods reads the installed mods, as the mount will see them.
 func (s *nlScreen) reloadMods(g *gameShell) {
 	s.mods = nil

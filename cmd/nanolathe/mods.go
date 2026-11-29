@@ -650,7 +650,12 @@ func (h *shellHost) reload(request contentReloadRequest, cl *client.Client) {
 		opts.ModConfig = old.cs.configPath
 		old.cs.remountAddons(&opts)
 		if old.cs.manualRoots {
-			opts.Root, opts.Roots, opts.modBaseRoots = old.cs.root, append([]string(nil), old.cs.roots...), false
+			base := old.cs.baseRoots
+			if len(base) == 0 && old.cs.root != "" {
+				base = []string{old.cs.root}
+			}
+			opts.Root, opts.Roots, opts.modBaseRoots = old.cs.root, append([]string(nil), base...), false
+			opts.Mod, opts.ModSet = "none", true
 		} else {
 			opts.Roots, opts.Mod, opts.ModSet, opts.modBaseRoots = append([]string(nil), old.cs.baseRoots...), old.cs.modSelector(), true, true
 			if len(opts.Roots) > 0 {
@@ -781,6 +786,9 @@ func (h *shellHost) reload(request contentReloadRequest, cl *client.Client) {
 	h.shell = shell
 	shell.syncFrontendMode()
 	modDownload.rememberMounted(shell.cs.mod)
+	if nlScreenInst != nil && nlScreenInst.open && nlScreenInst.reload == nil {
+		nlScreenInst.rebindAfterReload(shell)
+	}
 	if reopenMods {
 		if err := shell.openModsScreen(); err != nil {
 			reportRetailMessageError(shell.showRetailMessage(formatDiagnostic(err)))

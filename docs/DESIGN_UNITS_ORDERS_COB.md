@@ -1846,11 +1846,20 @@ decompiler with zero `float64` arithmetic or non-deterministic map iteration:
 - *VFS `.bos` vs `.cob` precedence and dependency tracking.* `ResolveUnitScript`
   prefers `.bos` over `.cob` on `"directory"` providers (preserving hot-reload of
   edited scripts) and prefers `.cob` over `.bos` on `"hpi"` providers (keeping
-  retail archive bytecode precedence). `LoadUnitScript` compiles `.bos` directly
-  to canonical COB v4 bytes parsed through `cob.Load`, recording `#include`
-  dependencies in `ScriptLoadResult.Includes`.
-- *Strict 3.1 guard.* `BindStrict` refuses uncompiled `.bos` definitions unless a
-  `.cob` binary is bound, keeping Strict 3.1 on precompiled retail scripts.
+  retail archive bytecode precedence). `content.LoadUnitScript(fs, unitName)`
+  returns `(prog *cob.Program, prov vfs.Provenance, deps []string, found bool, err error)`,
+  compiling `.bos` via `bos.CompileWithDeps` (which returns
+  `(*cob.Program, []byte, []string, error)` with canonical COB v4 bytes parsed
+  through `cob.Load`), and `sim_inputs.go` freezes the returned `deps` slice
+  (the script path plus `#include` dependencies) into provenance.
+- *Precompiled program requirement in `cob.BindStrict`.* `cob.BindStrict`
+  (`internal/cob/binding.go`) is the mode-independent production COB binder used
+  across all gameplay modes (not a `Strict 3.1` guard). Because `internal/cob`
+  does not invoke `internal/cob/bos` directly, `bindStrict` rejects
+  `req.Program == nil` when `ScriptPath` ends in `.bos` (`BindingMalformedCOB`);
+  `content.LoadUnitScript` and `internal/units` compile directory `.bos` scripts
+  into `req.Program` before calling `BindStrict` in every gameplay mode
+  (including `Strict 3.1`).
 - *Structured diagnostics (`*bos.Error`).* Parse, preprocess, and codegen
   failures carry the logical path, providers searched (falling back to
   `ProviderIDs()` on include lookups), 1-based line and column, and offending
