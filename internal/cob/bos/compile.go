@@ -961,23 +961,27 @@ func (fc *funcCompiler) parseStmt() error {
 		if _, err := fc.expectPunct("("); err != nil {
 			return err
 		}
-		ignTok := fc.next()
-		ign, err := parsePPInt(ignTok.text)
+		ign, err := fc.parseSignedInt32("expected integer operand for __pop_n")
 		if err != nil {
-			return fc.c.errAt(ignTok, "expected integer operand for __pop_n")
+			return err
 		}
 		if _, err := fc.expectPunct(","); err != nil {
 			return err
 		}
-		cntTok := fc.next()
-		cnt, err := parsePPInt(cntTok.text)
+		cnt, err := fc.parseSignedInt32("expected integer count for __pop_n")
 		if err != nil {
-			return fc.c.errAt(cntTok, "expected integer count for __pop_n")
+			return err
+		}
+		for fc.isPunct(fc.peek(), ",") {
+			fc.next()
+			if err := fc.parseExpr(); err != nil {
+				return err
+			}
 		}
 		if _, err := fc.expectPunct(")"); err != nil {
 			return err
 		}
-		fc.emit(0x10063000, uint32(int32(ign)), uint32(int32(cnt)))
+		fc.emit(0x10063000, uint32(ign), uint32(cnt))
 		_, err = fc.expectPunct(";")
 		return err
 	}
@@ -1704,6 +1708,26 @@ func (fc *funcCompiler) parsePrimary() error {
 		return fc.c.errAt(t, fmt.Sprintf("undeclared identifier %q", t.text))
 	}
 	return fc.c.errAt(t, fmt.Sprintf("unexpected token %q in expression", tokDesc(t)))
+}
+
+func (fc *funcCompiler) parseSignedInt32(msg string) (int32, error) {
+	sign := int64(1)
+	if fc.isPunct(fc.peek(), "-") {
+		sign = -1
+		fc.next()
+	} else if fc.isPunct(fc.peek(), "+") {
+		fc.next()
+	}
+	tok := fc.peek()
+	if tok.kind != ppTokNumber {
+		return 0, fc.c.errAt(tok, msg)
+	}
+	fc.next()
+	v, err := parseScaledLiteral(tok.text, sign, 1, 1)
+	if err != nil {
+		return 0, fc.c.errAt(tok, err.Error())
+	}
+	return v, nil
 }
 
 func (fc *funcCompiler) parseGetPortExpr() error {

@@ -531,3 +531,258 @@ func buildTestProgram(t *testing.T, code []uint32, names []string, byID []uint32
 	}
 	return prog
 }
+
+func runCallbackSync(t *testing.T, prog *cob.Program, name string, args []int32) int32 {
+	t.Helper()
+	vm := cob.NewVM(prog)
+	b := cob.NewCallbackBridge(vm)
+	var ret int32
+	done := false
+	b.Deferred(name, args, func(cr cob.CallbackReturn) {
+		ret = cr.Value
+		done = true
+	})
+	b.Drain(0)
+	for i := 0; i < 4 && !done; i++ {
+		b.Drain(1)
+	}
+	if !done {
+		t.Fatalf("callback %q did not complete (activeThreads=%d)", name, vm.ActiveThreadCount())
+	}
+	return ret
+}
+
+func TestPrecedenceMulOverDivAndBitwiseRoundTrip(t *testing.T) {
+	tests := []struct {
+		name string
+		expr string
+		want int32
+		must string
+	}{
+		{"mul_over_div_right", "3 * (5 / 2)", 6, "3 * (5 / 2)"},
+		{"mul_over_div_nested_chain", "3 * ((5 / 2) * 2)", 12, "3 * (5 / 2 * 2)"},
+		{"mul_then_div", "(3 * 5) / 2", 7, "3 * 5 / 2"},
+		{"div_over_mul_right", "12 / (2 * 3)", 2, "12 / (2 * 3)"},
+		{"bit_and_over_or", "1 & (2 | 4)", 0, "1 & (2 | 4)"},
+		{"bit_xor_over_or", "1 ^ (2 | 4)", 7, "1 ^ (2 | 4)"},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			src := fmt.Sprintf("piece base;\nCreate()\n{\n\treturn (%s);\n}\n", tc.expr)
+			prog, _, err := Compile([]byte(src), "scripts/prec.bos", nil)
+			if err != nil {
+				t.Fatalf("Compile: %v", err)
+			}
+			if got := runCallbackSync(t, prog, "Create", nil); got != tc.want {
+				t.Fatalf("orig VM returned %d, want %d", got, tc.want)
+			}
+			bosSrc, err := Decompile(prog)
+			if err != nil {
+				t.Fatalf("Decompile: %v", err)
+			}
+			if !strings.Contains(bosSrc, tc.must) {
+				t.Fatalf("decompiled BOS missing %q:\n%s", tc.must, bosSrc)
+			}
+			recomp, _, err := Compile([]byte(bosSrc), "scripts/prec.bos", nil)
+			if err != nil {
+				t.Fatalf("Recompile: %v\n%s", err, bosSrc)
+			}
+			if got := runCallbackSync(t, recomp, "Create", nil); got != tc.want {
+				t.Fatalf("recompiled VM returned %d, want %d\nsrc:\n%s", got, tc.want, bosSrc)
+			}
+		})
+	}
+}
+
+func TestEmptyWhileBackAndIfElseThenLastLabelsWithGoto(t *testing.T) {
+	// Helper entry Run(a, b) stores a, b into statics 0, 1 and calls Target().
+	runWrapper := []uint32{
+		0x10022000, // 0: alloc p0
+		0x10022000, // 1: alloc p1
+		0x10021002, 0,
+		0x10023004, 0, // static[0] = p0
+		0x10021002, 1,
+		0x10023004, 1, // static[1] = p1
+		0x10062000, 1, 0, // call-script Target()
+		0x10065000, // return static? Wait: push ret? Wait: call-script doesn't push return; let's make Target store result in static[2] and Run returns static[2].
+	}
+	_ = runWrapper
+
+	t.Run("while_empty_back_with_inner_goto", func(t *testing.T) {
+		// Function 0: Run(a, b) -> sets static[0]=a, static[1]=b, calls Target(), returns static[2]. (len = 16)
+		// Function 1 (startPC=16): Target()
+		//   while (static[0]) { irreducible inner jump to empty `back` block }
+		//   static[2] = 99; return 0;
+		const base = 16
+		code := []uint32{
+			// Run(a, b) [0..16):
+			0x10022000,    // 0
+			0x10022000,    // 1
+			0x10021002, 0, // 2
+			0x10023004, 0, // 4
+			0x10021002, 1, // 6
+			0x10023004, 1, // 8
+			0x10062000, 1, 0, // 10: call-script Target()
+			0x10021004, 2, // 13: push static[2]
+			0x10065000, // 15: return
+
+			// Target() [16..):
+			// blk 0 (pc 16): while (static[0]) -> jif blk 5 (pc 40)
+			0x10021004, 0, // 16
+			0x10066000, base + 24, // 18 -> 40
+			// blk 1 (pc 20): if (static[1]) -> jif blk 3 (pc 30)
+			0x10021004, 1, // 20
+			0x10066000, base + 14, // 22 -> 30
+			// blk 2 (pc 24): static[0] = 0; jump blk 4 (pc 38, empty back)
+			0x10021001, 0, // 24
+			0x10023004, 0, // 26
+			0x10064000, base + 22, // 28 -> 38
+			// blk 3 (pc 30): static[0] = 0; jif blk 2 (pc 24)
+			0x10021001, 0, // 30
+			0x10023004, 0, // 32
+			0x10021004, 1, // 34: push static[1] (0 -> jumps to blk 2, irreducible!)
+			0x10066000, base + 8, // 36 -> 24
+			// blk 4 (pc 38, empty `back`): jump blk 0 (pc 16)
+			0x10064000, base + 0, // 38 -> 16
+			// blk 5 (pc 40): static[2] = 99; return 0
+			0x10021001, 99, // 40
+			0x10023004, 2, // 42
+			0x10021001, 0, // 44
+			0x10065000, // 46
+		}
+		prog := buildTestProgram(t, code, []string{"Run", "Target"}, []uint32{0, base}, []string{"base"}, 3)
+		bosSrc, err := Decompile(prog)
+		if err != nil {
+			t.Fatalf("Decompile: %v", err)
+		}
+		if !strings.Contains(bosSrc, "goto label_38;") || !strings.Contains(bosSrc, "label_38:") {
+			t.Fatalf("expected both goto label_38 and label_38: in:\n%s", bosSrc)
+		}
+		recomp, _, err := Compile([]byte(bosSrc), "scripts/while_goto.bos", nil)
+		if err != nil {
+			t.Fatalf("Compile: %v\n%s", err, bosSrc)
+		}
+		for _, args := range [][2]int32{{0, 0}, {1, 1}, {1, 0}} {
+			want := runCallbackSync(t, prog, "Run", []int32{args[0], args[1]})
+			got := runCallbackSync(t, recomp, "Run", []int32{args[0], args[1]})
+			if got != want || got != 99 {
+				t.Fatalf("args=%v: orig=%d recomp=%d want 99", args, want, got)
+			}
+		}
+	})
+
+	t.Run("if_else_empty_thenLast_with_inner_goto", func(t *testing.T) {
+		const base = 16
+		code := []uint32{
+			// Run(a, b) [0..16):
+			0x10022000,    // 0
+			0x10022000,    // 1
+			0x10021002, 0, // 2
+			0x10023004, 0, // 4
+			0x10021002, 1, // 6
+			0x10023004, 1, // 8
+			0x10062000, 1, 0, // 10: call-script Target()
+			0x10021004, 2, // 13: push static[2]
+			0x10065000, // 15: return
+
+			// Target() [16..):
+			// blk 0 (pc 16): if (static[0]) -> jif else blk 5 (pc 40)
+			0x10021004, 0, // 16
+			0x10066000, base + 24, // 18 -> 40
+			// blk 1 (pc 20): if (static[1]) -> jif blk 3 (pc 30)
+			0x10021004, 1, // 20
+			0x10066000, base + 14, // 22 -> 30
+			// blk 2 (pc 24): static[2] = 77; jump blk 4 (pc 38, empty thenLast)
+			0x10021001, 77, // 24
+			0x10023004, 2, // 26
+			0x10064000, base + 22, // 28 -> 38
+			// blk 3 (pc 30): static[2] = 66; jif blk 2 (pc 24)
+			0x10021001, 66, // 30
+			0x10023004, 2, // 32
+			0x10021004, 1, // 34: push static[1]
+			0x10066000, base + 8, // 36 -> 24
+			// blk 4 (pc 38, empty `thenLast`): jump blk 6 (pc 46, afterElse)
+			0x10064000, base + 30, // 38 -> 46
+			// blk 5 (pc 40, else): static[2] = 55
+			0x10021001, 55, // 40
+			0x10023004, 2, // 42
+			0x10021001, 0, // 44: (padding? no, let's jump 46)
+			// Wait: keep blk 5 ending cleanly at pc 46! Let's pad with return 0 or move afterElse to 44:
+		}
+		// Fix blk 4 jump target and blk 5/6 offsets cleanly:
+		code = code[:40]
+		code = append(code,
+			0x10021001, 55, // 40: else static[2] = 55
+			0x10023004, 2, // 42
+			// blk 6 (pc 44, afterElse): return 0
+			0x10021001, 0, // 44
+			0x10065000, // 46
+		)
+		code[39] = base + 28 // pc 44!
+
+		prog := buildTestProgram(t, code, []string{"Run", "Target"}, []uint32{0, base}, []string{"base"}, 3)
+		bosSrc, err := Decompile(prog)
+		if err != nil {
+			t.Fatalf("Decompile: %v", err)
+		}
+		if !strings.Contains(bosSrc, "goto label_38;") || !strings.Contains(bosSrc, "label_38:") {
+			t.Fatalf("expected both goto label_38 and label_38: in:\n%s", bosSrc)
+		}
+		recomp, _, err := Compile([]byte(bosSrc), "scripts/ifelse_goto.bos", nil)
+		if err != nil {
+			t.Fatalf("Compile: %v\n%s", err, bosSrc)
+		}
+		for _, tc := range []struct {
+			a, b, want int32
+		}{
+			{0, 0, 55},
+			{1, 1, 77},
+			{1, 0, 77},
+		} {
+			orig := runCallbackSync(t, prog, "Run", []int32{tc.a, tc.b})
+			got := runCallbackSync(t, recomp, "Run", []int32{tc.a, tc.b})
+			if orig != tc.want || got != tc.want {
+				t.Fatalf("args=(%d,%d): orig=%d recomp=%d want %d", tc.a, tc.b, orig, got, tc.want)
+			}
+		}
+	})
+}
+
+func TestPopNRoundTripAllCountsAndStackedValues(t *testing.T) {
+	for _, cnt := range []int32{-1, 0, 1, 2, 3, 4} {
+		t.Run(fmt.Sprintf("count_%d", cnt), func(t *testing.T) {
+			var code []uint32
+			for i := int32(0); i < cnt; i++ {
+				code = append(code, 0x10021001, uint32(10*(i+1)))
+			}
+			// Use negative ignored operand (-1) on cnt == -1 to test signed ignored too.
+			ign := uint32(99)
+			if cnt < 0 {
+				ign = 0xFFFFFFFF
+			}
+			code = append(code,
+				0x10063000, ign, uint32(cnt),
+				0x10021001, 77,
+				0x10065000,
+			)
+			prog := buildTestProgram(t, code, []string{"Create"}, []uint32{0}, []string{"base"}, 0)
+			if orig := runCallbackSync(t, prog, "Create", nil); orig != 77 {
+				t.Fatalf("orig VM returned %d, want 77", orig)
+			}
+			bosSrc, err := Decompile(prog)
+			if err != nil {
+				t.Fatalf("Decompile: %v", err)
+			}
+			recomp, _, err := Compile([]byte(bosSrc), "scripts/popn.bos", nil)
+			if err != nil {
+				t.Fatalf("Compile: %v\n%s", err, bosSrc)
+			}
+			if got := runCallbackSync(t, recomp, "Create", nil); got != 77 {
+				t.Fatalf("recompiled VM returned %d, want 77\nsrc:\n%s", got, bosSrc)
+			}
+			if !slices.Equal(recomp.Code, prog.Code) {
+				t.Fatalf("round-trip Code mismatch for cnt=%d:\ngot:  %v\nwant: %v\nsrc:\n%s", cnt, recomp.Code, prog.Code, bosSrc)
+			}
+		})
+	}
+}

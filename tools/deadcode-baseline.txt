@@ -42,10 +42,12 @@ github.com/nanolathe-gg/nanolathe/internal/cob/bos formatAngleExpr
 github.com/nanolathe-gg/nanolathe/internal/cob/bos formatDistConst
 github.com/nanolathe-gg/nanolathe/internal/cob/bos formatDistExpr
 github.com/nanolathe-gg/nanolathe/internal/cob/bos formatExplodeExpr
+github.com/nanolathe-gg/nanolathe/internal/cob/bos formatExplodeExprPrec
 github.com/nanolathe-gg/nanolathe/internal/cob/bos formatExpr
 github.com/nanolathe-gg/nanolathe/internal/cob/bos formatFixedInt
 github.com/nanolathe-gg/nanolathe/internal/cob/bos formatPortExpr
 github.com/nanolathe-gg/nanolathe/internal/cob/bos formatSFXExpr
+github.com/nanolathe-gg/nanolathe/internal/cob/bos hasDivInMulChain
 github.com/nanolathe-gg/nanolathe/internal/cob/bos hasIncomingJump
 github.com/nanolathe-gg/nanolathe/internal/cob/bos labelNameForBlk
 github.com/nanolathe-gg/nanolathe/internal/cob/bos lookupCallbackSignature

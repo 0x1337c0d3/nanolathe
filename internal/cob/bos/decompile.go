@@ -484,6 +484,7 @@ type astLegacyEffect struct {
 }
 type astPopN struct {
 	ignored, count int32
+	args           []exprNode
 }
 
 func (astLabel) isStmt()         {}
@@ -784,12 +785,21 @@ func buildFunctionAST(
 				})
 			case 0x10063000:
 				cnt := int32(ins.op2)
+				var args []exprNode
 				if cnt > 0 && cnt <= 4 {
-					for ci := int32(0); ci < cnt; ci++ {
-						_ = pop()
+					n := int(cnt)
+					if len(stack) >= n {
+						args = make([]exprNode, n)
+						for ci := n - 1; ci >= 0; ci-- {
+							args[ci] = pop()
+						}
+					} else {
+						for ci := 0; ci < n; ci++ {
+							_ = pop()
+						}
 					}
 				}
-				blk.stmts = append(blk.stmts, astPopN{ignored: int32(ins.op1), count: cnt})
+				blk.stmts = append(blk.stmts, astPopN{ignored: int32(ins.op1), count: cnt, args: args})
 			case 0x10064000:
 				blk.term = termJump
 				blk.targetBlk = pcToBlk[int(ins.op1)]
@@ -924,17 +934,9 @@ func structureRange(blocks []decBlock, start, stop, exitBlk int) []astStmt {
 				// Also ensure all jumps in [b+1 .. back) stay inside [b+1 .. E].
 				if edgesStayWithin(blocks, b+1, back, b+1, E, exitBlk, -1) &&
 					!hasIncomingJump(blocks, b+1, back, b) {
-					var body []astStmt
-					if len(blocks[back].stmts) == 0 && hasIncomingJump(blocks, b+1, back, back) {
-						body = structureRange(blocks, b+1, back, exitBlk)
-					} else {
-						// Copy blocks[back] without its trailing `jump b` if back > b+1, or structure [b+1 .. back) + back.stmts
-						body = structureRange(blocks, b+1, back, exitBlk)
-						if len(blocks[back].stmts) > 0 {
-							body = append(body, astLabel{name: labelNameForBlk(blocks, back, exitBlk)})
-							body = append(body, blocks[back].stmts...)
-						}
-					}
+					body := structureRange(blocks, b+1, back, exitBlk)
+					body = append(body, astLabel{name: labelNameForBlk(blocks, back, exitBlk)})
+					body = append(body, blocks[back].stmts...)
 					out = append(out, astLabel{name: labelNameForBlk(blocks, b, exitBlk)})
 					out = append(out, astWhile{cond: blk.cond, body: body})
 					b = E
@@ -951,16 +953,9 @@ func structureRange(blocks []decBlock, start, stop, exitBlk int) []astStmt {
 				J := blocks[thenLast].targetBlk
 				if edgesStayWithin(blocks, b+1, thenLast, b+1, E, exitBlk, J) &&
 					edgesStayWithin(blocks, E, J, E, J, exitBlk, -1) {
-					var thenBody []astStmt
-					if len(blocks[thenLast].stmts) == 0 && hasIncomingJump(blocks, b+1, thenLast, thenLast) {
-						thenBody = structureRange(blocks, b+1, thenLast, exitBlk)
-					} else {
-						thenBody = structureRange(blocks, b+1, thenLast, exitBlk)
-						if len(blocks[thenLast].stmts) > 0 {
-							thenBody = append(thenBody, astLabel{name: labelNameForBlk(blocks, thenLast, exitBlk)})
-							thenBody = append(thenBody, blocks[thenLast].stmts...)
-						}
-					}
+					thenBody := structureRange(blocks, b+1, thenLast, exitBlk)
+					thenBody = append(thenBody, astLabel{name: labelNameForBlk(blocks, thenLast, exitBlk)})
+					thenBody = append(thenBody, blocks[thenLast].stmts...)
 					elseBody := structureRange(blocks, E, J, exitBlk)
 					out = append(out, astLabel{name: labelNameForBlk(blocks, b, exitBlk)})
 					out = append(out, blk.stmts...)
@@ -1271,7 +1266,15 @@ func renderStmts(b *strings.Builder, stmts []astStmt, indent int, ctx *renderCtx
 				ctx.pieceName(s.piece), formatExpr(s.a, 0, ctx), formatExpr(s.b, 0, ctx)))
 		case astPopN:
 			b.WriteString(pad)
-			b.WriteString(fmt.Sprintf("__pop_n(%d, %d);\n", s.ignored, s.count))
+			if len(s.args) > 0 {
+				argStrs := make([]string, len(s.args))
+				for i, a := range s.args {
+					argStrs[i] = formatExpr(a, 0, ctx)
+				}
+				b.WriteString(fmt.Sprintf("__pop_n(%d, %d, %s);\n", s.ignored, s.count, strings.Join(argStrs, ", ")))
+			} else {
+				b.WriteString(fmt.Sprintf("__pop_n(%d, %d);\n", s.ignored, s.count))
+			}
 		}
 	}
 }
@@ -1365,6 +1368,10 @@ func formatSFXExpr(e exprNode, ctx *renderCtx) string {
 }
 
 func formatExplodeExpr(e exprNode, ctx *renderCtx) string {
+	return formatExplodeExprPrec(e, 0, ctx)
+}
+
+func formatExplodeExprPrec(e exprNode, parentPrec int, ctx *renderCtx) string {
 	switch e := e.(type) {
 	case exprInt:
 		if e.val > 0 {
@@ -1382,10 +1389,14 @@ func formatExplodeExpr(e exprNode, ctx *renderCtx) string {
 		}
 	case exprBinary:
 		if e.op == "|" {
-			return formatExplodeExpr(e.left, ctx) + " | " + formatExplodeExpr(e.right, ctx)
+			s := formatExplodeExprPrec(e.left, 4, ctx) + " | " + formatExplodeExprPrec(e.right, 4, ctx)
+			if 4 < parentPrec {
+				return "(" + s + ")"
+			}
+			return s
 		}
 	}
-	return formatExpr(e, 0, ctx)
+	return formatExpr(e, parentPrec, ctx)
 }
 
 func formatPortExpr(e exprNode, ctx *renderCtx) string {
@@ -1451,6 +1462,8 @@ func formatExpr(e exprNode, parentPrec int, ctx *renderCtx) string {
 		rightPrec := prec
 		if e.op == "-" || e.op == "/" || e.op == "<" || e.op == "<=" || e.op == ">" || e.op == ">=" || e.op == "==" || e.op == "!=" {
 			rightPrec = prec + 1
+		} else if e.op == "*" && hasDivInMulChain(e.right) {
+			rightPrec = prec + 1
 		}
 		right := formatExpr(e.right, rightPrec, ctx)
 		s := left + " " + e.op + " " + right
@@ -1476,5 +1489,24 @@ func formatExpr(e exprNode, parentPrec int, ctx *renderCtx) string {
 		return "__carrier_identity()"
 	default:
 		return "0"
+	}
+}
+
+func hasDivInMulChain(e exprNode) bool {
+	for {
+		b, ok := e.(exprBinary)
+		if !ok {
+			return false
+		}
+		if b.op == "/" {
+			return true
+		}
+		if b.op != "*" {
+			return false
+		}
+		if hasDivInMulChain(b.right) {
+			return true
+		}
+		e = b.left
 	}
 }

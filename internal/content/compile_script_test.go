@@ -218,3 +218,42 @@ func TestFreezeSimulationInputsCapturesAndInvalidatesBOSIncludes(t *testing.T) {
 		t.Fatalf("expected ErrSimulationInputNotCaptured after header edit, got %v", err)
 	}
 }
+
+func TestFreezeSimulationInputsBrokenBOSDoesNotFallbackToShadowedCOB(t *testing.T) {
+	f := newFrozenFixture(t)
+	// Directory mount already has scripts/testunit.cob; write a broken scripts/testunit.bos alongside it.
+	// In a directory mount, .bos shadows .cob, so testunit must be left without a script and
+	// freezeScripts must NOT attach the shadowed .cob digest as SimulationInputFallback.
+	f.write(t, "scripts/testunit.bos", []byte("piece base;\nCreate()\n{\n\tturn missing_piece to y-axis <90> speed <50>;\n}\n"))
+	f.fs = mountFrozenFixture(t, f.root)
+
+	cat := f.catalog(t)
+	warns := fillUnitRecordScripts(f.fs, cat.unitRecords)
+	if len(warns) != 1 || !strings.Contains(warns[0], "scripts/testunit.bos") {
+		t.Fatalf("expected warning for broken scripts/testunit.bos, got %v", warns)
+	}
+	testDef := cat.unitRecords[1]
+	if testDef.Script != nil || testDef.ScriptProvenance.LogicalPath != "scripts/testunit.bos" {
+		t.Fatalf("unexpected testDef after broken bos: script=%v prov=%+v", testDef.Script, testDef.ScriptProvenance)
+	}
+
+	inputs := f.freeze(t, SimulationInputRequest{Catalog: cat})
+	entry, ok := manifestEntry(inputs, SimulationFamilyCOB, "unit/testunit")
+	if !ok {
+		t.Fatal("missing manifest entry for unit/testunit")
+	}
+	if entry.Presence != SimulationInputAbsent {
+		t.Fatalf("broken .bos unit presence = %v, want SimulationInputAbsent (must not fall back to shadowed .cob)", entry.Presence)
+	}
+	var foundProv *SimulationInputProvenance
+	for _, p := range inputs.Provenance() {
+		if p.Family == SimulationFamilyCOB && p.Key == "unit/testunit" {
+			cp := p
+			foundProv = &cp
+			break
+		}
+	}
+	if foundProv == nil || len(foundProv.Files) != 1 || foundProv.Files[0].LogicalPath != "scripts/testunit.bos" {
+		t.Fatalf("unexpected provenance for broken bos: %+v", foundProv)
+	}
+}

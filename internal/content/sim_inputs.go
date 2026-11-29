@@ -602,11 +602,13 @@ func (f *freezer) freezeScripts() {
 				entry.FallbackKey = snapshotKey(resolvedPath)
 				entry.SemanticDigest = programSemanticDigest(prog)
 				provPaths = deps
-			} else if prog, ok := capturedProgram(f.view, bindCOBPath); ok {
-				entry.Presence = SimulationInputFallback
-				entry.FallbackKey = snapshotKey(bindCOBPath)
-				entry.SemanticDigest = programSemanticDigest(prog)
-				provPaths = []string{bindCOBPath}
+			} else if !res.Found || !res.IsBOS {
+				if prog, ok := capturedProgram(f.view, bindCOBPath); ok {
+					entry.Presence = SimulationInputFallback
+					entry.FallbackKey = snapshotKey(bindCOBPath)
+					entry.SemanticDigest = programSemanticDigest(prog)
+					provPaths = []string{bindCOBPath}
+				}
 			}
 		}
 		if len(provPaths) == 0 {

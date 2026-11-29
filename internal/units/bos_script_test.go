@@ -103,4 +103,39 @@ Create()
 	if _, err := w3.Create(missingDef, 0, 0, 0, 0); err == nil || !strings.Contains(err.Error(), "scripts/nosuch.cob") {
 		t.Fatalf("expected missing script diagnostic, got %v", err)
 	}
+
+	// Case 4: Directory mount with broken .bos alongside valid .cob fails and refuses fallback to .cob.
+	brokenDir := t.TempDir()
+	brokenScripts := filepath.Join(brokenDir, "scripts")
+	if err := os.MkdirAll(brokenScripts, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	validCOB, err := cob.Encode(prog)
+	if err != nil {
+		t.Fatalf("cob.Encode: %v", err)
+	}
+	if err := os.WriteFile(filepath.Join(brokenScripts, "brokenbos.cob"), validCOB, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(brokenScripts, "brokenbos.bos"), []byte("piece base;\nCreate()\n{\n\tturn missing_piece to y-axis <90> speed <50>;\n}\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	fsBroken := vfs.New()
+	defer fsBroken.Close()
+	if err := fsBroken.MountDirectory(brokenDir, 100); err != nil {
+		t.Fatal(err)
+	}
+	brokenDef := &content.UnitDef{
+		DefinitionHeader: content.DefinitionHeader{CanonicalKey: "brokenbos"},
+		UnitName:         "BROKENBOS",
+		MaxDamage:        100,
+		FootprintX:       2,
+		FootprintZ:       2,
+		ScriptProvenance: vfs.Provenance{LogicalPath: "scripts/brokenbos.bos"},
+	}
+	w4 := NewSliced(4, &content.Catalog{Units: map[string]*content.UnitDef{"brokenbos": brokenDef}})
+	w4.SetCOBSource(fsBroken, cob.NewCachedLoader())
+	if _, err := w4.Create(brokenDef, 0, 0, 0, 0); err == nil || !strings.Contains(err.Error(), "scripts/brokenbos.bos") {
+		t.Fatalf("expected World.Create to fail and refuse fallback to .cob, got %v", err)
+	}
 }
