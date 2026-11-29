@@ -458,4 +458,34 @@ func TestE2ESuiteInventoryManifest(t *testing.T) {
 			t.Fatalf("missing feature ID %d from inventory", id)
 		}
 	}
+
+	suiteFiles := []struct {
+		rel      string
+		minTRuns int
+	}{
+		{"t1_t2_luadata_test.go", 40},
+		{"t1_t2_cob_bos_test.go", 30},
+		{"t1_t2_catalog_test.go", 90},
+		{"t1_t2_modern_ai_test.go", 20},
+		{"t1_t2_convert_reload_docs_test.go", 30},
+		{"t3_pairwise_test.go", 25},
+		{"t4_scenarios_test.go", 11},
+		{"retail_e2e_test.go", 0},
+		{filepath.Join("..", "..", "cmd", "nanolathe", "e2e_luabos_test.go"), 0},
+	}
+	totalRuns := 0
+	for _, sf := range suiteFiles {
+		raw, err := os.ReadFile(sf.rel)
+		if err != nil {
+			t.Fatalf("missing E2E suite file %s: %v", sf.rel, err)
+		}
+		count := strings.Count(string(raw), "t.Run(")
+		if count < sf.minTRuns {
+			t.Fatalf("%s has %d subtests, want >= %d", sf.rel, count, sf.minTRuns)
+		}
+		totalRuns += count
+	}
+	if totalRuns < 246 {
+		t.Fatalf("total Tier 1-4 subtests = %d, want >= 246", totalRuns)
+	}
 }
