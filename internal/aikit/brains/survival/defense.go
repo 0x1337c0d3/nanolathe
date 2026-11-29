@@ -27,11 +27,6 @@ type defense struct {
 	wallBuildX, wallBuildZ int32              // construction-grid centre alignment
 }
 
-// towerStart is the tick before which the survivor plans no towers of its
-// own: the opening belongs to the economy (the first waves are a few
-// units, which the commander and the first army meet).
-const towerStart = 2 * 1800
-
 // towerWant sets each owned sector's wanted tower value for this think.
 func (st *state) towerWant() int64 {
 	total := st.income * int64(st.p.TowerShare) / 100
@@ -140,9 +135,6 @@ func (st *state) towerSite(b *core.Board, s int, prod *aikit.UnitInfo) (int32, i
 	}
 	return st.siteOnBearingFor(b, s, max(int64(st.radius[s]), st.config().Survival.Constants.TowerRoom)+failStep(st.defense.failed[s]), lat, fx, fz)
 }
-
-// towerRoom is the nearest to the site a tower or wall is planned (stock default kept for unit tests).
-const towerRoom = 640
 
 // failStep is the radial shift after f recent failures: out, in, further
 // out, further in.

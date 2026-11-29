@@ -382,20 +382,3 @@ func (st *state) setup(b *core.Board) {
 		}
 	}
 }
-
-// Geometry constants, world units (stock defaults kept for unit tests).
-const (
-	// econFacing is how far from its start the point the economy faces
-	// stands: the utility zones cap each class's distance at a share of it
-	// (factories 35–40 %, energy 45–50 %), so it also keeps the base
-	// compact — about a human's economy radius at ten minutes.
-	econFacing = 1500
-	// blastClear is how far from the start site the survivor's home — where
-	// its commander works and shelters — stands at least: beyond a
-	// commander's death explosion (stock: 950 wu across, 9,999 damage),
-	// with a margin.
-	blastClear = 560
-	// humanRoom is the radius around the site kept for the human's own
-	// buildings: none of the survivor's economy, towers only beyond it.
-	humanRoom = 420
-)

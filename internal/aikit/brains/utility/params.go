@@ -163,12 +163,21 @@ func (p *Params) slots() [numParams]*int32 {
 	}
 }
 
+func findParamSpec(specs []content.ModernAIParamSpec, name string) (content.ModernAIParamSpec, bool) {
+	for i := range specs {
+		if specs[i].Name == name {
+			return specs[i], true
+		}
+	}
+	return content.ModernAIParamSpec{}, false
+}
+
 func (p *Params) clampSpecs(specs []content.ModernAIParamSpec) {
 	s := p.slots()
 	for i := range Specs {
 		lo, hi := Specs[i].Min, Specs[i].Max
-		if i < len(specs) {
-			lo, hi = specs[i].Min, specs[i].Max
+		if sp, ok := findParamSpec(specs, Specs[i].Name); ok {
+			lo, hi = sp.Min, sp.Max
 		}
 		*s[i] = min(max(*s[i], lo), hi)
 	}
@@ -181,8 +190,8 @@ func DefaultParamsWithConfig(cfg *content.ModernAIConfig) Params {
 	var p Params
 	s := p.slots()
 	for i := range Specs {
-		if i < len(cfg.Utility.Params) {
-			*s[i] = cfg.Utility.Params[i].Default
+		if sp, ok := findParamSpec(cfg.Utility.Params, Specs[i].Name); ok {
+			*s[i] = sp.Default
 		} else {
 			*s[i] = Specs[i].Default
 		}
@@ -226,8 +235,8 @@ func ParseParamsWithConfig(cfg *content.ModernAIConfig, kv map[string]string) (P
 			return p, fmt.Errorf("utility: parameter %s=%q is not an integer", k, kv[k])
 		}
 		lo, hi := Specs[idx].Min, Specs[idx].Max
-		if idx < len(cfg.Utility.Params) {
-			lo, hi = cfg.Utility.Params[idx].Min, cfg.Utility.Params[idx].Max
+		if sp, ok := findParamSpec(cfg.Utility.Params, k); ok {
+			lo, hi = sp.Min, sp.Max
 		}
 		if v < int(lo) {
 			v = int(lo)

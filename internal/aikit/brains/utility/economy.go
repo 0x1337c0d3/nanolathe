@@ -71,17 +71,6 @@ func (d *decision) offer(c *cand) {
 	}
 }
 
-// minScore is the least a choice must score (nominal = 1000) to be worth an
-// action rather than leaving the builder idle (retained for audit/tests).
-const minScore = 30
-
-// reassessTicks is how often an assisting builder reconsiders.
-const reassessTicks = 300
-
-// retreatTicks is how long a retreat order stands before the builder is
-// reconsidered (and re-retreated if still in danger).
-const retreatTicks = 450
-
 // Economy assigns idle builders by scoring every candidate build.
 type Economy struct {
 	s       *shared
@@ -272,7 +261,7 @@ func (e *Economy) rescueIdle(b *core.Board) bool {
 	// Repairing is useful after the opening, but its group command competes
 	// with the one action a low-APM persona has for economy. Leave it off
 	// until the long game; factory aid above still runs.
-	if s.tick < growthFallbackMinute*1800 {
+	if s.tick < uint32(s.config().Utility.Growth.GrowthFallbackMinute)*1800 {
 		return false
 	}
 	return e.rescueRepair(b)
@@ -527,7 +516,7 @@ func (e *Economy) retreat(b *core.Board, i int32) bool {
 	s := e.s
 	u := &b.O.Own[i]
 	c := s.commitOf(u)
-	if c.kind == cRetreat && s.tick-c.tick < retreatTicks || s.breaching(u, c) {
+	if c.kind == cRetreat && s.tick-c.tick < uint32(s.config().Utility.Economy.RetreatTicks) || s.breaching(u, c) {
 		return false
 	}
 	t := int64(b.Threat.At(u.X, u.Z))
@@ -685,7 +674,7 @@ func (e *Economy) assign(b *core.Board, u *aikit.OwnUnit, c *commitment, best *c
 		if best.gainM > 0 {
 			// An opening Clear (open_reclaim.go): its pile is skipped
 			// until the feature listing refreshes.
-			s.open.rec.sent(best.x, best.z, s.tick, best.gainM)
+			s.open.rec.sent(s.config().Utility.Opening.OpenRecentN, best.x, best.z, s.tick, best.gainM)
 		}
 	case cAssist:
 		e.one[0] = u.H

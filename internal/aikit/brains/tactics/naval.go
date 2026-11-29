@@ -146,14 +146,15 @@ func (a *Army) navalGather(b *core.Board) (int32, int32) {
 	// water and strikes without sailing across the map after each fight.
 	lim := int64(1500)
 	var keep int64 = -1
-	danger := int32(gatherDanger)
+	gd := a.config().Tactics.Army.GatherDanger
+	danger := gd
 	if a.reachReady && b.EnemyKnown {
 		lim = 1 << 20
 		keep = int64(aikit.Dist(hx, hz, ex, ez)) * 35 / 100
 		if keep < 1600 {
 			keep = 1600
 		}
-		danger = gatherDanger * 2
+		danger = gd * 2
 	}
 	for i := range a.water {
 		if a.water[i] == 0 {
@@ -193,7 +194,7 @@ func (a *Army) navalGather(b *core.Board) (int32, int32) {
 		}
 		d := aikit.Dist2(u.X, u.Z, bx, bz)
 		threatened := !a.reachReady || a.danger.At(u.X, u.Z) > 0
-		if threatened && d > far && aikit.Dist2(u.X, u.Z, b.HomeX, b.HomeZ) < 3000*3000 && a.danger.At(u.X, u.Z) <= gatherDanger*3 {
+		if threatened && d > far && aikit.Dist2(u.X, u.Z, b.HomeX, b.HomeZ) < 3000*3000 && a.danger.At(u.X, u.Z) <= gd*3 {
 			far = d
 			a.ngx, a.ngz = u.X, u.Z
 		}
@@ -274,7 +275,7 @@ func (a *Army) fleetPicture(b *core.Board) {
 			continue
 		}
 		f := freshness(r, b.Tick)
-		a.enemyFleet.addEnemy(r.Info, int64(r.Info.HP), f)
+		a.enemyFleet.addEnemyWith(&a.config().Tactics.Army, r.Info, int64(r.Info.HP), f)
 		x += int64(r.X) * f
 		z += int64(r.Z) * f
 		w += f

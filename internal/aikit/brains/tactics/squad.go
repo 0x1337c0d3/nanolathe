@@ -241,7 +241,7 @@ func (a *Army) localMobile(b *core.Board, s *squad, x, z *int32) bool {
 func (a *Army) chooseTarget(b *core.Board, s *squad) bool {
 	margin := a.squadMargin(b, s)
 	if s.id == sqRaid {
-		margin = raidMargin
+		margin = a.config().Tactics.Army.RaidMargin
 	}
 	// Held by the posture, the main squad takes only a clearly undefended
 	// target (posture.go).
@@ -346,10 +346,6 @@ func (a *Army) chooseTarget(b *core.Board, s *squad) bool {
 	return false
 }
 
-// exploreValue is the main army value at which it goes looking for an
-// enemy it has not found.
-const exploreValue = 600
-
 // exploreTarget is the unexplored start position (not home) nearest to
 // (x, z).
 // With reach tables, only start positions the squad (or the unit) can get
@@ -385,10 +381,6 @@ func (a *Army) exploreTarget(b *core.Board, x, z int32, s *squad, u *aikit.OwnUn
 	}
 	return m.Starts[best][0], m.Starts[best][1], true
 }
-
-// corridorWidth is how far from the line to a target an enemy mobile
-// force still stands in the way.
-const corridorWidth = 700
 
 // corridor adds the enemy mobiles standing between (ax, az) and the
 // target (bx, bz) to en: an army on the way has to be fought first. Those
@@ -458,10 +450,10 @@ func (a *Army) corridor(b *core.Board, ax, az, bx, bz int32, en *force) {
 			}
 		}
 		cx, cz := ax+int32(dx*t/1000), az+int32(dz*t/1000)
-		if aikit.Dist2(rp.x, rp.z, cx, cz) > corridorWidth*corridorWidth && aikit.Dist2(rp.x, rp.z, bx, bz) > reinforceDist*reinforceDist {
+		if aikit.Dist2(rp.x, rp.z, cx, cz) > int64(cw)*int64(cw) && aikit.Dist2(rp.x, rp.z, bx, bz) > reinforceDist*reinforceDist {
 			continue
 		}
-		w := int64(1000) - int64(age)*1000/repulseTicks
+		w := int64(1000) - int64(age)*1000/int64(repT)
 		g := rp.enemy.scaledDPS(w, 1000)
 		g.hp = g.hp * w / 1000
 		g.value = g.value * w / 1000
@@ -485,10 +477,6 @@ func segDist2(ax, az int32, dx, dz, l2 int64, x, z int32) int64 {
 	cx, cz := ax+int32(dx*t/1000), az+int32(dz*t/1000)
 	return aikit.Dist2(x, z, cx, cz)
 }
-
-// repulseTicks is how long a force that threw a squad back is remembered
-// where it stood (fading linearly).
-const repulseTicks = 2700
 
 type repulse struct {
 	x, z  int32

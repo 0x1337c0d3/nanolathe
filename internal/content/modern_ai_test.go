@@ -273,4 +273,159 @@ func TestCatalogHashAndCaptureWithModernAI(t *testing.T) {
 	if !hasModernAIEntry(inMod) {
 		t.Fatal("custom freeze did not emit modern/config entry")
 	}
+	// WithModernAI clears stale modernAIDeps when installing an external config.
+	if swapped := catMod.WithModernAI(stockCfg); len(swapped.modernAIDeps) != 0 {
+		t.Fatalf("WithModernAI retained modernAIDeps: %v", swapped.modernAIDeps)
+	}
+}
+
+func TestCompileModernAIValidatesCrossReferencesAndDivisors(t *testing.T) {
+	cases := []struct {
+		name string
+		src  string
+		want string
+	}{
+		{
+			name: "missing_default_style",
+			src: `return {
+				schema_version = 1,
+				utility = {
+					styles = {
+						{ name = "onlyone", weight = 0, doc = "zero weight", mods = {}, lead = {0,0,0,0,0}, att_lag = 0, fam_tilt = {kbot=0,vehicle=0,air=0,ship=0} },
+					},
+				},
+			}`,
+			want: "variety_defaults.style",
+		},
+		{
+			name: "random_style_zero_total_weight",
+			src: `return {
+				schema_version = 1,
+				utility = {
+					variety_defaults = { style = "random" },
+					styles = {
+						{ name = "onlyone", weight = 0, doc = "zero weight", mods = {}, lead = {0,0,0,0,0}, att_lag = 0, fam_tilt = {kbot=0,vehicle=0,air=0,ship=0} },
+					},
+				},
+			}`,
+			want: "total weight",
+		},
+		{
+			name: "missing_default_personality_empty_archetypes",
+			src: `return {
+				schema_version = 1,
+				utility = {
+					variety_defaults = { personality = "rusher" },
+					personalities = { archetypes = {} },
+				},
+			}`,
+			want: "archetypes must not be empty",
+		},
+		{
+			name: "empty_tactics_keys",
+			src: `return {
+				schema_version = 1,
+				tactics = { keys = {} },
+			}`,
+			want: "tactics.keys must not be empty",
+		},
+		{
+			name: "def_cross_zero",
+			src: `return {
+				schema_version = 1,
+				utility = { defense_plan = { def_cross = 0 } },
+			}`,
+			want: "out of range",
+		},
+		{
+			name: "repulse_ticks_zero",
+			src: `return {
+				schema_version = 1,
+				tactics = { squad = { repulse_ticks = 0 } },
+			}`,
+			want: "out of range",
+		},
+		{
+			name: "survival_defaults_invalid_style",
+			src: `return {
+				schema_version = 1,
+				survival = { defaults = { style = "missing_style" } },
+			}`,
+			want: "survival.defaults",
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			fs := modernAITestFS(t, map[string][]byte{
+				"gamedata/modern_ai.lua": []byte(tc.src),
+			})
+			_, err := CompileModernAI(fs)
+			if err == nil {
+				t.Fatalf("CompileModernAI succeeded for %s, want error", tc.name)
+			}
+			var lerr *luadata.Error
+			if !errors.As(err, &lerr) {
+				t.Fatalf("expected *luadata.Error, got %T (%v)", err, err)
+			}
+			if !strings.Contains(err.Error(), tc.want) {
+				t.Fatalf("error = %q, want substring %q", err.Error(), tc.want)
+			}
+		})
+	}
+
+	// Sync Opening.OpenReclaimW and VarietyDefaults.OpenReclaim when only one is set.
+	fsOpen := modernAITestFS(t, map[string][]byte{
+		"gamedata/modern_ai.lua": []byte(`return { schema_version = 1, utility = { opening = { open_reclaim_w = 135 } } }`),
+	})
+	cfgOpen, err := CompileModernAI(fsOpen)
+	if err != nil {
+		t.Fatalf("CompileModernAI opening sync: %v", err)
+	}
+	if cfgOpen.Utility.Opening.OpenReclaimW != 135 || cfgOpen.Utility.VarietyDefaults.OpenReclaim != 135 {
+		t.Fatalf("OpenReclaim sync failed: Opening=%d VarietyDefaults=%d", cfgOpen.Utility.Opening.OpenReclaimW, cfgOpen.Utility.VarietyDefaults.OpenReclaim)
+	}
+	fsVar := modernAITestFS(t, map[string][]byte{
+		"gamedata/modern_ai.lua": []byte(`return { schema_version = 1, utility = { variety_defaults = { open_reclaim = 175 } } }`),
+	})
+	cfgVar, err := CompileModernAI(fsVar)
+	if err != nil {
+		t.Fatalf("CompileModernAI variety sync: %v", err)
+	}
+	if cfgVar.Utility.Opening.OpenReclaimW != 175 || cfgVar.Utility.VarietyDefaults.OpenReclaim != 175 {
+		t.Fatalf("VarietyDefaults OpenReclaim sync failed: Opening=%d VarietyDefaults=%d", cfgVar.Utility.Opening.OpenReclaimW, cfgVar.Utility.VarietyDefaults.OpenReclaim)
+	}
+}
+
+func TestModernAIConfigValidateRejectsCorruptStructs(t *testing.T) {
+	mutators := []struct {
+		name string
+		fn   func(*ModernAIConfig)
+	}{
+		{"schema_version", func(c *ModernAIConfig) { c.SchemaVersion = 99 }},
+		{"empty_styles", func(c *ModernAIConfig) { c.Utility.Styles = nil }},
+		{"trait_max_zero", func(c *ModernAIConfig) { c.Utility.Personalities.TraitMax = 0 }},
+		{"params_len", func(c *ModernAIConfig) { c.Utility.Params = c.Utility.Params[:10] }},
+		{"params_bad_name", func(c *ModernAIConfig) { c.Utility.Params[0].Name = "bogus" }},
+		{"survival_params_len", func(c *ModernAIConfig) { c.Survival.Params = c.Survival.Params[:2] }},
+		{"missing_default_style", func(c *ModernAIConfig) { c.Utility.VarietyDefaults.Style = "ghost" }},
+		{"missing_default_pers", func(c *ModernAIConfig) { c.Utility.VarietyDefaults.Personality = "ghost" }},
+		{"repulse_ticks_zero", func(c *ModernAIConfig) { c.Tactics.Squad.RepulseTicks = 0 }},
+		{"def_cross_zero", func(c *ModernAIConfig) { c.Utility.DefensePlan.DefCross = 0 }},
+		{"open_clear_picks_65", func(c *ModernAIConfig) { c.Utility.Opening.OpenClearPicks = 65 }},
+		{"open_recent_n_129", func(c *ModernAIConfig) { c.Utility.Opening.OpenRecentN = 129 }},
+		{"gates_trips_1025", func(c *ModernAIConfig) { c.Utility.Gates.Trips = 1025 }},
+		{"gates_groups_1025", func(c *ModernAIConfig) { c.Utility.Gates.Groups = 1025 }},
+		{"survival_defaults_bad", func(c *ModernAIConfig) {
+			c.Survival.Defaults = append(c.Survival.Defaults, ModernAIKV{Key: "w_army", Value: "99999"})
+		}},
+	}
+	for _, tc := range mutators {
+		t.Run(tc.name, func(t *testing.T) {
+			cfg := DefaultModernAIConfig()
+			tc.fn(cfg)
+			if err := cfg.Validate(); err == nil {
+				t.Fatalf("Validate() succeeded for %s, want error", tc.name)
+			}
+		})
+	}
 }

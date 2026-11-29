@@ -98,10 +98,6 @@ func targetWeightWith(ta *content.ModernAITacticsArmyConfig, info *aikit.UnitInf
 	return v, 0
 }
 
-// commanderDPSBonus stands in for the commander's manual super-weapon,
-// which the unit table leaves out of sustained damage.
-const commanderDPSBonus = 150
-
 // buildPicture rebuilds the influence grids, the target zones and the
 // global enemy force from the observation.
 func (a *Army) buildPicture(b *core.Board) {

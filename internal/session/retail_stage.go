@@ -160,6 +160,11 @@ func StageRetailBattle(bank *save.Bank, deps RetailLoadDeps) (*RetailBattleStage
 	// [08 R-SAVE-WEAPON-01].
 	cat = cat.Clone()
 	if deps.AIControllers != nil {
+		if deps.AIControllers.ModernAI != nil {
+			if err := deps.AIControllers.ModernAI.Validate(); err != nil {
+				return nil, fmt.Errorf("session: retail restore: %w", err)
+			}
+		}
 		// Restore the saved battle's Modern AI configuration (or stock default
 		// when omitted) so later disk edits do not alter the restored battle.
 		cat = cat.WithModernAI(deps.AIControllers.ModernAI)

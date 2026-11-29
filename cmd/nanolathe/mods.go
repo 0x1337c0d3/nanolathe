@@ -597,6 +597,15 @@ func (h *shellHost) reload(request contentReloadRequest, cl *client.Client) {
 		}
 		fail(err)
 	}
+	settingsPath, _ := settings.Path()
+	var block settings.ModernAI
+	if !opts.ignoresSavedSelection() {
+		block = old.modernAISetting
+	}
+	if opts.AIOverrides, err = resolveAIOverrides(opts, block, settingsPath, cs.modernAIConfig()); err != nil {
+		abandon(err)
+		return
+	}
 	opts.Root, opts.Roots, opts.ModConfig = cs.root, cs.roots, cs.configPath
 	shell, err := newGameShell(opts, cs)
 	if err != nil {

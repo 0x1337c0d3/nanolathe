@@ -127,52 +127,6 @@ var Styles = [...]Style{
 		lead: leadAll, attLag: 63},
 }
 
-// ambitionScale: at ambition 0 a parameter is low percent of its value,
-// rising linearly to 100% at ambition 100 (quadratically for quad).
-type ambitionScale struct {
-	name string
-	low  int32
-	quad bool
-}
-
-// ambitionScales are the weights ambition scales once; the counts are held
-// by the tier curves below.
-var ambitionScales = [...]ambitionScale{
-	{name: "w_tech", low: 0, quad: true},
-	{name: "tech_time", low: 250},
-	{name: "travel_half", low: 60},
-	{name: "com_radius", low: 70},
-	{name: "att_min", low: 50},
-	{name: "att_grow", low: 40},
-}
-
-// tierCurve is a count (milli) growing linearly with game time: a + b per
-// minute. The top human tier's fits (report section 9, ProTA 1v1, minutes
-// 3–15, counts built) are converted to the stock unit set's alive counts by
-// the ratio of original-TA winners' alive counts to ProTA winners' built
-// counts at minutes 10 and 15 (extractors 0.58, constructors 0.63,
-// factories 0.88, defenses 0.70, army value 1.08):
-//
-//	extractors   -1.7 + 1.74/min × 0.58
-//	constructors -2.7 + 1.31/min × 0.63
-//	factories    -0.02 + 0.27/min × 0.88
-//	defenses     -8.0 + 1.81/min × 0.70
-//	army value   -753 + 222/min × 1.08 (arena value, fit of the medians)
-//
-// A persona's cap is its ambition percent of the curve: 100 is the top
-// tier (and no cap); the lower tiers sit at 77% (low) to 87% (mid) of the
-// top tier's income and extractors at minute 10, so medium's 80 is the
-// low-to-mid tiers and easy's 35 about half the low tier.
-type tierCurve struct{ a, b int64 }
-
-var (
-	topExtractors   = tierCurve{-990, 1010}
-	topConstructors = tierCurve{-1700, 830}
-	topFactories    = tierCurve{-20, 236}
-	topDefenses     = tierCurve{-5600, 1270}
-	topArmy         = tierCurve{-814000, 239000}
-)
-
 // ambition is the persona's ambition as the brain reads it, 1..100: zero
 // (unset) is the full plan, as aikit.Persona normalizes it, so a kit
 // built by hand plays the same plan as one from a host.
@@ -182,32 +136,6 @@ func ambition(per *aikit.Persona) int32 {
 	}
 	return 100
 }
-
-// at is the curve's value (milli) at tick scaled by ambition percent.
-func (c tierCurve) at(ambition int32, tick uint32) int64 {
-	return (c.a + c.b*int64(tick)/1800) * int64(ambition) / 100
-}
-
-// The attack value (core.Posture.AttackValue) is the army value at which the
-// tactics army may launch an offensive; production also doubles the army
-// share while the army is below it. It follows the persona's army tier
-// curve — topArmy scaled by ambition, the curve the ambition caps hold the
-// army to — so every persona's own army can reach it:
-//
-//	waveShare % × topArmy.at(ambition, now + the style's attLag), at least waveFloor
-//
-// and at least att_ratio % of the estimated enemy army (strategy.go); each
-// wave is then jittered (wave). The style's lag is the archetype's median
-// minute of its first combat unit less the corpus median (2.96 min; human
-// benchmark report sections 3 and 4): expand (O1) 3.68, eco (O2) 3.17,
-// units (O3) 1.90, tower (O4) 3.56, twofac (O5) 3.12, greedy (O6) 5.05 at
-// half strength like its other perturbations. waveFloor is the tactics
-// army's smallest launch (three units worth 300); it also keeps the value
-// positive, which production reads as "no army target" at zero.
-const (
-	waveShare = 45
-	waveFloor = 300
-)
 
 // buildValue is the army size production pushes toward, before the enemy
 // estimate and the wave jitter: the tuned att_min + att_grow per minute
@@ -260,25 +188,6 @@ func incomeScale(s *shared) int64 {
 	wv := &cfg.Utility.Wave
 	ref := max64(curveAt(cfg.Utility.TierCurves.Extractors, 100, s.tick), 0)*wv.AttackSpotIncome/1000 + 1000
 	return clamp(s.mInc*1000/max64(ref, 1), wv.AttackIncomeLo, one)
-}
-
-// Floors: every persona may own one factory and one extractor, and an army
-// worth 200 before the curve allows more.
-const (
-	floorFactories  = 1000
-	floorExtractors = 1000
-	floorArmy       = 200000
-)
-
-// bankPercent: a metal store at least this full while income covers
-// expense is banking; the capped plan then spends it on towers and army.
-const bankPercent = 60
-
-// openingJitter is the ± percent each named parameter varies per game when
-// jitter is on.
-var openingJitter = [...]perturb{
-	{"fac_time", 25}, {"eco_early", 8}, {"w_cons", 15}, {"w_energy", 10}, {"w_metal", 10},
-	{"v_ref", 30}, {"w_mix", 20}, {"w_defense", 20}, {"eco_ramp", 15},
 }
 
 // Variety selects the style and whether the brain jitters, and holds the
@@ -453,8 +362,8 @@ func scaleParamWithSpecs(p *Params, specs []content.ModernAIParamSpec, i int, pc
 	}
 	s := p.slots()
 	lo, hi := Specs[i].Min, Specs[i].Max
-	if i < len(specs) {
-		lo, hi = specs[i].Min, specs[i].Max
+	if sp, ok := findParamSpec(specs, Specs[i].Name); ok {
+		lo, hi = sp.Min, sp.Max
 	}
 	v := (int64(*s[i])*pct + 50) / 100
 	if v < int64(lo) {

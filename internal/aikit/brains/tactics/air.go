@@ -332,7 +332,7 @@ func (a *Army) intercept(b *core.Board, s *squad) bool {
 	}
 	if g := int64(a.aaAt(bx, bz)); g > 0 {
 		en.dps += g
-		en.hp += blipHP
+		en.hp += a.config().Tactics.Army.BlipHP
 		en.rngW += g * 600
 	}
 	r := ratio(&own, &en)

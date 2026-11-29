@@ -115,12 +115,6 @@ func ValidateParamsWithConfig(cfg *content.ModernAIConfig, params map[string]str
 	return utiltac.ValidateParamsWithConfig(cfg, params)
 }
 
-// ValidateParamsText parses canonical or flag text (session.ParseAIParams)
-// and validates it; it returns the pairs as a map.
-func ValidateParamsText(text string) (map[string]string, error) {
-	return ValidateParamsTextWithConfig(nil, text)
-}
-
 // ValidateParamsTextWithConfig parses canonical or flag text and validates it
 // against cfg; it returns the pairs as a map.
 func ValidateParamsTextWithConfig(cfg *content.ModernAIConfig, text string) (map[string]string, error) {

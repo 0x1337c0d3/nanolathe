@@ -62,6 +62,33 @@ func TestAIControllersSidecarOmitsStockAndPersistsCustomModernAI(t *testing.T) {
 	}
 }
 
+func TestSidecarAIControllersRejectsInvalidModernAI(t *testing.T) {
+	badPayloads := []struct {
+		name string
+		cfg  func(*content.ModernAIConfig)
+	}{
+		{"schema_version_99", func(c *content.ModernAIConfig) { c.SchemaVersion = 99 }},
+		{"empty_styles", func(c *content.ModernAIConfig) { c.Utility.Styles = nil }},
+		{"trait_max_0", func(c *content.ModernAIConfig) { c.Utility.Personalities.TraitMax = 0 }},
+		{"params_truncated", func(c *content.ModernAIConfig) { c.Utility.Params = c.Utility.Params[:5] }},
+		{"missing_default_style", func(c *content.ModernAIConfig) { c.Utility.VarietyDefaults.Style = "nonexistent" }},
+		{"repulse_ticks_0", func(c *content.ModernAIConfig) { c.Tactics.Squad.RepulseTicks = 0 }},
+	}
+	for _, tc := range badPayloads {
+		t.Run(tc.name, func(t *testing.T) {
+			cfg := content.DefaultModernAIConfig()
+			tc.cfg(cfg)
+			raw, err := json.Marshal(AIControllers{Seed: 7, ModernAI: cfg})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err := SidecarAIControllers(raw); err == nil {
+				t.Fatalf("SidecarAIControllers accepted corrupt %s", tc.name)
+			}
+		})
+	}
+}
+
 func TestMatchConfigModernAIExtension21RoundTripsAndOmitsStock(t *testing.T) {
 	reqStock := validMatchRequest(t)
 	reqStock.ModernAI = content.DefaultModernAIConfig()

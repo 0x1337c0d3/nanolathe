@@ -1,6 +1,7 @@
 package aikit
 
 import (
+	"fmt"
 	"maps"
 
 	"github.com/nanolathe-gg/nanolathe/internal/ai"
@@ -32,7 +33,6 @@ import (
 // warnings already tell the survival layer where each wave comes from.
 // Nor the skirmish's walls: the survival layer plans its own segments, and
 // no wave stands behind a wall to break.
-var survivalDefaults = survivalDefaultsMap(nil)
 
 func survivalDefaultsMap(cfg *content.ModernAIConfig) map[string]string {
 	cfg = configOrStock(cfg)
@@ -70,8 +70,16 @@ func newSurvivalHost(m *ai.Manager, configured map[string]string) *aikit.Host {
 func survivalBrainWithConfig(cfg *content.ModernAIConfig, info *ai.SurvivalInfo, player uint8, configured map[string]string) *core.Brain {
 	kv := survivalParamsWithConfig(cfg, configured)
 	ut, err := NewUtilTacWithConfig(cfg, kv)
-	if err != nil {
-		ut, _ = NewUtilTacWithConfig(cfg, survivalDefaultsMap(cfg))
+	if err != nil || ut.Brain == nil {
+		ut, err = NewUtilTacWithConfig(cfg, survivalDefaultsMap(cfg))
+		if err != nil || ut.Brain == nil {
+			cfg = nil
+			kv = survivalDefaultsMap(nil)
+			ut, err = NewUtilTacWithConfig(nil, kv)
+			if err != nil || ut.Brain == nil {
+				panic(fmt.Sprintf("aikit: stock survival brain construction failed: %v", err))
+			}
+		}
 	}
 	sp, err := survival.ParamsFromWithConfig(cfg, kv)
 	if err != nil {

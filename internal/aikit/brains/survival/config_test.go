@@ -4,6 +4,7 @@ import (
 	"testing"
 
 	"github.com/nanolathe-gg/nanolathe/internal/aikit"
+	"github.com/nanolathe-gg/nanolathe/internal/aikit/brains/tactics"
 	"github.com/nanolathe-gg/nanolathe/internal/aikit/core"
 	"github.com/nanolathe-gg/nanolathe/internal/content"
 )
@@ -35,5 +36,15 @@ func TestSurvivalReadsModernAIConfig(t *testing.T) {
 	st.setup(b)
 	if st.hz != 2048+700 || st.ez != 2048+700+1900 {
 		t.Fatalf("home (%d,%d) facing (%d,%d), want hz=%d ez=%d", st.hx, st.hz, st.ex, st.ez, 2048+700, 2048+700+1900)
+	}
+
+	// Verify survival front detachments inherit cfg from outer tactics.Army.
+	outer := tactics.NewWithConfig(cfg, tactics.DefaultParamsWithConfig(cfg))
+	var ds detachments
+	ds.init(&core.Board{K: &aikit.Kit{Map: &aikit.MapInfo{}, Table: &aikit.Table{}}}, outer)
+	for i := 0; i < fronts; i++ {
+		if ds.d[i].army.Config() != cfg {
+			t.Fatalf("front detachment %d army Config() != outer cfg", i)
+		}
 	}
 }

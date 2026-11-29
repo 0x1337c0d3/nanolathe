@@ -31,6 +31,10 @@ func kindName(k commitKind) string {
 func (st *Strategy) Explain(b *core.Board, x *aikit.Explain) {
 	s := st.s
 	enIncome := enemyIncome(b)
+	styleName := "?"
+	if styles := st.vr.config().Utility.Styles; st.vr.style >= 0 && st.vr.style < len(styles) {
+		styleName = styles[st.vr.style].Name
+	}
 	x.Notes = append(x.Notes,
 		fmt.Sprintf("supply M %d.%d/s E %d/s vs demand M %d.%d/s E %d/s (spend cap M %d.%d E %d, pending M %d.%d E %d)",
 			s.supplyM/1000, s.supplyM%1000/100, s.supplyE/1000, s.demandM/1000, s.demandM%1000/100, s.demandE/1000,
@@ -43,7 +47,7 @@ func (st *Strategy) Explain(b *core.Board, x *aikit.Explain) {
 			s.builders, s.cons, s.consPending, s.freeSafe, s.danger, s.dangerX, s.dangerZ, s.budget),
 		fmt.Sprintf("wind expected %d‰ now %d‰ (map %d..%d); steady energy %d/s vs extractor upkeep %d/s → firm need %d",
 			s.windExp, s.curWind, s.k.Map.WindMin, s.k.Map.WindMax, s.firmE/1000, s.mexUpkeep/1000, s.needFirm),
-		"style "+Styles[st.vr.style].Name+", "+st.vr.pers.String())
+		"style "+styleName+", "+st.vr.pers.stringWithConfig(st.vr.config()))
 	st.explainN(b, x)
 }
 

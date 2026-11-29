@@ -503,10 +503,6 @@ type repairBlock struct {
 	until uint32
 }
 
-// repairBlockTicks is how long a building a builder could not start
-// repairing is left alone (stock default kept for unit tests).
-const repairBlockTicks = 60 * 30
-
 // blockRepair holds target back for repairBlockTicks, dropping lapsed holds.
 func (st *state) blockRepair(target handleGen, tick uint32) {
 	js := &st.jobs

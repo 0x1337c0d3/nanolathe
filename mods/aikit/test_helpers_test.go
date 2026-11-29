@@ -5,12 +5,18 @@ import (
 	"github.com/nanolathe-gg/nanolathe/internal/aikit/core"
 )
 
+var survivalDefaults = survivalDefaultsMap(nil)
+
 func UtilityParams(params map[string]string) map[string]string {
 	return UtilityParamsWithConfig(nil, params)
 }
 
 func ValidateParams(params map[string]string) error {
 	return ValidateParamsWithConfig(nil, params)
+}
+
+func ValidateParamsText(text string) (map[string]string, error) {
+	return ValidateParamsTextWithConfig(nil, text)
 }
 
 func controllerBrain(params string) *core.Brain {

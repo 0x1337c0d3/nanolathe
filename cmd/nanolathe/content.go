@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"os"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/nanolathe-gg/nanolathe/internal/addonlibrary"
@@ -116,6 +117,27 @@ type contentSet struct {
 	// mod (--mod-config on a manual stack). It is offered once
 	// (docs/DESIGN_MODS_MUTATORS.md §4.3); a mod carries its own in mod.
 	profileControls string
+
+	modernAI     *content.ModernAIConfig
+	modernAIOnce sync.Once
+}
+
+func (c *contentSet) modernAIConfig() *content.ModernAIConfig {
+	if c == nil {
+		return nil
+	}
+	if c.modernAI != nil {
+		return c.modernAI
+	}
+	if c.fs != nil {
+		c.modernAIOnce.Do(func() {
+			if cfg, err := content.CompileModernAI(c.fs); err == nil {
+				c.modernAI = cfg
+			}
+		})
+		return c.modernAI
+	}
+	return nil
 }
 
 // buildMenuPageSize is the running content's build page lock: a mounted
@@ -353,6 +375,13 @@ func mountContent(opts Options, baseRoots []string, selection modSelection) (*co
 		return nil, fmt.Errorf("nanolathe: loading default GUI translation table: %w", err)
 	}
 	set.translations = translations
+
+	modernAI, err := content.CompileModernAI(set.fs)
+	if err != nil {
+		set.Close()
+		return nil, err
+	}
+	set.modernAI = modernAI
 
 	// The modern renderer's material annotation is authored presentation data
 	// (docs/DESIGN_GPU_RENDERER.md §29.1). An install may replace the embedded

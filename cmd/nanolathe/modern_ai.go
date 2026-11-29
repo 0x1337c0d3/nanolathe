@@ -14,6 +14,7 @@ import (
 	"strconv"
 
 	"github.com/nanolathe-gg/nanolathe/internal/aikit/brains/utiltac"
+	"github.com/nanolathe-gg/nanolathe/internal/content"
 	"github.com/nanolathe-gg/nanolathe/internal/session"
 	"github.com/nanolathe-gg/nanolathe/internal/settings"
 	aikitmod "github.com/nanolathe-gg/nanolathe/mods/aikit"
@@ -33,22 +34,38 @@ func aiParamsError(logical string, err error) error {
 }
 
 // resolveStartupAIOverrides layers `--ai` flags key-by-key after the saved
-// modernAI block (`All -> Difficulty -> Players -> CLI`); captures, benchmarks
-// and displayless runs ignore the saved block so they reproduce from the
-// command line alone. A bad key or value in the block is a start-up error.
-func resolveStartupAIOverrides(opts Options) (session.AIOverrides, error) {
-	var out session.AIOverrides
-	if !opts.ignoresSavedSelection() {
+// modernAI block (`All -> Difficulty -> Players -> CLI`), validating against
+// modernAI; captures, benchmarks, displayless runs, replay playback/verification
+// and walk previews ignore the saved block so they reproduce cleanly. A bad
+// key or value stops the start.
+func resolveStartupAIOverrides(opts Options, modernAI *content.ModernAIConfig) (session.AIOverrides, error) {
+	var block settings.ModernAI
+	var path string
+	if !opts.ignoresSavedSelection() && opts.VerifyReplay == "" && opts.Replay == "" && opts.WalkPreview == "" {
 		// A file that cannot be read starts from the defaults; the window's own
 		// settings load reports it.
 		stored, _ := settings.Load()
-		path, _ := settings.Path()
-		var err error
-		if out, err = aiOverridesFromSettings(stored.ModernAI, path); err != nil {
-			return session.AIOverrides{}, err
-		}
+		path, _ = settings.Path()
+		block = stored.ModernAI
+	}
+	return resolveAIOverrides(opts, block, path, modernAI)
+}
+
+func resolveAIOverrides(opts Options, block settings.ModernAI, path string, modernAI *content.ModernAIConfig) (session.AIOverrides, error) {
+	out, err := aiOverridesFromSettings(block, path, modernAI)
+	if err != nil {
+		return session.AIOverrides{}, err
 	}
 	if len(opts.AIArgs) > 0 {
+		for _, k := range slices.Sorted(maps.Keys(opts.AIArgs)) {
+			if err := utiltac.ValidateParamWithConfig(modernAI, k, opts.AIArgs[k]); err != nil {
+				logical := opts.aiArgRaw[k]
+				if logical == "" {
+					logical = "--ai"
+				}
+				return session.AIOverrides{}, aiParamsError(logical, err)
+			}
+		}
 		cli, err := session.CanonicalAIParams(opts.AIArgs)
 		if err != nil {
 			return session.AIOverrides{}, aiParamsError("--ai", err)
@@ -58,13 +75,13 @@ func resolveStartupAIOverrides(opts Options) (session.AIOverrides, error) {
 	return out, nil
 }
 
-// aiOverridesFromSettings checks and canonicalizes the saved block. Its
-// difficulty keys are easy, medium and hard; its player keys are the
-// lobby's slot numbers, 1 to 10.
-func aiOverridesFromSettings(block settings.ModernAI, path string) (session.AIOverrides, error) {
+// aiOverridesFromSettings checks and canonicalizes the saved block against
+// modernAI. Its difficulty keys are easy, medium and hard; its player keys are
+// the lobby's slot numbers, 1 to 10.
+func aiOverridesFromSettings(block settings.ModernAI, path string, modernAI *content.ModernAIConfig) (session.AIOverrides, error) {
 	var out session.AIOverrides
 	var err error
-	if out.All, err = canonicalAILayer(block.All, path, "modernAI.all"); err != nil {
+	if out.All, err = canonicalAILayer(block.All, path, "modernAI.all", modernAI); err != nil {
 		return session.AIOverrides{}, err
 	}
 	for _, name := range slices.Sorted(maps.Keys(block.Difficulty)) {
@@ -73,7 +90,7 @@ func aiOverridesFromSettings(block settings.ModernAI, path string) (session.AIOv
 		if index < 0 {
 			return session.AIOverrides{}, &missingProductError{what: "Modern AI difficulty rejected", logical: logical + " in " + path, providers: []string{"settings"}, expected: "easy, medium or hard"}
 		}
-		if out.Difficulty[index], err = canonicalAILayer(block.Difficulty[name], path, logical); err != nil {
+		if out.Difficulty[index], err = canonicalAILayer(block.Difficulty[name], path, logical, modernAI); err != nil {
 			return session.AIOverrides{}, err
 		}
 	}
@@ -83,18 +100,18 @@ func aiOverridesFromSettings(block settings.ModernAI, path string) (session.AIOv
 		if convErr != nil || n < 1 || n > len(out.Players) || strconv.Itoa(n) != slot {
 			return session.AIOverrides{}, &missingProductError{what: "Modern AI player slot rejected", logical: logical + " in " + path, providers: []string{"settings"}, expected: fmt.Sprintf("a lobby slot number from 1 to %d", len(out.Players))}
 		}
-		if out.Players[n-1], err = canonicalAILayer(block.Players[slot], path, logical); err != nil {
+		if out.Players[n-1], err = canonicalAILayer(block.Players[slot], path, logical, modernAI); err != nil {
 			return session.AIOverrides{}, err
 		}
 	}
 	return out, nil
 }
 
-// canonicalAILayer checks one layer against the brain's keys and spells it
+// canonicalAILayer checks one layer against modernAI's keys and spells it
 // canonically.
-func canonicalAILayer(layer settings.AIParams, path, logical string) (string, error) {
+func canonicalAILayer(layer settings.AIParams, path, logical string, modernAI *content.ModernAIConfig) (string, error) {
 	where := logical + " in " + path
-	if err := utiltac.ValidateParams(layer); err != nil {
+	if err := utiltac.ValidateParamsWithConfig(modernAI, layer); err != nil {
 		return "", aiParamsError(where, err)
 	}
 	text, err := session.CanonicalAIParams(layer)

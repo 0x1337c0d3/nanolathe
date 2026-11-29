@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"github.com/nanolathe-gg/nanolathe/internal/ai"
+	"github.com/nanolathe-gg/nanolathe/internal/content"
 	"github.com/nanolathe-gg/nanolathe/internal/session"
 	"github.com/nanolathe-gg/nanolathe/internal/settings"
 )
@@ -25,7 +26,7 @@ func TestModernAISettingsBecomeTheSessionLayers(t *testing.T) {
 		Difficulty: map[string]settings.AIParams{"hard": {"w_army": "120"}},
 		Players:    map[string]settings.AIParams{"2": {"style": "tower"}, "10": {"micro": "0"}},
 	}
-	got, err := aiOverridesFromSettings(block, "settings.json")
+	got, err := aiOverridesFromSettings(block, "settings.json", nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -49,7 +50,7 @@ func TestModernAISettingsBecomeTheSessionLayers(t *testing.T) {
 		{settings.ModernAI{Players: map[string]settings.AIParams{"11": {"style": "eco"}}}, "modernAI.players.11"},
 		{settings.ModernAI{Players: map[string]settings.AIParams{"02": {"style": "eco"}}}, "modernAI.players.02"},
 	} {
-		_, err := aiOverridesFromSettings(tc.block, "settings.json")
+		_, err := aiOverridesFromSettings(tc.block, "settings.json", nil)
 		if err == nil || !strings.Contains(err.Error(), "logical path "+tc.logical+" in settings.json") || !strings.HasPrefix(err.Error(), "nanolathe: ") {
 			t.Fatalf("%+v: error %v, want a diagnostic naming %s", tc.block, err, tc.logical)
 		}
@@ -72,7 +73,7 @@ func TestTheAIFlagWinsOverTheSavedBlock(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	got, err := resolveStartupAIOverrides(opts)
+	got, err := resolveStartupAIOverrides(opts, nil)
 	var want session.AIOverrides
 	want.Players[2] = "jitter=0,style=greedy"
 	want.CLI = "style=units,w_army=90"
@@ -82,18 +83,27 @@ func TestTheAIFlagWinsOverTheSavedBlock(t *testing.T) {
 	if merged, err := got.For(2, ai.DifficultyMedium); err != nil || merged != "jitter=0,style=units,w_army=90" {
 		t.Fatalf("merged slot 3 %q (%v), want CLI to override style key-by-key while keeping jitter=0", merged, err)
 	}
-	if _, err := parseFlags([]string{"--ai", "w_amry=90"}, io.Discard); err == nil || !strings.Contains(err.Error(), "logical path --ai w_amry=90") {
-		t.Fatalf("an unknown --ai key parsed: %v", err)
+	for _, badSyntax := range []string{"bad", "=1", "a=1,a=2"} {
+		if _, err := parseFlags([]string{"--ai", badSyntax}, io.Discard); err == nil {
+			t.Fatalf("malformed --ai %q parsed unexpectedly", badSyntax)
+		}
+	}
+	badOpts, err := parseFlags([]string{"--ai", "w_amry=90"}, io.Discard)
+	if err != nil {
+		t.Fatalf("parseFlags syntactic check rejected w_amry=90: %v", err)
+	}
+	if _, err := resolveStartupAIOverrides(badOpts, nil); err == nil || !strings.Contains(err.Error(), "logical path --ai w_amry=90") {
+		t.Fatalf("an unknown --ai key passed resolveStartupAIOverrides: %v", err)
 	}
 
-	got, err = resolveStartupAIOverrides(Options{})
+	got, err = resolveStartupAIOverrides(Options{}, nil)
 	if err != nil || got.Players[2] != "jitter=0,style=greedy" || got.All != "" || got.CLI != "" {
 		t.Fatalf("saved layers %+v (%v)", got, err)
 	}
-	if got, err := resolveStartupAIOverrides(Options{Headless: true}); err != nil || !got.IsZero() {
+	if got, err := resolveStartupAIOverrides(Options{Headless: true}, nil); err != nil || !got.IsZero() {
 		t.Fatalf("a displayless run read the saved block: %+v (%v)", got, err)
 	}
-	if got, err := resolveStartupAIOverrides(Options{Headless: true, AIArgs: opts.AIArgs}); err != nil || got != (session.AIOverrides{CLI: "style=units,w_army=90"}) {
+	if got, err := resolveStartupAIOverrides(Options{Headless: true, AIArgs: opts.AIArgs}, nil); err != nil || got != (session.AIOverrides{CLI: "style=units,w_army=90"}) {
 		t.Fatalf("displayless run with --ai %+v (%v)", got, err)
 	}
 
@@ -104,8 +114,56 @@ func TestTheAIFlagWinsOverTheSavedBlock(t *testing.T) {
 	if err := saved.SaveTo(path); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := resolveStartupAIOverrides(Options{}); err == nil {
+	if _, err := resolveStartupAIOverrides(Options{}, nil); err == nil {
 		t.Fatal("an unknown style in the saved block did not stop the start")
+	}
+	// Replay playback/verification and walk previews skip stored.ModernAI.
+	for _, skip := range []Options{{VerifyReplay: "r.nlr"}, {Replay: "r.nlr"}, {WalkPreview: "armpw"}} {
+		if got, err := resolveStartupAIOverrides(skip, nil); err != nil || !got.IsZero() {
+			t.Fatalf("mode %+v read saved modernAI: %+v (%v)", skip, got, err)
+		}
+	}
+}
+
+func TestCatalogAwareAIFlagAndSettingsValidation(t *testing.T) {
+	custom := content.DefaultModernAIConfig()
+	for i := range custom.Utility.Params {
+		if custom.Utility.Params[i].Name == "w_army" {
+			custom.Utility.Params[i].Max = 600
+		}
+	}
+	rush := custom.Utility.Styles[0]
+	rush.Name = "rush"
+	rush.Weight = 10
+	custom.Utility.Styles = append(custom.Utility.Styles, rush)
+
+	opts, err := parseFlags([]string{"--ai", "w_army=500,style=rush"}, io.Discard)
+	if err != nil {
+		t.Fatalf("parseFlags rejected mod-defined args before content mount: %v", err)
+	}
+	if _, err := resolveStartupAIOverrides(opts, nil); err == nil {
+		t.Fatal("stock defaults unexpectedly accepted w_army=500,style=rush")
+	}
+	got, err := resolveStartupAIOverrides(opts, custom)
+	if err != nil || got.CLI != "style=rush,w_army=500" {
+		t.Fatalf("custom catalog rejected valid mod overrides: %+v (%v)", got, err)
+	}
+
+	path := filepath.Join(t.TempDir(), "settings.json")
+	t.Setenv(settings.EnvPath, path)
+	saved := settings.Defaults()
+	saved.ModernAI = settings.ModernAI{All: settings.AIParams{"w_army": "500", "style": "rush"}}
+	if err := saved.SaveTo(path); err != nil {
+		t.Fatal(err)
+	}
+	got, err = resolveStartupAIOverrides(Options{}, custom)
+	if err != nil || got.All != "style=rush,w_army=500" {
+		t.Fatalf("custom catalog rejected valid settings.json modernAI: %+v (%v)", got, err)
+	}
+	// Switching back to stock (e.g., mod switch in shellHost.reload) rejects
+	// the mod-only settings key with a clean diagnostic.
+	if _, err := resolveAIOverrides(Options{}, saved.ModernAI, path, nil); err == nil || !strings.Contains(err.Error(), "logical path modernAI.all") {
+		t.Fatalf("stock catalog accepted mod-only settings: %v", err)
 	}
 }
 

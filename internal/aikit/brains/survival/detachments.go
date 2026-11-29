@@ -75,7 +75,7 @@ func (ds *detachments) init(b *core.Board, inner core.Policy) {
 	// Copy its resulting configuration rather than drawing a new personality.
 	ds.d[reserve].army = a
 	for i := 0; i < fronts; i++ {
-		ds.d[i].army = tactics.New(a.P)
+		ds.d[i].army = tactics.NewWithConfig(a.Config(), a.P)
 		ds.d[i].army.Init(b)
 	}
 	k := b.K

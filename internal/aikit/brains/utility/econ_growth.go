@@ -80,18 +80,6 @@ const (
 	gConsFloor                // at least a constructor or two, on any map
 )
 
-// surplusCov: metal coverage (permille) from which metal is a surplus the
-// constructors part may spend.
-const surplusCov = 1100
-
-// growthFallbackMinute is when the lower personas start the growth shape
-// too. Easy and Medium are capped at 35% and 80% of the top tier and used
-// to stay there for a whole long game: a 2.4-hour 6-player replay's ally
-// held five extractors and no tier-2 factory while its store overflowed.
-// After this minute the same expansion/tech/factory parts act; the
-// ambition tier caps still scale their target counts.
-const growthFallbackMinute = 20
-
 // growth reports whether the growth switch acts: at full ambition, and for
 // every ambition after the long-game fallback. The fallback is a Nanolathe
 // Modern AI policy, not retail behaviour: a short game keeps the lower

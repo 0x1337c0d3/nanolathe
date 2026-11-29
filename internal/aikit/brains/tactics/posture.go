@@ -29,10 +29,6 @@ import "github.com/nanolathe-gg/nanolathe/internal/aikit/core"
 // own launch rules. posture=0 restores the army that launched on its own prediction
 // alone: every decision below is then skipped and the games are identical.
 
-// softMargin is the predicted ratio at which a target counts as clearly
-// undefended: the raid squad's margin.
-const softMargin = raidMargin
-
 // Temper is a per-game character the strategy gives the army (utility's
 // personality, README §13.15 there): Engage lowers the engage margin
 // (permille; negative raises it) and the retreat margin by half as much, as

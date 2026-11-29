@@ -16,37 +16,6 @@ const (
 	dcCount
 )
 
-// Plan constants. They are prototype choices for the Modern AI research
-// brain, not retail behavior; README §3 "Defense plan" explains each.
-const (
-	// defCover: a tower this close to a zone's anchor defends that zone.
-	defCover = 450
-	// defLane is the lateral spacing between towers of one zone, so they
-	// form a line across the approach with walkable gaps between them.
-	defLane = 128
-	// defFacClear keeps tower points this far from any factory centre, and
-	// defFacExit out of the corridor this deep in front of its exit (+Z).
-	defFacClear = 224
-	defFacExit  = 640
-	// defSpace keeps tower points this far from other towers (a gap of
-	// about three tower widths), defGap this far from other buildings.
-	defSpace = 160
-	defGap   = 96
-	// defComBonus is the asset weight (cost-equivalent) the commander adds
-	// to the home zone: a commander kill ends the game.
-	defComBonus = 1500
-	// Own-unit flow: every sector a ground unit of ours crosses gains
-	// defCross, decaying with defTauFlow (flowAt). A tower site is refused in a
-	// sector carrying more than 1/defFlowShare of the heaviest flow within
-	// defFlowReach sectors (and at least defFlowMin): those are the
-	// corridors our units walk, which a tower would narrow or plug.
-	defCross     = 1000
-	defTauFlow   = 18000
-	defFlowShare = 4
-	defFlowReach = 5
-	defFlowMin   = 8 * defCross
-)
-
 // trackedBld is an own building seen at the last refresh, so its loss can
 // be noticed at the next one.
 type trackedBld struct {
@@ -872,6 +841,7 @@ func (pl *defPlan) finish(s *shared, b *core.Board) {
 		}
 	}
 	pl.mixG, pl.mixD = pl.nGnd, pl.nDual
+	cover := int64(pl.cfg().Utility.DefensePlan.DefCover)
 	for i := range pl.commits {
 		c := &pl.commits[i]
 		pl.commit[c.cls] += c.v
@@ -883,7 +853,7 @@ func (pl *defPlan) finish(s *shared, b *core.Board) {
 			pl.mixG++
 		}
 		for _, z := range pl.active {
-			if aikit.Dist2(c.x, c.z, pl.zAncX[z], pl.zAncZ[z]) <= defCover*defCover {
+			if aikit.Dist2(c.x, c.z, pl.zAncX[z], pl.zAncZ[z]) <= cover*cover {
 				pl.zCommit[c.cls][z] += c.v
 				if c.dual {
 					pl.zCommit[dcGround][z] += c.v
@@ -1107,14 +1077,14 @@ func unit(x, z int64) (int64, int64) {
 
 // lateral is the slot offset of the k-th tower of a zone: 0, +1, −1, +2,
 // −2, +3, −3 lanes; later towers start a second line further out.
-func lateral(k int32) (int64, int64) {
+func lateral(k int32, lane int64) (int64, int64) {
 	row := int64(k / 7)
 	k %= 7
 	side := int64((k + 1) / 2)
 	if k%2 == 0 {
 		side = -side
 	}
-	return side * defLane, row * defLane
+	return side * lane, row * lane
 }
 
 // site places the next tower of a class in a zone: ground towers ahead of
@@ -1138,9 +1108,8 @@ func (pl *defPlan) site(s *shared, b *core.Board, zone int32, cl uint8) (int32, 
 		ahead = 128
 	}
 	dx, dz := pl.approach(s, x, z, zone, cl)
-	side, row := lateral(pl.towersAt(zone, cl))
 	lane := int64(dp.DefLane)
-	side, row = side/defLane*lane, row/defLane*lane
+	side, row := lateral(pl.towersAt(zone, cl), lane)
 	limit := pl.flowLimit(m, x, z)
 	// Candidate offsets (ahead, lateral): the slot, then further out, then
 	// wider to either side — the flanks of a corridor the slot would block.
@@ -1318,7 +1287,7 @@ func (pl *defPlan) pickWater(s *shared, b *core.Board) {
 	// Built towers, then frames or orders (which overlap), as towersAt.
 	n := pl.cnt[dcWater] - pl.cntF[dcWater] + max(pl.cntF[dcWater], orders)
 	dx, dz := unit(int64(s.enemyX-pl.wX), int64(s.enemyZ-pl.wZ))
-	side, row := lateral(n)
+	side, row := lateral(n, int64(pl.cfg().Utility.DefensePlan.DefLane))
 	pl.x[dcWater] = clampWorld(pl.wX+int32((dx*row-dz*side)/one), m.WorldW)
 	pl.z[dcWater] = clampWorld(pl.wZ+int32((dz*row+dx*side)/one), m.WorldH)
 	pl.zone[dcWater], pl.urg[dcWater] = 0, one

@@ -56,44 +56,6 @@ var varietyKeys = append([]string{"style", "jitter", "att_curve", "att_share", "
 // pv's "main".
 var wordKeys = [...]string{"style", "personality", "pv"}
 
-// tacticsKey is one key tactics.ParamsFrom reads and the values that it
-// acts on. ParamsFrom ignores a value it cannot use, so the strict check
-// names what it accepts: a switch is 0 or 1; a knob is a 32-bit integer of
-// at least min; pv takes "main".
-type tacticsKey struct {
-	name string
-	knob bool
-	min  int64
-}
-
-// tacticsKeys lists them in tactics.Params field order. air and naval are
-// also utility switches (utility.Specs), which check them first.
-var tacticsKeys = [...]tacticsKey{
-	{name: "route"}, {name: "micro"}, {name: "raid"}, {name: "defend"}, {name: "escort"}, {name: "budget"},
-	{name: "air"}, {name: "naval"},
-	{name: "em", knob: true, min: minKnob}, {name: "rm", knob: true, min: minKnob}, {name: "nm", knob: true, min: minKnob},
-	{name: "posture"}, {name: "pv"}, {name: "pagg", knob: true, min: minKnob},
-	{name: "passage"}, {name: "unseen"}, {name: "harass"},
-	{name: "hn", knob: true, min: 1}, {name: "hv", knob: true, min: 0},
-	{name: "probe"}, {name: "tour"},
-	{name: "sm", knob: true, min: 1}, {name: "raidv", knob: true, min: 1},
-	{name: "warn"}, {name: "walls"},
-}
-
-// minKnob is the least signed 32-bit value: the margin and aggression knobs
-// take either sign.
-const minKnob = -1 << 31
-
-// ValidateParams checks a parameter set strictly, for a configuration: every
-// key must be one a util+tac layer reads, and every value one that layer
-// uses as written — a utility parameter an integer inside its documented
-// range (the utility reader would clamp it), a switch 0 or 1. The arena's
-// lenient reading is the brain builder's. Keys are checked in sorted order,
-// so the first error is always the same one.
-func ValidateParams(params map[string]string) error {
-	return ValidateParamsWithConfig(nil, params)
-}
-
 // ValidateParamsWithConfig checks a parameter set strictly against cfg's
 // Modern AI vocabulary, in sorted key order.
 func ValidateParamsWithConfig(cfg *content.ModernAIConfig, params map[string]string) error {

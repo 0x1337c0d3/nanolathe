@@ -40,7 +40,14 @@ func PoliciesWithConfig(cfg *content.ModernAIConfig, p Params) (*Strategy, *Econ
 	pr := &Production{s: s}
 	st := &Strategy{s: s, pr: pr, vr: variety{v: DefaultVarietyWithConfig(cfg), cfg: cfg}}
 	pr.st = st // production breadth's preference follows the strategy's jitter
-	return st, &Economy{s: s}, pr
+	ec := &Economy{s: s}
+	if n := int(cfg.Utility.Gates.Trips); n > 0 {
+		ec.ab.gates.trips = make([]gateTrip, n)
+	}
+	if n := int(cfg.Utility.Gates.Groups); n > 0 {
+		ec.ab.gates.groups = make([]gateGroup, n)
+	}
+	return st, ec, pr
 }
 
 // Policies returns the three utility layers over one shared model, for

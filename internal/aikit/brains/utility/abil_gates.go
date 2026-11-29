@@ -52,34 +52,6 @@ import (
 //     carry units in this battle: they are no longer used or built.
 //
 // These distances and times are planning choices, not game rules.
-const (
-	gateWeight      = 1000 // the base gate: nominal 100, scaled as the economy's weights are (×10)
-	gateFrontWeight = 2500 // the front gate, which makes the standing base gate of use
-	gateMinSpan     = 1600 // the two gates at least this far apart
-	gateBack        = 300  // the front gate this far short of the army's goal
-	gateBaseR       = 1200 // a gate this close to home is the base gate
-	gateBaseFront   = 250  // the base gate's site: this far toward the front of home
-	gateBaseSide    = 450  // and this far to the side away from the side field
-	gateIncomeSecs  = 90   // both gates' cost within this many seconds of income
-	gateFrom        = 5    // minutes before which no gate is built
-	gateLinkTicks   = 600  // ticks after a dial before units are sent (the dialing animation)
-	gateSave        = 70   // percent: sent when the gate trip is at most this share of the walk
-	gateDetour      = 200  // world units the hand-off is counted as
-	gatePadR        = 64   // an idle unit this close to the receiving pad is moved on
-	gateOnward      = 200  // how far on from the receiving gate a unit with no goal is moved
-	gateTrips       = 16   // recent trips remembered
-	gateEntryR      = 48   // a sent unit this close to the sending pad ...
-	gateCaptureWait = 450  // ... and free this long, with nothing ever carried: the gates fail
-	gateResend      = 1800 // ticks before a unit is sent through again
-	gateRetryR      = 200  // a sent unit idle this close to the sending pad ...
-	gateRetryTicks  = 90   // ... this long after it was sent is sent onto the pad again
-	gateInFlight    = 3    // at most this many units sent and not yet carried ...
-	gateFlightTicks = 1800 // ... in this many ticks: the pad takes one at a time
-	gateDemandTicks = 3600 // trips seen this recently make the gates wanted
-	gateDemandUnits = 3    // this many of them
-	gateRebuildRest = 5400 // ticks after a front gate is lost before another is placed
-	gateGroups      = 2    // move-on commands (distinct goals) per think
-)
 
 // gateOffsets are the aim points about the receiving gate, one per dial.
 var gateOffsets = [...][2]int32{{0, 0}, {96, 0}, {0, 96}, {-96, 0}}
@@ -144,13 +116,13 @@ type gateState struct {
 	demand  uint32 // last think gateDemandUnits such trips were recent
 	dial    gateDial
 	failed  bool
-	trips   [gateTrips]gateTrip
+	trips   []gateTrip
 	next    int
 	lastFwd gateUnit
 	lostFwd uint32
 	routes  []gateRoute
-	groups  [gateGroups]gateGroup // move-on commands this think, one per goal
-	send    []pool.Handle         // the units sent through this think
+	groups  []gateGroup   // move-on commands this think, one per goal
+	send    []pool.Handle // the units sent through this think
 	// Counters for the arena (Economy.Report).
 	peakBuilt, dials, sent, delivered int32
 	why                               [gateWhys]int32  // evaluations refused, by reason
@@ -234,6 +206,12 @@ func (e *Economy) gates(b *core.Board) *gateState {
 	st.base, st.fwd = noGate, noGate
 	var baseD int64
 	gc := &s.config().Utility.Gates
+	if n := int(gc.Trips); n > 0 && len(st.trips) < n {
+		st.trips = make([]gateTrip, n)
+	}
+	if n := int(gc.Groups); n > 0 && len(st.groups) < n {
+		st.groups = make([]gateGroup, n)
+	}
 	baseR := int64(gc.BaseR)
 	for i := range o.Own {
 		u := &o.Own[i]
@@ -307,13 +285,16 @@ func (e *Economy) gateFront(b *core.Board, st *gateState) {
 		if why != frontPlanned {
 			continue
 		}
-		st.trips[st.next] = gateTrip{tick: s.tick, gx: u.GoalX, gz: u.GoalZ, bx: bx, bz: bz, fx: fx, fz: fz}
 		tripsN := min(int(gc.Trips), len(st.trips))
-		st.next = (st.next + 1) % tripsN
+		if tripsN > 0 {
+			st.trips[st.next%tripsN] = gateTrip{tick: s.tick, gx: u.GoalX, gz: u.GoalZ, bx: bx, bz: bz, fx: fx, fz: fz}
+			st.next = (st.next + 1) % tripsN
+		}
 	}
 	var n int32
 	latest := -1
-	for j := range st.trips {
+	tripsN := min(int(gc.Trips), len(st.trips))
+	for j := 0; j < tripsN; j++ {
 		t := &st.trips[j]
 		if t.tick == 0 || s.tick-t.tick > uint32(gc.DemandTicks) {
 			continue
@@ -387,13 +368,14 @@ func gateBuilder(b *core.Board, p *aikit.UnitInfo) bool {
 // keeps live as the shared model does).
 func (e *Economy) gatePlans(b *core.Board) (base, fwd bool) {
 	s := e.s
+	baseR := int64(s.config().Utility.Gates.BaseR)
 	for _, i := range b.Builders {
 		u := &b.O.Own[i]
 		c := s.commitIf(u)
 		if c == nil || c.kind != cGate || (c.tick != s.tick && (u.Order == aikit.OrderIdle || s.tick-c.tick > 2700)) {
 			continue
 		}
-		if aikit.Dist2(c.x, c.z, b.HomeX, b.HomeZ) <= gateBaseR*gateBaseR {
+		if aikit.Dist2(c.x, c.z, b.HomeX, b.HomeZ) <= baseR*baseR {
 			base = true
 		} else {
 			fwd = true
@@ -586,6 +568,9 @@ func (e *Economy) gateMoveOn(b *core.Board, st *gateState, limit int) int {
 		oz = clampWorld(st.fwd.z+int32(int64(tz-st.fwd.z)*int64(gc.Onward)/d), m.WorldH)
 	}
 	padR := int64(gc.PadR)
+	if n := int(gc.Groups); n > 0 && len(st.groups) < n {
+		st.groups = make([]gateGroup, n)
+	}
 	groupsMax := min(int(gc.Groups), len(st.groups))
 	for i := range o.Own {
 		u := &o.Own[i]

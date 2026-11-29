@@ -41,4 +41,15 @@ func TestCatalogModernAIDrivesHostPersonaAndSurvivalDefaults(t *testing.T) {
 	if ut.Army.P.HarassUnits != 11 {
 		t.Fatalf("NewUtilTacWithConfig HarassUnits = %d, want 11 from Catalog.ModernAI", ut.Army.P.HarassUnits)
 	}
+
+	// Corrupt cfg missing default style/archetypes must never panic or return nil Brain.
+	broken := content.DefaultModernAIConfig()
+	broken.Utility.VarietyDefaults.Style = "missing_style"
+	broken.Utility.Personalities.Archetypes = nil
+	if br := controllerBrainWithConfig(broken, ""); br == nil {
+		t.Fatal("controllerBrainWithConfig returned nil on broken config")
+	}
+	if br := survivalBrainWithConfig(broken, m.Survival, 1, nil); br == nil {
+		t.Fatal("survivalBrainWithConfig returned nil on broken config")
+	}
 }

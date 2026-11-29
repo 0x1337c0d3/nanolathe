@@ -145,7 +145,7 @@ func (s *shared) stranded(f *aikit.UnitInfo) bool {
 // cap, and so does metal banking (the store bankPercent full while income
 // covers expense).
 func (s *shared) homeGuardFull(b *core.Board) bool {
-	if b.NearHomeThreat > 0 || (s.mCap > 0 && s.mStock*100 >= s.mCap*bankPercent && s.mInc >= s.mExp) {
+	if b.NearHomeThreat > 0 || (s.mCap > 0 && s.mStock*100 >= s.mCap*int64(s.config().Utility.Wave.BankPercent) && s.mInc >= s.mExp) {
 		return false
 	}
 	if int64(b.ArmyValue) < s.armyTarget {

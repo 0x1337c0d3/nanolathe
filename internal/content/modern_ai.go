@@ -12,6 +12,7 @@ import (
 	"reflect"
 	"slices"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
 
@@ -33,12 +34,12 @@ func EmbeddedModernAILua() []byte {
 // from gamedata/modern_ai.lua (or the embedded stock fallback).
 // All numeric fields are pure deterministic integers or booleans (never float64).
 type ModernAIConfig struct {
-	SchemaVersion int32                   `json:"schema_version"`
-	Personas      ModernAIPersonas        `json:"personas"`
-	Utility       ModernAIUtilityConfig   `json:"utility"`
-	Tactics       ModernAITacticsConfig   `json:"tactics"`
-	Survival      ModernAISurvivalConfig  `json:"survival"`
-	UnitOverrides []ModernAIUnitOverride  `json:"unit_overrides,omitempty"`
+	SchemaVersion int32                  `json:"schema_version"`
+	Personas      ModernAIPersonas       `json:"personas"`
+	Utility       ModernAIUtilityConfig  `json:"utility"`
+	Tactics       ModernAITacticsConfig  `json:"tactics"`
+	Survival      ModernAISurvivalConfig `json:"survival"`
+	UnitOverrides []ModernAIUnitOverride `json:"unit_overrides,omitempty"`
 }
 
 type ModernAIPersonas struct {
@@ -156,18 +157,18 @@ type ModernAIVarietyDefaults struct {
 }
 
 type ModernAIPersonalities struct {
-	TraitMax     int32               `json:"trait_max"`
-	TraitHalf    int32               `json:"trait_half"`
-	TraitNoise   int32               `json:"trait_noise"`
-	SteadyLean   int32               `json:"steady_lean"`
-	AggrLaunchLo int32               `json:"aggr_launch_lo"`
-	AggrLaunchHi int32               `json:"aggr_launch_hi"`
-	AggrEngage   int32               `json:"aggr_engage"`
-	RaidSplitLo  int32               `json:"raid_split_lo"`
-	RaidSplitHi  int32               `json:"raid_split_hi"`
-	RaidHarassLo int32               `json:"raid_harass_lo"`
-	RaidHarassHi int32               `json:"raid_harass_hi"`
-	Archetypes   []ModernAIArchetype `json:"archetypes"`
+	TraitMax     int32                `json:"trait_max"`
+	TraitHalf    int32                `json:"trait_half"`
+	TraitNoise   int32                `json:"trait_noise"`
+	SteadyLean   int32                `json:"steady_lean"`
+	AggrLaunchLo int32                `json:"aggr_launch_lo"`
+	AggrLaunchHi int32                `json:"aggr_launch_hi"`
+	AggrEngage   int32                `json:"aggr_engage"`
+	RaidSplitLo  int32                `json:"raid_split_lo"`
+	RaidSplitHi  int32                `json:"raid_split_hi"`
+	RaidHarassLo int32                `json:"raid_harass_lo"`
+	RaidHarassHi int32                `json:"raid_harass_hi"`
+	Archetypes   []ModernAIArchetype  `json:"archetypes"`
 	TraitParams  []ModernAITraitParam `json:"trait_params"`
 }
 
@@ -342,15 +343,15 @@ type ModernAIUpgradesConfig struct {
 }
 
 type ModernAITacticsConfig struct {
-	Keys     []ModernAITacticsKey        `json:"keys"`
-	Defaults ModernAITacticsDefaults     `json:"defaults"`
-	Army     ModernAITacticsArmyConfig   `json:"army"`
-	Squad    ModernAITacticsSquadConfig  `json:"squad"`
-	Walls    ModernAITacticsWallsConfig  `json:"walls"`
+	Keys     []ModernAITacticsKey         `json:"keys"`
+	Defaults ModernAITacticsDefaults      `json:"defaults"`
+	Army     ModernAITacticsArmyConfig    `json:"army"`
+	Squad    ModernAITacticsSquadConfig   `json:"squad"`
+	Walls    ModernAITacticsWallsConfig   `json:"walls"`
 	Support  ModernAITacticsSupportConfig `json:"support"`
-	Air      ModernAITacticsAirConfig    `json:"air"`
-	Unseen   ModernAITacticsUnseenConfig `json:"unseen"`
-	Naval    ModernAITacticsNavalConfig  `json:"naval"`
+	Air      ModernAITacticsAirConfig     `json:"air"`
+	Unseen   ModernAITacticsUnseenConfig  `json:"unseen"`
+	Naval    ModernAITacticsNavalConfig   `json:"naval"`
 }
 
 type ModernAITacticsKey struct {
@@ -382,30 +383,30 @@ type ModernAITacticsDefaults struct {
 }
 
 type ModernAITacticsArmyConfig struct {
-	EngageMarginBase  int64 `json:"engage_margin_base"`
-	EngageSkillCoeff  int64 `json:"engage_skill_coeff"`
-	RetreatMarginBase int64 `json:"retreat_margin_base"`
-	RetreatSkillCoeff int64 `json:"retreat_skill_coeff"`
-	RaidMargin        int64 `json:"raid_margin"`
-	RaidOnValue       int64 `json:"raid_on_value"`
-	RaidOffValue      int64 `json:"raid_off_value"`
-	DefendOnValue     int64 `json:"defend_on_value"`
-	DefendOffValue    int64 `json:"defend_off_value"`
-	StandingGuardFrom int32 `json:"standing_guard_from"`
+	EngageMarginBase   int64 `json:"engage_margin_base"`
+	EngageSkillCoeff   int64 `json:"engage_skill_coeff"`
+	RetreatMarginBase  int64 `json:"retreat_margin_base"`
+	RetreatSkillCoeff  int64 `json:"retreat_skill_coeff"`
+	RaidMargin         int64 `json:"raid_margin"`
+	RaidOnValue        int64 `json:"raid_on_value"`
+	RaidOffValue       int64 `json:"raid_off_value"`
+	DefendOnValue      int64 `json:"defend_on_value"`
+	DefendOffValue     int64 `json:"defend_off_value"`
+	StandingGuardFrom  int32 `json:"standing_guard_from"`
 	StandingGuardShare int64 `json:"standing_guard_share"`
-	ThreatTicks       int64 `json:"threat_ticks"`
-	MainResponseValue int64 `json:"main_response_value"`
-	GatherDanger      int32 `json:"gather_danger"`
-	ApproachHold      int64 `json:"approach_hold"`
-	ApproachAway      int32 `json:"approach_away"`
-	ApproachFight     int32 `json:"approach_fight"`
-	CommanderValue    int64 `json:"commander_value"`
-	CommanderDPSBonus int64 `json:"commander_dps_bonus"`
-	BlipDPS           int64 `json:"blip_dps"`
-	BlipHP            int64 `json:"blip_hp"`
-	BlipRange         int64 `json:"blip_range"`
-	BlipValue         int64 `json:"blip_value"`
-	AggrMaxShift      int64 `json:"aggr_max_shift"`
+	ThreatTicks        int64 `json:"threat_ticks"`
+	MainResponseValue  int64 `json:"main_response_value"`
+	GatherDanger       int32 `json:"gather_danger"`
+	ApproachHold       int64 `json:"approach_hold"`
+	ApproachAway       int32 `json:"approach_away"`
+	ApproachFight      int32 `json:"approach_fight"`
+	CommanderValue     int64 `json:"commander_value"`
+	CommanderDPSBonus  int64 `json:"commander_dps_bonus"`
+	BlipDPS            int64 `json:"blip_dps"`
+	BlipHP             int64 `json:"blip_hp"`
+	BlipRange          int64 `json:"blip_range"`
+	BlipValue          int64 `json:"blip_value"`
+	AggrMaxShift       int64 `json:"aggr_max_shift"`
 }
 
 type ModernAITacticsSquadConfig struct {
@@ -480,8 +481,8 @@ type ModernAITacticsNavalConfig struct {
 }
 
 type ModernAISurvivalConfig struct {
-	Params    []ModernAIParamSpec     `json:"params"`
-	Defaults  []ModernAIKV            `json:"defaults"`
+	Params    []ModernAIParamSpec       `json:"params"`
+	Defaults  []ModernAIKV              `json:"defaults"`
 	Constants ModernAISurvivalConstants `json:"constants"`
 }
 
@@ -539,7 +540,7 @@ var (
 // compiled from the embedded gamedata/modern_ai.lua fallback.
 func DefaultModernAIConfig() *ModernAIConfig {
 	defaultModernAIOnce.Do(func() {
-		cfg, _, err := compileModernAIFromBytes(EmbeddedModernAILua(), nil)
+		cfg, err := decodeModernAIBytes(EmbeddedModernAILua(), nil, luadata.DefaultLimits(), &ModernAIConfig{SchemaVersion: 1}, false)
 		if err != nil {
 			defaultModernAIErr = err
 			return
@@ -551,6 +552,13 @@ func DefaultModernAIConfig() *ModernAIConfig {
 		panic(fmt.Sprintf("nanolathe: embedded %s invalid: %v", modernAILogicalPath, defaultModernAIErr))
 	}
 	return defaultModernAICfg.Clone()
+}
+
+// CompileModernAI compiles Modern AI configuration from gamedata/modern_ai.lua
+// in fs, falling back to the embedded stock configuration when absent.
+func CompileModernAI(fs vfs.FSOps) (*ModernAIConfig, error) {
+	cfg, _, err := compileModernAIWithDeps(fs)
+	return cfg, err
 }
 
 // IsStockDefault reports whether cfg matches the embedded stock default
@@ -615,7 +623,7 @@ func (c *Catalog) WithModernAI(cfg *ModernAIConfig) *Catalog {
 	} else {
 		out.ModernAI = cfg.Clone()
 	}
-	out.modernAIDeps = slices.Clone(c.modernAIDeps)
+	out.modernAIDeps = nil
 	out.Hash = catalogHash(&out)
 	return &out
 }
@@ -699,28 +707,15 @@ func compileModernAIWithDeps(fs vfs.FSOps) (*ModernAIConfig, []string, error) {
 	}
 	rec := newRecordingFS(fs)
 	rec.record(modernAILogicalPath)
-	cfg, err := decodeModernAIBytes(src, rec, limits)
+	base := DefaultModernAIConfig()
+	cfg, err := decodeModernAIBytes(src, rec, limits, base, true)
 	if err != nil {
 		return nil, nil, err
 	}
 	return cfg, rec.sortedDeps(), nil
 }
 
-func compileModernAIFromBytes(src []byte, fs vfs.FSOps) (*ModernAIConfig, []string, error) {
-	var rec *recordingFS
-	var evalFS vfs.FSOps
-	if fs != nil {
-		rec = newRecordingFS(fs)
-		evalFS = rec
-	}
-	cfg, err := decodeModernAIBytes(src, evalFS, luadata.DefaultLimits())
-	if err != nil {
-		return nil, nil, err
-	}
-	return cfg, rec.sortedDeps(), nil
-}
-
-func decodeModernAIBytes(src []byte, fs vfs.FSOps, limits luadata.Limits) (*ModernAIConfig, error) {
+func decodeModernAIBytes(src []byte, fs vfs.FSOps, limits luadata.Limits, base *ModernAIConfig, allowPartial bool) (*ModernAIConfig, error) {
 	val, err := luadata.Eval(src, modernAILogicalPath, fs, limits)
 	if err != nil {
 		return nil, err
@@ -733,14 +728,10 @@ func decodeModernAIBytes(src []byte, fs vfs.FSOps, limits luadata.Limits) (*Mode
 			Msg:         fmt.Sprintf("modern_ai.lua must return a table, got %s", val.Kind()),
 		}, modernAILogicalPath)
 	}
-
-	var base *ModernAIConfig
-	if defaultModernAICfg != nil {
-		base = defaultModernAICfg.Clone()
-	} else {
+	if base == nil {
 		base = &ModernAIConfig{SchemaVersion: 1}
 	}
-	if err := decodeModernAIRoot(tbl, base, defaultModernAICfg != nil); err != nil {
+	if err := decodeModernAIRoot(tbl, base, allowPartial); err != nil {
 		return nil, luadata.WithContext(fs, err, modernAILogicalPath)
 	}
 	return base, nil
@@ -956,6 +947,9 @@ func decodeModernAIRoot(t *luadata.Table, cfg *ModernAIConfig, allowPartial bool
 		if err := decodeUnitOverrides(ot, &cfg.UnitOverrides); err != nil {
 			return err
 		}
+	}
+	if err := cfg.Validate(); err != nil {
+		return &luadata.Error{Kind: luadata.ErrType, Msg: err.Error()}
 	}
 	return nil
 }
@@ -1374,11 +1368,15 @@ func decodeUtility(t *luadata.Table, u *ModernAIUtilityConfig, allowPartial bool
 		}
 		u.OpeningJitter = mods
 	}
+	var hasVarietyOpenReclaim, hasOpeningOpenReclaimW bool
 	if vd, err := fieldTable(t, "variety_defaults", !allowPartial); err != nil {
 		return err
 	} else if vd != nil {
 		if err := rejectUnknownKeys(vd, "style", "jitter", "tower_time", "wide_base", "open_reclaim", "open_army", "personality"); err != nil {
 			return err
+		}
+		if val, _, _, ok := vd.GetWithPos(luadata.String("open_reclaim")); ok && !val.IsNil() {
+			hasVarietyOpenReclaim = true
 		}
 		var err error
 		if u.VarietyDefaults.Style, err = strField(vd, "style", u.VarietyDefaults.Style, !allowPartial); err != nil {
@@ -1469,9 +1467,17 @@ func decodeUtility(t *luadata.Table, u *ModernAIUtilityConfig, allowPartial bool
 	if opt, err := fieldTable(t, "opening", !allowPartial); err != nil {
 		return err
 	} else if opt != nil {
+		if val, _, _, ok := opt.GetWithPos(luadata.String("open_reclaim_w")); ok && !val.IsNil() {
+			hasOpeningOpenReclaimW = true
+		}
 		if err := decodeOpening(opt, &u.Opening, allowPartial); err != nil {
 			return err
 		}
+	}
+	if hasOpeningOpenReclaimW && !hasVarietyOpenReclaim {
+		u.VarietyDefaults.OpenReclaim = u.Opening.OpenReclaimW
+	} else if hasVarietyOpenReclaim && !hasOpeningOpenReclaimW {
+		u.Opening.OpenReclaimW = u.VarietyDefaults.OpenReclaim
 	}
 	if clt, err := fieldTable(t, "cloak", !allowPartial); err != nil {
 		return err
@@ -1840,7 +1846,7 @@ func decodeDefensePlan(t *luadata.Table, c *ModernAIDefensePlanConfig, allowPart
 	if c.DefComBonus, err = i64Field(t, "def_com_bonus", 0, 1<<30, c.DefComBonus, !allowPartial); err != nil {
 		return err
 	}
-	if c.DefCross, err = i64Field(t, "def_cross", 0, 1<<30, c.DefCross, !allowPartial); err != nil {
+	if c.DefCross, err = i64Field(t, "def_cross", 1, 1<<30, c.DefCross, !allowPartial); err != nil {
 		return err
 	}
 	if c.DefTauFlow, err = i64Field(t, "def_tau_flow", 1, 1<<30, c.DefTauFlow, !allowPartial); err != nil {
@@ -2379,7 +2385,7 @@ func decodeTactics(t *luadata.Table, tc *ModernAITacticsConfig, allowPartial boo
 		if s.CorridorWidth, err = i32Field(st, "corridor_width", 0, 1<<20, s.CorridorWidth, !allowPartial); err != nil {
 			return err
 		}
-		if s.RepulseTicks, err = i32Field(st, "repulse_ticks", 0, 1<<20, s.RepulseTicks, !allowPartial); err != nil {
+		if s.RepulseTicks, err = i32Field(st, "repulse_ticks", 1, 1<<20, s.RepulseTicks, !allowPartial); err != nil {
 			return err
 		}
 		if s.MaxRepulses, err = i32Field(st, "max_repulses", 0, 1000, s.MaxRepulses, !allowPartial); err != nil {
@@ -2817,24 +2823,405 @@ func DecodeModernAI(data []byte) (*ModernAIConfig, error) {
 	return &out, nil
 }
 
-func validateDecodedModernAI(cfg *ModernAIConfig) error {
-	if cfg.SchemaVersion != 1 {
-		return fmt.Errorf("nanolathe: invalid modern_ai schema_version %d", cfg.SchemaVersion)
+var canonicalUtilityParamNames = [...]string{
+	"h", "demand_bp", "e_ratio", "w_metal", "w_energy", "w_factory", "w_defense", "def_plan",
+	"w_radar", "w_maker", "w_storage", "w_assist", "w_tech", "w_cons", "w_army", "w_aa",
+	"w_range", "w_mix", "w_scout", "v_ref", "travel_half", "threat_half", "hysteresis",
+	"eco_early", "eco_late", "eco_ramp", "att_min", "att_grow", "att_ratio", "com_radius",
+	"spots_per_con", "fac_time", "w_air", "naval", "air", "tech", "tech_time", "tech_income",
+	"w_upgrade", "layout", "w_reclaim", "reach_mix", "fleet", "tidal_field", "growth",
+	"long_growth", "fac_first", "w_fac_first", "expand", "expand_from", "army", "metal",
+	"fac_backoff", "breadth", "cloak", "gates", "play", "radar_home", "wall_build", "wall_from",
+}
+
+var canonicalSurvivalParamNames = [...]string{
+	"survival", "sv_tower", "sv_walls", "sv_claim",
+}
+
+var canonicalTraitKeys = [...]string{
+	"trait_aggression", "trait_raids", "trait_towers", "trait_expansion",
+	"trait_tech", "trait_heavy", "trait_air", "trait_scouting",
+}
+
+// Validate checks every schema, divisor, slice-bound, style/personality
+// cross-reference, and survival default invariant on c. A nil receiver is
+// treated as the embedded stock default and returns nil.
+func (c *ModernAIConfig) Validate() error {
+	if c == nil {
+		return nil
 	}
-	if cfg.Personas.Easy.ThinkEvery == 0 || cfg.Personas.Medium.ThinkEvery == 0 ||
-		cfg.Personas.Hard.ThinkEvery == 0 || cfg.Personas.Max.ThinkEvery == 0 {
-		return fmt.Errorf("nanolathe: modern_ai persona think_every must be positive")
+	if c.SchemaVersion != 1 {
+		return fmt.Errorf("nanolathe: invalid modern_ai schema_version %d", c.SchemaVersion)
 	}
-	if len(cfg.Utility.Params) != 60 {
-		return fmt.Errorf("nanolathe: modern_ai utility.params length %d != 60", len(cfg.Utility.Params))
+	for _, p := range []struct {
+		name string
+		v    ModernAIPersona
+	}{
+		{"easy", c.Personas.Easy},
+		{"medium", c.Personas.Medium},
+		{"hard", c.Personas.Hard},
+		{"max", c.Personas.Max},
+	} {
+		if p.v.ThinkEvery == 0 {
+			return fmt.Errorf("nanolathe: modern_ai personas.%s.think_every must be positive", p.name)
+		}
+		if p.v.APM < 0 || p.v.Burst < 0 {
+			return fmt.Errorf("nanolathe: modern_ai personas.%s apm/burst must be non-negative", p.name)
+		}
+		if p.v.Attention <= 0 {
+			return fmt.Errorf("nanolathe: modern_ai personas.%s.attention must be positive", p.name)
+		}
+		if p.v.Skill < 0 || p.v.Skill > 100 {
+			return fmt.Errorf("nanolathe: modern_ai personas.%s.skill %d out of range [0, 100]", p.name, p.v.Skill)
+		}
+		if p.v.Ambition < 1 || p.v.Ambition > 100 {
+			return fmt.Errorf("nanolathe: modern_ai personas.%s.ambition %d out of range [1, 100]", p.name, p.v.Ambition)
+		}
 	}
-	if len(cfg.Survival.Params) != 4 {
-		return fmt.Errorf("nanolathe: modern_ai survival.params length %d != 4", len(cfg.Survival.Params))
+
+	if len(c.Utility.Params) != len(canonicalUtilityParamNames) {
+		return fmt.Errorf("nanolathe: modern_ai utility.params length %d != %d", len(c.Utility.Params), len(canonicalUtilityParamNames))
 	}
-	if len(cfg.Utility.Styles) == 0 {
-		return fmt.Errorf("nanolathe: modern_ai styles must not be empty")
+	seenUtilParams := make(map[string]struct{}, len(c.Utility.Params))
+	for i := range c.Utility.Params {
+		sp := &c.Utility.Params[i]
+		if !slices.Contains(canonicalUtilityParamNames[:], sp.Name) {
+			return fmt.Errorf("nanolathe: modern_ai utility.params unknown param %q", sp.Name)
+		}
+		if _, dup := seenUtilParams[sp.Name]; dup {
+			return fmt.Errorf("nanolathe: modern_ai utility.params duplicate param %q", sp.Name)
+		}
+		seenUtilParams[sp.Name] = struct{}{}
+		if sp.Min > sp.Default || sp.Default > sp.Max {
+			return fmt.Errorf("nanolathe: modern_ai utility.params[%q] invalid bounds [%d, %d] with default %d", sp.Name, sp.Min, sp.Max, sp.Default)
+		}
+	}
+	for i := range c.Utility.AmbitionScales {
+		as := &c.Utility.AmbitionScales[i]
+		if as.Name == "" || as.Low < 0 {
+			return fmt.Errorf("nanolathe: modern_ai utility.ambition_scales[%d] invalid", i)
+		}
+	}
+	for i := range c.Utility.OpeningJitter {
+		oj := &c.Utility.OpeningJitter[i]
+		if oj.Name == "" || oj.Pct < 0 {
+			return fmt.Errorf("nanolathe: modern_ai utility.opening_jitter[%d] invalid", i)
+		}
+	}
+
+	if len(c.Utility.Styles) == 0 {
+		return fmt.Errorf("nanolathe: modern_ai utility.styles must not be empty")
+	}
+	seenStyles := make(map[string]struct{}, len(c.Utility.Styles))
+	var totalStyleWeight int64
+	for i := range c.Utility.Styles {
+		st := &c.Utility.Styles[i]
+		if st.Name == "" || st.Name == "random" {
+			return fmt.Errorf("nanolathe: modern_ai utility.styles[%d] invalid name %q", i, st.Name)
+		}
+		if _, dup := seenStyles[st.Name]; dup {
+			return fmt.Errorf("nanolathe: modern_ai utility.styles duplicate name %q", st.Name)
+		}
+		seenStyles[st.Name] = struct{}{}
+		if st.Weight < 0 {
+			return fmt.Errorf("nanolathe: modern_ai utility.styles[%q] weight must be non-negative", st.Name)
+		}
+		totalStyleWeight += int64(st.Weight)
+		for j, lw := range st.Lead {
+			if lw < 0 {
+				return fmt.Errorf("nanolathe: modern_ai utility.styles[%q].lead[%d] must be non-negative", st.Name, j)
+			}
+		}
+	}
+	vdStyle := c.Utility.VarietyDefaults.Style
+	if vdStyle != "" && vdStyle != "random" {
+		if _, ok := seenStyles[vdStyle]; !ok {
+			return fmt.Errorf("nanolathe: modern_ai utility.variety_defaults.style %q not found in utility.styles", vdStyle)
+		}
+	} else if totalStyleWeight <= 0 {
+		return fmt.Errorf("nanolathe: modern_ai utility.styles total weight must be positive when variety_defaults.style is %q", vdStyle)
+	}
+
+	pc := &c.Utility.Personalities
+	if pc.TraitMax <= 0 || pc.TraitHalf <= 0 {
+		return fmt.Errorf("nanolathe: modern_ai utility.personalities trait_max and trait_half must be positive")
+	}
+	if pc.TraitNoise < 0 || pc.SteadyLean < 0 {
+		return fmt.Errorf("nanolathe: modern_ai utility.personalities trait_noise and steady_lean must be non-negative")
+	}
+	if pc.AggrLaunchLo <= 0 || pc.AggrLaunchHi <= 0 || pc.AggrEngage < 0 ||
+		pc.RaidSplitLo <= 0 || pc.RaidSplitHi <= 0 || pc.RaidHarassLo <= 0 || pc.RaidHarassHi <= 0 {
+		return fmt.Errorf("nanolathe: modern_ai utility.personalities aggression/raid scales invalid")
+	}
+	if len(pc.Archetypes) == 0 {
+		return fmt.Errorf("nanolathe: modern_ai utility.personalities.archetypes must not be empty")
+	}
+	seenArch := make(map[string]struct{}, len(pc.Archetypes))
+	for i := range pc.Archetypes {
+		ar := &pc.Archetypes[i]
+		if ar.Name == "" || ar.Name == "off" || ar.Name == "random" {
+			return fmt.Errorf("nanolathe: modern_ai utility.personalities.archetypes[%d] invalid name %q", i, ar.Name)
+		}
+		if _, dup := seenArch[ar.Name]; dup {
+			return fmt.Errorf("nanolathe: modern_ai utility.personalities.archetypes duplicate name %q", ar.Name)
+		}
+		seenArch[ar.Name] = struct{}{}
+		for j, v := range ar.Centre {
+			if v < -pc.TraitMax || v > pc.TraitMax {
+				return fmt.Errorf("nanolathe: modern_ai archetype %q centre[%d]=%d out of range [-%d, %d]", ar.Name, j, v, pc.TraitMax, pc.TraitMax)
+			}
+		}
+	}
+	vdPers := c.Utility.VarietyDefaults.Personality
+	if vdPers != "" && vdPers != "off" && vdPers != "random" {
+		if _, ok := seenArch[vdPers]; !ok {
+			return fmt.Errorf("nanolathe: modern_ai utility.variety_defaults.personality %q not found in utility.personalities.archetypes", vdPers)
+		}
+	}
+	for i := range pc.TraitParams {
+		tp := &pc.TraitParams[i]
+		switch tp.Trait {
+		case "aggression", "raids", "towers", "expansion", "tech", "heavy", "air", "scouting":
+		default:
+			return fmt.Errorf("nanolathe: modern_ai utility.personalities.trait_params[%d] unknown trait %q", i, tp.Trait)
+		}
+		if tp.Name == "" || tp.Lo < 0 || tp.Hi < 0 {
+			return fmt.Errorf("nanolathe: modern_ai utility.personalities.trait_params[%d] invalid", i)
+		}
+	}
+
+	w := &c.Utility.Wave
+	if w.WaveShare <= 0 || w.WaveFloor <= 0 || w.WaveJitLo <= 0 || w.WaveJitHi < w.WaveJitLo ||
+		w.AttackSpotIncome <= 0 || w.AttackIncomeLo <= 0 || w.BankPercent < 0 || w.BankPercent > 100 {
+		return fmt.Errorf("nanolathe: modern_ai utility.wave has invalid bounds or zero divisor")
+	}
+	if c.Utility.Expand.ConsRamp <= 0 || c.Utility.Expand.FacIncome <= 0 {
+		return fmt.Errorf("nanolathe: modern_ai utility.expand divisors must be positive")
+	}
+	if c.Utility.DefenseTime.TimeZones <= 0 || c.Utility.DefenseTime.TimeFade <= c.Utility.DefenseTime.TimeFull {
+		return fmt.Errorf("nanolathe: modern_ai utility.defense_time bounds invalid")
+	}
+	if c.Utility.DefenseFront.FrontMixHi < c.Utility.DefenseFront.FrontMixLo {
+		return fmt.Errorf("nanolathe: modern_ai utility.defense_front front_mix_hi < front_mix_lo")
+	}
+	dp := &c.Utility.DefensePlan
+	if dp.DefZone <= 0 || dp.DefCover <= 0 || dp.DefLane <= 0 || dp.DefRefSecs <= 0 || dp.DefWRef <= 0 ||
+		dp.DefTau <= 0 || dp.DefTauAtk <= 0 || dp.DefFresh <= 0 || dp.DefCross < 1 || dp.DefTauFlow <= 0 || dp.DefFlowShare <= 0 {
+		return fmt.Errorf("nanolathe: modern_ai utility.defense_plan divisors must be positive")
+	}
+	ua := &c.Utility.Army
+	if ua.FacIncome <= 0 || ua.TypeVR <= 0 || ua.AtkFull <= 0 || ua.SurCovHi <= ua.SurCovLo {
+		return fmt.Errorf("nanolathe: modern_ai utility.army bounds or divisors invalid")
+	}
+	if c.Utility.Growth.FacIncome <= 0 || c.Utility.Growth.ConsPerMexHi < c.Utility.Growth.ConsPerMexLo {
+		return fmt.Errorf("nanolathe: modern_ai utility.growth bounds or divisors invalid")
+	}
+	if c.Utility.Economy.ReassessTicks <= 0 || c.Utility.Economy.RetreatTicks <= 0 {
+		return fmt.Errorf("nanolathe: modern_ai utility.economy ticks must be positive")
+	}
+	if c.Utility.Production.MexPowerHi <= c.Utility.Production.MexPowerLo {
+		return fmt.Errorf("nanolathe: modern_ai utility.production mex_power_hi <= mex_power_lo")
+	}
+	op := &c.Utility.Opening
+	if op.OpenClearR <= 0 || op.OpenClearPicks < 1 || op.OpenClearPicks > 64 ||
+		op.OpenRefRate <= 0 || op.OpenReclaimEnd < op.OpenReclaimFull ||
+		op.OpenRecentN < 1 || op.OpenRecentN > 128 || op.OpenStallHi <= 0 {
+		return fmt.Errorf("nanolathe: modern_ai utility.opening bounds invalid")
+	}
+	if c.Utility.Cloak.Runway <= 0 || c.Utility.Cloak.ReserveDiv <= 0 {
+		return fmt.Errorf("nanolathe: modern_ai utility.cloak divisors must be positive")
+	}
+	g := &c.Utility.Gates
+	if g.IncomeSecs <= 0 || g.Save <= 0 || g.PadR <= 0 || g.Trips < 1 || g.Trips > 1024 ||
+		g.EntryR <= 0 || g.CaptureWait <= 0 || g.RetryR <= 0 || g.InFlight <= 0 ||
+		g.FlightTicks <= 0 || g.DemandTicks <= 0 || g.DemandUnits <= 0 || g.Groups < 1 || g.Groups > 1024 {
+		return fmt.Errorf("nanolathe: modern_ai utility.gates bounds invalid")
+	}
+
+	if len(c.Tactics.Keys) == 0 {
+		return fmt.Errorf("nanolathe: modern_ai tactics.keys must not be empty")
+	}
+	seenTacticsKeys := make(map[string]struct{}, len(c.Tactics.Keys))
+	for i := range c.Tactics.Keys {
+		tk := &c.Tactics.Keys[i]
+		if tk.Name == "" {
+			return fmt.Errorf("nanolathe: modern_ai tactics.keys[%d] name must not be empty", i)
+		}
+		if _, dup := seenTacticsKeys[tk.Name]; dup {
+			return fmt.Errorf("nanolathe: modern_ai tactics.keys duplicate name %q", tk.Name)
+		}
+		seenTacticsKeys[tk.Name] = struct{}{}
+	}
+	if c.Tactics.Defaults.HarassUnits <= 0 ||
+		c.Tactics.Army.ThreatTicks <= 0 || c.Tactics.Army.RaidOffValue > c.Tactics.Army.RaidOnValue || c.Tactics.Army.DefendOffValue > c.Tactics.Army.DefendOnValue ||
+		c.Tactics.Squad.StageRadius <= 0 || c.Tactics.Squad.RepulseTicks < 1 ||
+		c.Tactics.Walls.BreachGiveUp <= 0 ||
+		c.Tactics.Air.MinStrikeWing <= 0 || c.Tactics.Air.AAMemTicks <= 0 || c.Tactics.Air.FighterTol <= 0 || c.Tactics.Air.ComPasses <= 0 ||
+		c.Tactics.Unseen.LandMemTicks <= 0 ||
+		c.Tactics.Naval.WaterSearch <= 0 {
+		return fmt.Errorf("nanolathe: modern_ai tactics bounds or divisors invalid")
+	}
+
+	if len(c.Survival.Params) != len(canonicalSurvivalParamNames) {
+		return fmt.Errorf("nanolathe: modern_ai survival.params length %d != %d", len(c.Survival.Params), len(canonicalSurvivalParamNames))
+	}
+	seenSurvParams := make(map[string]struct{}, len(c.Survival.Params))
+	for i := range c.Survival.Params {
+		sp := &c.Survival.Params[i]
+		if !slices.Contains(canonicalSurvivalParamNames[:], sp.Name) {
+			return fmt.Errorf("nanolathe: modern_ai survival.params unknown param %q", sp.Name)
+		}
+		if _, dup := seenSurvParams[sp.Name]; dup {
+			return fmt.Errorf("nanolathe: modern_ai survival.params duplicate param %q", sp.Name)
+		}
+		seenSurvParams[sp.Name] = struct{}{}
+		if sp.Min > sp.Default || sp.Default > sp.Max {
+			return fmt.Errorf("nanolathe: modern_ai survival.params[%q] invalid bounds [%d, %d] with default %d", sp.Name, sp.Min, sp.Max, sp.Default)
+		}
+	}
+	sc := &c.Survival.Constants
+	if sc.JobTimeout <= 0 || sc.BuildTimeout <= 0 || sc.MaxFresh <= 0 || sc.RestStreak <= 0 {
+		return fmt.Errorf("nanolathe: modern_ai survival.constants timeouts/maxes must be positive")
+	}
+	for i := range c.Survival.Defaults {
+		kv := &c.Survival.Defaults[i]
+		if err := validateModernAIParamPair(c, kv.Key, kv.Value, seenStyles, seenArch); err != nil {
+			return fmt.Errorf("nanolathe: modern_ai survival.defaults[%q]=%q: %w", kv.Key, kv.Value, err)
+		}
 	}
 	return nil
+}
+
+func validateModernAIParamPair(c *ModernAIConfig, key, value string, styles, archs map[string]struct{}) error {
+	n, err := strconv.ParseInt(value, 10, 32)
+	plain := err == nil && strconv.FormatInt(n, 10) == value
+	isWordKey := key == "style" || key == "personality" || key == "pv"
+
+	for i := range c.Utility.Params {
+		sp := &c.Utility.Params[i]
+		if sp.Name != key {
+			continue
+		}
+		if !plain {
+			return fmt.Errorf("want an integer")
+		}
+		if n < int64(sp.Min) || n > int64(sp.Max) {
+			return fmt.Errorf("want an integer in %d..%d", sp.Min, sp.Max)
+		}
+		return nil
+	}
+
+	switch key {
+	case "style":
+		if value == "random" {
+			return nil
+		}
+		if _, ok := styles[value]; !ok {
+			return fmt.Errorf("unknown style %q", value)
+		}
+		return nil
+	case "personality":
+		if value == "off" || value == "random" {
+			return nil
+		}
+		if _, ok := archs[value]; !ok {
+			return fmt.Errorf("unknown personality %q", value)
+		}
+		return nil
+	}
+	if slices.Contains(canonicalTraitKeys[:], key) {
+		if !plain {
+			return fmt.Errorf("want an integer")
+		}
+		tMax := int64(c.Utility.Personalities.TraitMax)
+		if n < -tMax || n > tMax {
+			return fmt.Errorf("want an integer in %d..%d", -tMax, tMax)
+		}
+		return nil
+	}
+	switch key {
+	case "jitter", "att_curve", "att_lag", "att_build", "tower_time", "wide_base", "open_fam":
+		if !plain || n < 0 || n > 1 {
+			return fmt.Errorf("want 0 or 1")
+		}
+		return nil
+	case "att_share":
+		if !plain || n < 1 || n > 400 {
+			return fmt.Errorf("want an integer in 1..400")
+		}
+		return nil
+	case "att_floor":
+		if !plain || n < 1 || n > 20000 {
+			return fmt.Errorf("want an integer in 1..20000")
+		}
+		return nil
+	case "open_reclaim":
+		if !plain || n < 0 || n > 400 {
+			return fmt.Errorf("want an integer in 0..400")
+		}
+		return nil
+	case "open_reclaim_hi":
+		if !plain || n < 1 || n > 1000 {
+			return fmt.Errorf("want an integer in 1..1000")
+		}
+		return nil
+	case "open_reclaim_end":
+		if !plain || n < 1 || n > 60 {
+			return fmt.Errorf("want an integer in 1..60")
+		}
+		return nil
+	case "open_army":
+		if !plain || n < 0 || n > 3 {
+			return fmt.Errorf("want an integer in 0..3")
+		}
+		return nil
+	case "open_follow":
+		if !plain || n < 0 || n > 2 {
+			return fmt.Errorf("want an integer in 0..2")
+		}
+		return nil
+	}
+
+	for i := range c.Survival.Params {
+		sp := &c.Survival.Params[i]
+		if sp.Name != key {
+			continue
+		}
+		if !plain || n < int64(sp.Min) || n > int64(sp.Max) {
+			return fmt.Errorf("want an integer in %d..%d", sp.Min, sp.Max)
+		}
+		return nil
+	}
+
+	for i := range c.Tactics.Keys {
+		tk := &c.Tactics.Keys[i]
+		if tk.Name != key {
+			continue
+		}
+		if !plain && !isWordKey {
+			return fmt.Errorf("want an integer")
+		}
+		switch {
+		case key == "pv":
+			if value != "main" {
+				return fmt.Errorf("want main")
+			}
+		case tk.Knob:
+			if n < tk.Min {
+				return fmt.Errorf("want an integer of at least %d", tk.Min)
+			}
+		default:
+			if n != 0 && n != 1 {
+				return fmt.Errorf("want 0 or 1")
+			}
+		}
+		return nil
+	}
+	return fmt.Errorf("unknown parameter %q", key)
+}
+
+func validateDecodedModernAI(cfg *ModernAIConfig) error {
+	return cfg.Validate()
 }
 
 func encodeValue(w *bytes.Buffer, v reflect.Value) {

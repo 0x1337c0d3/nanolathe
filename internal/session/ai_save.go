@@ -57,6 +57,11 @@ func SidecarAIControllers(raw []byte) (*AIControllers, error) {
 	if err := json.Unmarshal(raw, &rec); err != nil {
 		return nil, fmt.Errorf("nanolathe: save sidecar ai record: %w", err)
 	}
+	if rec.ModernAI != nil {
+		if err := rec.ModernAI.Validate(); err != nil {
+			return nil, fmt.Errorf("nanolathe: save sidecar ai record: %w", err)
+		}
+	}
 	return &rec, nil
 }
 

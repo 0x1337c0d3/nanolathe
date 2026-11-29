@@ -585,6 +585,11 @@ func NewWithConfig(cfg *content.ModernAIConfig, p Params) *Army {
 	return &Army{P: p, cfg: configOrStock(cfg)}
 }
 
+// Config returns the ModernAIConfig bound to this army.
+func (a *Army) Config() *content.ModernAIConfig {
+	return a.config()
+}
+
 func (a *Army) config() *content.ModernAIConfig {
 	if a != nil && a.cfg != nil {
 		return a.cfg
@@ -699,8 +704,6 @@ func (a *Army) retreatMargin(b *core.Board) int64 {
 	return ta.RetreatMarginBase + ta.RetreatSkillCoeff*int64(b.K.Persona.Skill) + a.P.RetreatAdj - a.aggrShift(b)/2
 }
 
-const raidMargin = 3000
-
 // Plan implements core.Policy.
 func (a *Army) Plan(b *core.Board) {
 	if !a.ready {
@@ -811,9 +814,6 @@ func (a *Army) defendSquadAllowed(attention int32, threat int64, standing bool) 
 	}
 	return standing || (attention >= 3 && threat > 0)
 }
-
-// threatTicks is the time constant of the threat memory's fade.
-const threatTicks = 1800
 
 // fadeThreat ages the threat memory (the largest recent incident) to tick:
 // in thousandths, so it fades to nothing rather than stopping where the
@@ -1280,9 +1280,6 @@ func (a *Army) updateGather(b *core.Board) {
 		a.dgx, a.dgz = a.outOfPassage(b, d, a.dgx, a.dgz, a.gx, a.gz, 0)
 	}
 }
-
-// gatherDanger is the enemy damage (per second) a gather point tolerates.
-const gatherDanger = 60
 
 // assignDefense sends squads to incidents, most valuable first, until the
 // predicted ratio at each is comfortable.

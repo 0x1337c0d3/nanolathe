@@ -30,19 +30,6 @@ import (
 // rest of the game keeps the layout switch's wreck clearing
 // (econ_unblock.go).
 
-const (
-	openClearR      = 160   // radius of an opening Clear, world units
-	openClearPicks  = 4     // features one Clear reclaims (Kit.Clear)
-	openRefRate     = 5000  // milli-metal per second of job rate rated 1000
-	openRateCap     = 3000  // most a job's rate can count, permille
-	openReclaimFull = 10800 // full weight to minute 6
-	openReclaimEnd  = 21600 // none from minute 12
-	openRecentTicks = 330   // a pile just sent to is skipped until the listing refreshes
-	openRecentN     = 8
-	openStallHi     = 500 // metal store permille at which the gate shuts (open fully from a quarter of it)
-	openReclaimW    = 200 // the default weight (open_reclaim)
-)
-
 // openJob is the estimate of one opening Clear at a metal feature.
 type openJob struct {
 	x, z  int32
@@ -68,7 +55,7 @@ type openReclaim struct {
 	ok   bool
 	// Scratch: metal features bucketed by openClearR cells (openJobs).
 	start, item, fill []int32
-	recent            [openRecentN]openRecent
+	recent            [128]openRecent
 	next              int
 	// Report: Clears ordered and the metal they were estimated to gather.
 	orders int32
@@ -85,7 +72,9 @@ func (s *shared) openJobs(o *aikit.Obs) []openJob {
 	}
 	r.ok, r.tick = true, s.tick
 	r.jobs = r.jobs[:0]
-	R := s.config().Utility.Opening.OpenClearR
+	oc := &s.config().Utility.Opening
+	R := oc.OpenClearR
+	picks := min(max(int(oc.OpenClearPicks), 1), 64)
 	var x0, z0, x1, z1 int32
 	first := true
 	for i := range o.Features {
@@ -124,9 +113,9 @@ func (s *shared) openJobs(o *aikit.Obs) []openJob {
 		if !f.Reclaimable || f.Metal <= 0 {
 			continue
 		}
-		// The four richest metal features within the Clear's radius (the
+		// The richest metal features within the Clear's radius (the
 		// feature itself included), ties to the earlier listed.
-		var top [openClearPicks]int32 // indices into o.Features, by metal
+		var top [64]int32 // indices into o.Features, by metal
 		n := 0
 		cx, cz := (f.X-x0)/R, (f.Z-z0)/R
 		for zz := max(cz-1, 0); zz <= min(cz+1, h-1); zz++ {
@@ -142,18 +131,18 @@ func (s *shared) openJobs(o *aikit.Obs) []openJob {
 						(o.Features[top[pos-1]].Metal == g.Metal && top[pos-1] > j)) {
 						pos--
 					}
-					if pos >= openClearPicks {
+					if pos >= picks {
 						continue
 					}
 					end := n
-					if end >= openClearPicks {
-						end = openClearPicks - 1
+					if end >= picks {
+						end = picks - 1
 					}
 					for k := end; k > pos; k-- {
 						top[k] = top[k-1]
 					}
 					top[pos] = j
-					if n < openClearPicks {
+					if n < picks {
 						n++
 					}
 				}
@@ -172,9 +161,10 @@ func (s *shared) openJobs(o *aikit.Obs) []openJob {
 }
 
 // recentAt reports whether a pile at (x, z) was sent to lately.
-func (r *openReclaim) recentAt(cfgRecentTicks, cfgClearR int32, x, z int32, tick uint32) bool {
+func (r *openReclaim) recentAt(cfgRecentN, cfgRecentTicks, cfgClearR int32, x, z int32, tick uint32) bool {
 	rr := int64(cfgClearR)
-	for i := range r.recent {
+	limit := min(max(int(cfgRecentN), 1), len(r.recent))
+	for i := 0; i < limit; i++ {
 		c := &r.recent[i]
 		if c.tick != 0 && tick-c.tick < uint32(cfgRecentTicks) && aikit.Dist2(c.x, c.z, x, z) <= rr*rr {
 			return true
@@ -184,9 +174,10 @@ func (r *openReclaim) recentAt(cfgRecentTicks, cfgClearR int32, x, z int32, tick
 }
 
 // sent records an opening Clear.
-func (r *openReclaim) sent(x, z int32, tick uint32, metal int64) {
-	r.recent[r.next] = openRecent{x: x, z: z, tick: tick}
-	r.next = (r.next + 1) % openRecentN
+func (r *openReclaim) sent(recentN, x, z int32, tick uint32, metal int64) {
+	n := min(max(int(recentN), 1), len(r.recent))
+	r.recent[r.next%n] = openRecent{x: x, z: z, tick: tick}
+	r.next = (r.next + 1) % n
 	r.orders++
 	r.metal += metal
 }
@@ -227,7 +218,7 @@ func (e *Economy) evalOpenReclaim(b *core.Board, u *aikit.OwnUnit, d *decision) 
 		if com && s.comOff(b, j.x, j.z) {
 			continue
 		}
-		if r.recentAt(oc.OpenRecentTicks, oc.OpenClearR, j.x, j.z, s.tick) {
+		if r.recentAt(oc.OpenRecentN, oc.OpenRecentTicks, oc.OpenClearR, j.x, j.z, s.tick) {
 			continue
 		}
 		dist := int64(aikit.Dist(u.X, u.Z, j.x, j.z))

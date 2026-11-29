@@ -21,6 +21,8 @@
 package aikit
 
 import (
+	"fmt"
+
 	"github.com/nanolathe-gg/nanolathe/internal/ai"
 	"github.com/nanolathe-gg/nanolathe/internal/aikit"
 	"github.com/nanolathe-gg/nanolathe/internal/aikit/core"
@@ -102,11 +104,17 @@ func newUtilTacHost(m *ai.Manager) *aikit.Host {
 // controllerBrainWithConfig builds the brain for canonical parameter text.
 func controllerBrainWithConfig(cfg *content.ModernAIConfig, params string) *core.Brain {
 	if kv, err := ValidateParamsTextWithConfig(cfg, params); err == nil {
-		if b, err := NewUtilTacWithConfig(cfg, kv); err == nil {
+		if b, err := NewUtilTacWithConfig(cfg, kv); err == nil && b.Brain != nil {
 			return b.Brain
 		}
 	}
-	b, _ := NewUtilTacWithConfig(cfg, nil)
+	if b, err := NewUtilTacWithConfig(cfg, nil); err == nil && b.Brain != nil {
+		return b.Brain
+	}
+	b, err := NewUtilTacWithConfig(nil, nil)
+	if err != nil || b.Brain == nil {
+		panic(fmt.Sprintf("aikit: stock util+tac brain construction failed: %v", err))
+	}
 	return b.Brain
 }
 

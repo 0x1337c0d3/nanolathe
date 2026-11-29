@@ -34,16 +34,6 @@ import (
 //
 // Once its piece falls the breakers patrol on to the target; a squad still
 // held picks the next piece.
-const (
-	heldNear       = 160
-	breachProgress = 96
-	breachReach    = 120
-	breachOwn      = 320  // a piece this close to an own or allied building is ours
-	breachLoss     = 50   // percent of the walled square-law strength lost before pulling back
-	holdBack       = 300  // how far behind the piece the members that cannot damage it wait
-	breachGiveUp   = 2700 // ticks without a piece falling
-	wallLinger     = 300  // ticks a squad stays walled once nothing holds it
-)
 
 // walls runs the squad's wall handling during an engagement. It reports
 // whether the squad is walled (its breakers carry their own orders) and
@@ -84,12 +74,13 @@ func (a *Army) walls(b *core.Board, s *squad) (walled, retreated bool) {
 	}
 	// The pieces that are not ours, then the members at them: their value
 	// and centre.
-	a.listEnemyWalls(o)
+	wc := &a.config().Tactics.Walls
+	a.listEnemyWalls(o, wc.BreachOwn)
 	var nearV, sx, sz, n int64
 	for _, list := range [2][]int32{s.members, s.stuck} {
 		for _, i := range list {
 			u := &o.Own[i]
-			if atWall(a.enemyWalls, u.X, u.Z) {
+			if atWall(a.enemyWalls, wc.HeldNear, u.X, u.Z) {
 				nearV += int64(u.Info.Value)
 				sx += int64(u.X)
 				sz += int64(u.Z)
@@ -97,7 +88,6 @@ func (a *Army) walls(b *core.Board, s *squad) (walled, retreated bool) {
 			}
 		}
 	}
-	wc := &a.config().Tactics.Walls
 	dF := int32(isqrt(frontD))
 	if n > 0 && nearV*4 >= s.present.value {
 		if s.nearSince == 0 || dF+wc.BreachProgress < s.nearD {
@@ -148,19 +138,20 @@ func (a *Army) walls(b *core.Board, s *squad) (walled, retreated bool) {
 }
 
 // listEnemyWalls keeps the listed pieces that are not ours.
-func (a *Army) listEnemyWalls(o *aikit.Obs) {
+func (a *Army) listEnemyWalls(o *aikit.Obs, breachOwn int32) {
 	a.enemyWalls = a.enemyWalls[:0]
 	for wi := range o.Walls {
-		if w := &o.Walls[wi]; !ownWall(o, w.X, w.Z) {
+		if w := &o.Walls[wi]; !ownWall(o, breachOwn, w.X, w.Z) {
 			a.enemyWalls = append(a.enemyWalls, *w)
 		}
 	}
 }
 
 // atWall reports whether (x, z) lies within heldNear of one of the pieces.
-func atWall(walls []aikit.Wall, x, z int32) bool {
+func atWall(walls []aikit.Wall, heldNear, x, z int32) bool {
+	hn := int64(heldNear)
 	for i := range walls {
-		if aikit.Dist2(x, z, walls[i].X, walls[i].Z) <= heldNear*heldNear {
+		if aikit.Dist2(x, z, walls[i].X, walls[i].Z) <= hn*hn {
 			return true
 		}
 	}
@@ -259,16 +250,17 @@ func listedWall(o *aikit.Obs, x, z int32) bool {
 
 // ownWall reports whether a piece stands by an own or allied building:
 // a wall that guards our side, which the army never breaks.
-func ownWall(o *aikit.Obs, x, z int32) bool {
+func ownWall(o *aikit.Obs, breachOwn, x, z int32) bool {
+	bo := int64(breachOwn)
 	for i := range o.Own {
 		u := &o.Own[i]
-		if !u.Info.Role.Has(aikit.RoleMobile) && aikit.Dist2(u.X, u.Z, x, z) <= breachOwn*breachOwn {
+		if !u.Info.Role.Has(aikit.RoleMobile) && aikit.Dist2(u.X, u.Z, x, z) <= bo*bo {
 			return true
 		}
 	}
 	for i := range o.Allies {
 		u := &o.Allies[i]
-		if u.Info != nil && !u.Info.Role.Has(aikit.RoleMobile) && aikit.Dist2(u.X, u.Z, x, z) <= breachOwn*breachOwn {
+		if u.Info != nil && !u.Info.Role.Has(aikit.RoleMobile) && aikit.Dist2(u.X, u.Z, x, z) <= bo*bo {
 			return true
 		}
 	}
