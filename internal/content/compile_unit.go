@@ -4,12 +4,14 @@ package content
 
 import (
 	"fmt"
+	"math"
 	"strconv"
 	"strings"
 
 	"github.com/nanolathe-gg/nanolathe/formats"
 	"github.com/nanolathe-gg/nanolathe/formats/luadata"
 	"github.com/nanolathe-gg/nanolathe/internal/cob"
+	"github.com/nanolathe-gg/nanolathe/internal/sim/numeric"
 	"github.com/nanolathe-gg/nanolathe/vfs"
 )
 
@@ -573,6 +575,38 @@ func parseUnsignedThreshold(token string) (uint32, bool) {
 	return uint32(n), true
 }
 
+func int64ToUint32Threshold(i int64) (uint32, bool) {
+	if i < -int64(math.MaxUint32) || i > math.MaxUint32 {
+		return 0, false
+	}
+	if i < 0 {
+		return uint32(0) - uint32(-i), true
+	}
+	return uint32(i), true
+}
+
+func parseLuaVeterancyItem(v luadata.Value) (uint32, bool) {
+	switch v.Kind() {
+	case luadata.KindString:
+		s, _ := v.AsString()
+		return parseUnsignedThreshold(strings.TrimSpace(s))
+	case luadata.KindInt:
+		i, _ := v.AsInt64()
+		return int64ToUint32Threshold(i)
+	case luadata.KindFloat:
+		f, _ := v.AsFloat64()
+		if math.IsNaN(f) || math.IsInf(f, 0) || math.Trunc(f) != f {
+			return 0, false
+		}
+		if f < -float64(math.MaxUint32) || f > float64(math.MaxUint32) {
+			return 0, false
+		}
+		return int64ToUint32Threshold(numeric.TruncateFloat64ToInt64(f))
+	default:
+		return 0, false
+	}
+}
+
 func compileVeterancyThresholds(raw string) []uint32 {
 	values := make([]uint32, 0, len(defaultVeterancyThresholds))
 	for _, token := range strings.Fields(raw) {
@@ -1069,21 +1103,23 @@ func compileUnitLua(fs vfs.FSOps, tbl *luadata.Table, logicalPath, language stri
 		extensionKeys |= unitExtVeterancyThresholds
 		if vtTbl, isTbl := vtEntry.Value.AsTable(); isTbl {
 			for _, item := range vtTbl.IPairs() {
-				if item.Value.Kind() == luadata.KindString {
-					s, _ := item.Value.AsString()
-					if v, ok := parseUnsignedThreshold(strings.TrimSpace(s)); ok {
-						veterancyThresholds = append(veterancyThresholds, v)
-					}
-					continue
+				if v, ok := parseLuaVeterancyItem(item.Value); ok {
+					veterancyThresholds = append(veterancyThresholds, v)
 				}
-				veterancyThresholds = append(veterancyThresholds, uint32(luaValueInt32(item.Value)))
 			}
 			if len(veterancyThresholds) == 0 {
 				veterancyThresholds = append([]uint32(nil), defaultVeterancyThresholds[:]...)
 			}
+		} else if vtEntry.Value.Kind() == luadata.KindString {
+			s, _ := vtEntry.Value.AsString()
+			veterancyThresholds = compileVeterancyThresholds(s)
 		} else {
-			raw, _ := luaRawString(tbl, "veterancythresholds")
-			veterancyThresholds = compileVeterancyThresholds(raw)
+			if v, ok := parseLuaVeterancyItem(vtEntry.Value); ok {
+				veterancyThresholds = append(veterancyThresholds, v)
+			}
+			if len(veterancyThresholds) == 0 {
+				veterancyThresholds = append([]uint32(nil), defaultVeterancyThresholds[:]...)
+			}
 		}
 	} else {
 		veterancyThresholds = compileVeterancyThresholds("5 10 15 20 25")

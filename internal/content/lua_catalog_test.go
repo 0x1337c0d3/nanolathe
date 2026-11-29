@@ -5,6 +5,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -733,5 +734,185 @@ func TestLuaUnitVeterancyThresholdsUnsignedStringItems(t *testing.T) {
 	gotDef := resFallback.units["vetdef"].VeterancyThresholds
 	if len(gotDef) != 5 || gotDef[0] != 5 || gotDef[4] != 25 {
 		t.Fatalf("fallback VeterancyThresholds = %v, want [5 10 15 20 25]", gotDef)
+	}
+}
+
+func TestLuaUnitVeterancyThresholdsParityEdgeCases(t *testing.T) {
+	compileFBI := func(t *testing.T, fbiVal string) *UnitDef {
+		t.Helper()
+		fbi := "[UNITINFO]\n{\n\tUnitName=VETEDGE;\n\tVeterancyThresholds=" + fbiVal + ";\n}"
+		res, err := compileUnitsWithLanguage(newFixtureFS(t, fixtureFile{path: "units/vetedge.fbi", data: fbi}), "")
+		if err != nil {
+			t.Fatalf("compile FBI (%q): %v", fbiVal, err)
+		}
+		return res.units["vetedge"]
+	}
+	compileLua := func(t *testing.T, luaExpr string) *UnitDef {
+		t.Helper()
+		src := "return unit {\n\tunitname = \"VETEDGE\",\n\tveterancy_thresholds = " + luaExpr + ",\n}"
+		res, err := compileUnitsWithLanguage(newFixtureFS(t, fixtureFile{path: "units/vetedge.lua", data: src}), "")
+		if err != nil {
+			t.Fatalf("compile Lua (%s): %v", luaExpr, err)
+		}
+		return res.units["vetedge"]
+	}
+
+	defaultWant := []uint32{5, 10, 15, 20, 25}
+	cases := []struct {
+		name     string
+		fbiVal   string
+		luaExprs []string
+		want     []uint32
+	}{
+		{
+			name:   "overflow_4294967296_with_neighbors",
+			fbiVal: "5 4294967296 10",
+			luaExprs: []string{
+				`"5 4294967296 10"`,
+				`{ 5, 4294967296, 10 }`,
+				`{ "5", "4294967296", "10" }`,
+				`{ 5.0, 4294967296.0, 10.0 }`,
+			},
+			want: []uint32{5, 10},
+		},
+		{
+			name:   "overflow_only_4294967296_falls_back_to_default",
+			fbiVal: "4294967296",
+			luaExprs: []string{
+				`"4294967296"`,
+				`4294967296`,
+				`4294967296.0`,
+				`{ 4294967296 }`,
+				`{ 4294967296.0 }`,
+				`{ "4294967296" }`,
+			},
+			want: defaultWant,
+		},
+		{
+			name:   "negative_overflow_4294967296",
+			fbiVal: "5 -4294967296 10",
+			luaExprs: []string{
+				`"5 -4294967296 10"`,
+				`{ 5, -4294967296, 10 }`,
+				`{ 5, -4294967296.0, 10 }`,
+				`{ "5", "-4294967296", "10" }`,
+			},
+			want: []uint32{5, 10},
+		},
+		{
+			name:   "negative_overflow_scalar_and_single_element",
+			fbiVal: "-4294967296",
+			luaExprs: []string{
+				`-4294967296`,
+				`-4294967296.0`,
+				`{ -4294967296 }`,
+				`{ -4294967296.0 }`,
+			},
+			want: defaultWant,
+		},
+		{
+			name:   "uint32_max_and_negative_bounds",
+			fbiVal: "0 2147483647 2147483648 4294967295 -1 -5 -2147483648 -4294967295",
+			luaExprs: []string{
+				`"0 2147483647 2147483648 4294967295 -1 -5 -2147483648 -4294967295"`,
+				`{ 0, 2147483647, 2147483648, 4294967295, -1, -5, -2147483648, -4294967295 }`,
+				`{ 0.0, 2147483647.0, 2147483648.0, 4294967295.0, -1.0, -5.0, -2147483648.0, -4294967295.0 }`,
+			},
+			want: []uint32{0, 2147483647, 2147483648, 4294967295, 4294967295, 4294967291, 2147483648, 1},
+		},
+		{
+			name:   "fractional_floats_dropped",
+			fbiVal: "5 10.9 0.5",
+			luaExprs: []string{
+				`"5 10.9 0.5"`,
+				`{ 5, 10.9, 0.5 }`,
+				`{ "5", "10.9", "0.5" }`,
+			},
+			want: []uint32{5},
+		},
+		{
+			name:   "out_of_range_and_non_finite_floats_dropped",
+			fbiVal: "5",
+			luaExprs: []string{
+				`{ 1e20, 5 }`,
+				`{ -1e20, 5 }`,
+				`{ 0.0 / 0.0, 1.0 / 0.0, -1.0 / 0.0, 5 }`,
+			},
+			want: []uint32{5},
+		},
+		{
+			name:   "scalar_exact_float_matches_table",
+			fbiVal: "5",
+			luaExprs: []string{
+				`5`,
+				`5.0`,
+				`{ 5 }`,
+				`{ 5.0 }`,
+				`"5"`,
+			},
+			want: []uint32{5},
+		},
+		{
+			name:   "scalar_negative_exact_float_matches_table",
+			fbiVal: "-5",
+			luaExprs: []string{
+				`-5`,
+				`-5.0`,
+				`{ -5 }`,
+				`{ -5.0 }`,
+				`"-5"`,
+			},
+			want: []uint32{4294967291},
+		},
+		{
+			name:   "scalar_fractional_and_out_of_range_float_fall_back",
+			fbiVal: "10.5",
+			luaExprs: []string{
+				`10.5`,
+				`1e20`,
+				`0.0 / 0.0`,
+				`1.0 / 0.0`,
+				`{ 10.5 }`,
+				`{ 1e20 }`,
+			},
+			want: defaultWant,
+		},
+		{
+			name:   "bool_table_function_items_dropped",
+			fbiVal: "5 10",
+			luaExprs: []string{
+				`{ 5, true, false, {}, function() end, 10 }`,
+			},
+			want: []uint32{5, 10},
+		},
+		{
+			name:   "scalar_bool_table_function_fall_back",
+			fbiVal: "true",
+			luaExprs: []string{
+				`true`,
+				`false`,
+				`{}`,
+				`function() end`,
+			},
+			want: defaultWant,
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			fbiUnit := compileFBI(t, tc.fbiVal)
+			if !slices.Equal(fbiUnit.VeterancyThresholds, tc.want) {
+				t.Fatalf("FBI VeterancyThresholds = %v, want %v", fbiUnit.VeterancyThresholds, tc.want)
+			}
+			for _, expr := range tc.luaExprs {
+				luaUnit := compileLua(t, expr)
+				if !slices.Equal(luaUnit.VeterancyThresholds, tc.want) {
+					t.Fatalf("Lua (%s) VeterancyThresholds = %v, want %v", expr, luaUnit.VeterancyThresholds, tc.want)
+				}
+				if luaUnit.Hash != fbiUnit.Hash {
+					t.Fatalf("Lua (%s) Hash = %s, want FBI Hash %s", expr, luaUnit.Hash, fbiUnit.Hash)
+				}
+			}
+		})
 	}
 }
