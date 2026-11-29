@@ -474,16 +474,7 @@ func (l *lexer) readNumber(startLine, startCol int) (token, error) {
 	raw := string(l.src[startPos:l.pos])
 	if !isFloat {
 		if isHex {
-			u, err := strconv.ParseUint(raw[2:], 16, 64)
-			if err == nil {
-				return token{kind: tokInt, iVal: int64(u), line: startLine, col: startCol}, nil
-			}
-			// Hex literal >64 bits falls back to float64 if possible.
-			f, ferr := strconv.ParseFloat(raw+"p0", 64)
-			if ferr == nil || ferr == strconv.ErrRange {
-				return token{kind: tokFloat, fVal: f, line: startLine, col: startCol}, nil
-			}
-			return token{}, l.syntaxErr(startLine, startCol, "malformed number")
+			return token{kind: tokInt, iVal: int64(parseHexUint64Mod(raw[2:])), line: startLine, col: startCol}, nil
 		}
 		i, err := strconv.ParseInt(raw, 10, 64)
 		if err == nil {
@@ -509,6 +500,24 @@ func (l *lexer) readNumber(startLine, startCol int) (token, error) {
 		return token{}, l.syntaxErr(startLine, startCol, "malformed number")
 	}
 	return token{kind: tokFloat, fVal: f, line: startLine, col: startCol}, nil
+}
+
+func parseHexUint64Mod(s string) uint64 {
+	var acc uint64
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		var d uint64
+		switch {
+		case c >= '0' && c <= '9':
+			d = uint64(c - '0')
+		case c >= 'a' && c <= 'f':
+			d = uint64(c-'a') + 10
+		case c >= 'A' && c <= 'F':
+			d = uint64(c-'A') + 10
+		}
+		acc = (acc << 4) | d
+	}
+	return acc
 }
 
 func isRangeErr(err error) bool {

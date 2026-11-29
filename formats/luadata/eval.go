@@ -1358,14 +1358,11 @@ func parseLuaNumber(s string) (Value, bool) {
 			return Nil(), false
 		}
 		if !hasDot && !hasExp {
-			u, err := strconv.ParseUint(body[2:], 16, 64)
-			if err == nil {
-				val := int64(u)
-				if neg {
-					val = -val
-				}
-				return Int64(val), true
+			val := int64(parseHexUint64Mod(body[2:]))
+			if neg {
+				val = -val
 			}
+			return Int64(val), true
 		}
 		parseSrc := trimmed
 		if !hasExp {

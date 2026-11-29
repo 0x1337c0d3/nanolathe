@@ -1089,3 +1089,180 @@ func TestDecodeAllHelpersAndErrorPaths(t *testing.T) {
 		t.Fatalf("Int32Or nil parent: %d, %v", n, err)
 	}
 }
+
+func TestLeftAssociativeOperatorsHugeHexAndFormatFlags(t *testing.T) {
+	f300 := strings.Repeat("f", 300)
+	src := `
+return {
+	sub_chain = (1 - 2 - 3 == -4),
+	sub_add = (1 - 2 + 3 == 2),
+	div_chain = (8 / 2 / 2 == 2.0),
+	fdiv_chain = (16 // 2 // 2 == 4),
+	mod_chain = (10 % 7 % 4 == 3),
+	shl_chain = (1 << 1 << 2 == 8),
+	shr_chain = (8 >> 1 >> 1 == 2),
+	eq_chain = (1 == 1 == true),
+	eq_false = (1 == 2 == false),
+	lt_eq = ((1 < 2 == true) == true),
+	or_and = (true or false and false),
+	bor_chain = (1 | 2 | 4 == 7),
+	bxor_chain = (15 ~ 3 ~ 1 == 13),
+	band_chain = (15 & 7 & 3 == 3),
+	pow_right = (2 ^ 3 ^ 2 == 512.0),
+	concat_right = ("a" .. "b" .. "c" == "abc"),
+	huge_hex = 0x` + f300 + `,
+	huge_hex_type = math.type(0x` + f300 + `),
+	hex_2_64 = 0x10000000000000000,
+	hex_2_64_type = math.type(0x10000000000000000),
+	tonum_hex_2_64 = tonumber("0x10000000000000000"),
+	tonum_hex_2_64_type = math.type(tonumber("0x10000000000000000")),
+	tonum_neg_hex_2_64 = tonumber("-0x10000000000000000"),
+	tonum_huge_hex = tonumber("0x` + f300 + `"),
+	huge_hex_float = 0x` + f300 + `.0,
+}
+`
+	v := mustEval(t, src)
+	tbl, _ := v.AsTable()
+	for _, key := range []string{
+		"sub_chain", "sub_add", "div_chain", "fdiv_chain", "mod_chain",
+		"shl_chain", "shr_chain", "eq_chain", "eq_false", "lt_eq",
+		"or_and", "bor_chain", "bxor_chain", "band_chain", "pow_right", "concat_right",
+	} {
+		if ok, _ := BoolOr(tbl, key, false); !ok {
+			t.Fatalf("%s evaluated to false, want true", key)
+		}
+	}
+	if n, _ := Int64Or(tbl, "huge_hex", 0); n != -1 {
+		t.Fatalf("huge_hex = %d, want -1", n)
+	}
+	if s, _ := StringOr(tbl, "huge_hex_type", ""); s != "integer" {
+		t.Fatalf("huge_hex_type = %q, want integer", s)
+	}
+	if n, _ := Int64Or(tbl, "hex_2_64", -1); n != 0 {
+		t.Fatalf("0x10000000000000000 = %d, want 0", n)
+	}
+	if s, _ := StringOr(tbl, "hex_2_64_type", ""); s != "integer" {
+		t.Fatalf("hex_2_64_type = %q, want integer", s)
+	}
+	if n, _ := Int64Or(tbl, "tonum_hex_2_64", -1); n != 0 {
+		t.Fatalf("tonumber(0x10000000000000000) = %d, want 0", n)
+	}
+	if s, _ := StringOr(tbl, "tonum_hex_2_64_type", ""); s != "integer" {
+		t.Fatalf("tonum_hex_2_64_type = %q, want integer", s)
+	}
+	if n, _ := Int64Or(tbl, "tonum_neg_hex_2_64", -1); n != 0 {
+		t.Fatalf("tonumber(-0x10000000000000000) = %d, want 0", n)
+	}
+	if n, _ := Int64Or(tbl, "tonum_huge_hex", 0); n != -1 {
+		t.Fatalf("tonumber(huge_hex) = %d, want -1", n)
+	}
+	if f, _ := Float64Or(tbl, "huge_hex_float", 0); !math.IsInf(f, 1) {
+		t.Fatalf("huge_hex_float = %v, want +Inf", f)
+	}
+
+	// Invalid string.format flag/conversion combinations must fail.
+	badFormats := []struct {
+		spec string
+		arg  string
+	}{
+		{"%+u", "5"},
+		{"%#d", "5"},
+		{"%+s", `"hi"`},
+		{"%#u", "5"},
+		{"% u", "5"},
+		{"% s", `"hi"`},
+		{"%#i", "5"},
+		{"%+o", "5"},
+		{"% o", "5"},
+		{"%+x", "5"},
+		{"% X", "5"},
+		{"%#s", `"hi"`},
+		{"%0s", `"hi"`},
+		{"%0c", "65"},
+	}
+	for _, tc := range badFormats {
+		code := `return string.format(` + `"` + tc.spec + `", ` + tc.arg + `)`
+		if res, err := Eval([]byte(code), "fmt_bad.lua", nil, DefaultLimits()); err == nil {
+			t.Fatalf("string.format(%q, %s) unexpectedly succeeded with %v", tc.spec, tc.arg, res)
+		}
+	}
+}
+
+func TestMathTrigDomainBoundaries(t *testing.T) {
+	src := `
+return {
+	sin_0 = math.sin(0),
+	sin_halfpi = math.sin(math.pi / 2),
+	sin_neghalfpi = math.sin(-math.pi / 2),
+	sin_nan = math.sin(0 / 0),
+	sin_inf = math.sin(1 / 0),
+	cos_0 = math.cos(0),
+	cos_pi = math.cos(math.pi),
+	cos_nan = math.cos(0 / 0),
+	cos_inf = math.cos(1 / 0),
+	tan_0 = math.tan(0),
+	tan_qpi = math.tan(math.pi / 4),
+	tan_nan = math.tan(0 / 0),
+	tan_inf = math.tan(1 / 0),
+	atan_0 = math.atan(0),
+	atan_0_neg1 = math.atan(0, -1),
+	atan_1_0 = math.atan(1, 0),
+	atan_neg1_0 = math.atan(-1, 0),
+	atan_0_0 = math.atan(0, 0),
+	atan_nan = math.atan(0 / 0),
+	acos_1 = math.acos(1),
+	acos_neg1 = math.acos(-1),
+	acos_0 = math.acos(0),
+	acos_over = math.acos(1.0001),
+	acos_under = math.acos(-1.0001),
+	acos_nan = math.acos(0 / 0),
+}
+`
+	v := mustEval(t, src)
+	tbl, _ := v.AsTable()
+
+	checkApprox := func(key string, want, tol float64) {
+		t.Helper()
+		got, err := Float64Or(tbl, key, math.NaN())
+		if err != nil || math.IsNaN(got) || math.Abs(got-want) > tol {
+			t.Fatalf("%s = %v (err=%v), want %v (+/- %g)", key, got, err, want, tol)
+		}
+	}
+	checkNaN := func(key string) {
+		t.Helper()
+		got, ok := tbl.Get(String(key)).AsFloat64()
+		if !ok || !math.IsNaN(got) {
+			t.Fatalf("%s = %v, want NaN", key, tbl.Get(String(key)))
+		}
+	}
+
+	checkApprox("sin_0", 0.0, 1e-15)
+	checkApprox("sin_halfpi", 1.0, 1e-15)
+	checkApprox("sin_neghalfpi", -1.0, 1e-15)
+	checkNaN("sin_nan")
+	checkNaN("sin_inf")
+
+	checkApprox("cos_0", 1.0, 1e-15)
+	checkApprox("cos_pi", -1.0, 1e-15)
+	checkNaN("cos_nan")
+	checkNaN("cos_inf")
+
+	checkApprox("tan_0", 0.0, 1e-15)
+	checkApprox("tan_qpi", 1.0, 1e-15)
+	checkNaN("tan_nan")
+	checkNaN("tan_inf")
+
+	checkApprox("atan_0", 0.0, 1e-15)
+	checkApprox("atan_0_neg1", math.Pi, 1e-15)
+	checkApprox("atan_1_0", math.Pi/2, 1e-15)
+	checkApprox("atan_neg1_0", -math.Pi/2, 1e-15)
+	checkApprox("atan_0_0", 0.0, 1e-15)
+	checkNaN("atan_nan")
+
+	checkApprox("acos_1", 0.0, 1e-15)
+	checkApprox("acos_neg1", math.Pi, 1e-15)
+	checkApprox("acos_0", math.Pi/2, 1e-15)
+	checkNaN("acos_over")
+	checkNaN("acos_under")
+	checkNaN("acos_nan")
+}

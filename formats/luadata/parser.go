@@ -833,25 +833,25 @@ func (p *parser) parseExpr() (expr, error) {
 func binaryPrec(k tokenKind) (left, right int, ok bool) {
 	switch k {
 	case tokOr:
-		return 1, 1, true
+		return 1, 2, true
 	case tokAnd:
-		return 2, 2, true
+		return 2, 3, true
 	case tokLt, tokGt, tokLe, tokGe, tokNe, tokEq:
-		return 3, 3, true
+		return 3, 4, true
 	case tokPipe:
-		return 4, 4, true
+		return 4, 5, true
 	case tokTilde:
-		return 5, 5, true
+		return 5, 6, true
 	case tokAmp:
-		return 6, 6, true
+		return 6, 7, true
 	case tokShl, tokShr:
-		return 7, 7, true
+		return 7, 8, true
 	case tokConcat:
 		return 9, 8, true // right-associative
 	case tokPlus, tokMinus:
-		return 10, 10, true
+		return 10, 11, true
 	case tokStar, tokSlash, tokFloorDiv, tokPercent:
-		return 11, 11, true
+		return 11, 12, true
 	case tokCaret:
 		return 14, 13, true // right-associative, binds tighter than unary (12)
 	default:

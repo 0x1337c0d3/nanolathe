@@ -1011,13 +1011,24 @@ func (st *evalState) fnStringFormat(args []Value) ([]Value, error) {
 			continue
 		}
 		specStart := i - 1
-		hasNonMinusFlag := false
-		for i < len(fmtStr) && strings.ContainsRune("-+ #0", rune(fmtStr[i])) {
-			if fmtStr[i] != '-' {
-				hasNonMinusFlag = true
+		var hasPlus, hasSpace, hasHash, hasZero bool
+		for i < len(fmtStr) {
+			switch fmtStr[i] {
+			case '-':
+			case '+':
+				hasPlus = true
+			case ' ':
+				hasSpace = true
+			case '#':
+				hasHash = true
+			case '0':
+				hasZero = true
+			default:
+				goto flagsDone
 			}
 			i++
 		}
+	flagsDone:
 		width := 0
 		for i < len(fmtStr) && fmtStr[i] >= '0' && fmtStr[i] <= '9' {
 			d := int(fmtStr[i] - '0')
@@ -1072,6 +1083,9 @@ func (st *evalState) fnStringFormat(args []Value) ([]Value, error) {
 		var piece string
 		switch conv {
 		case 'd', 'i':
+			if hasHash {
+				return nil, &Error{Kind: ErrRuntime, Msg: fmt.Sprintf("invalid conversion '%s' to 'format'", spec)}
+			}
 			n, ok := toIntOperand(val)
 			if !ok {
 				return nil, &Error{Kind: ErrRuntime, Msg: "bad argument to 'string.format' (integer expected)"}
@@ -1079,6 +1093,9 @@ func (st *evalState) fnStringFormat(args []Value) ([]Value, error) {
 			goSpec := strings.ReplaceAll(spec, "i", "d")
 			piece = fmt.Sprintf(goSpec, n)
 		case 'u', 'o', 'x', 'X':
+			if hasPlus || hasSpace || (conv == 'u' && hasHash) {
+				return nil, &Error{Kind: ErrRuntime, Msg: fmt.Sprintf("invalid conversion '%s' to 'format'", spec)}
+			}
 			n, ok := toIntOperand(val)
 			if !ok {
 				return nil, &Error{Kind: ErrRuntime, Msg: "bad argument to 'string.format' (integer expected)"}
@@ -1100,7 +1117,7 @@ func (st *evalState) fnStringFormat(args []Value) ([]Value, error) {
 			}
 			piece = fmt.Sprintf(spec, f)
 		case 'c':
-			if hasNonMinusFlag || hasDot {
+			if hasPlus || hasSpace || hasHash || hasZero || hasDot {
 				return nil, &Error{Kind: ErrRuntime, Msg: fmt.Sprintf("invalid conversion '%s' to 'format'", spec)}
 			}
 			n, ok := toIntOperand(val)
@@ -1115,6 +1132,9 @@ func (st *evalState) fnStringFormat(args []Value) ([]Value, error) {
 				piece = ch
 			}
 		case 's':
+			if hasPlus || hasSpace || hasHash || hasZero {
+				return nil, &Error{Kind: ErrRuntime, Msg: fmt.Sprintf("invalid conversion '%s' to 'format'", spec)}
+			}
 			piece = fmt.Sprintf(spec, val.String())
 		case 'q':
 			if spec != "%q" {

@@ -170,6 +170,14 @@ return t
 		t.Fatalf("expected ErrLimit for string.format MaxAllocCells, got %v", err)
 	}
 
+	// Flat left-associative binary chain (101 terms) must stay O(1) depth under MaxCallDepth=16.
+	flatSum := "return 1" + strings.Repeat(" + 1", 100)
+	if v, err := Eval([]byte(flatSum), "flat_sum.lua", nil, sandboxLim); err != nil {
+		t.Fatalf("flat 101-term addition failed under MaxCallDepth=16: %v", err)
+	} else if n, ok := v.AsInt64(); !ok || n != 101 {
+		t.Fatalf("flat 101-term addition = %v, want 101", v)
+	}
+
 	// Parser depth limit on chained unary 'not' and right-associative '^' / '..'.
 	notChain := "return " + strings.Repeat("not ", 100) + "true"
 	if _, err := Eval([]byte(notChain), "not_depth.lua", nil, sandboxLim); !isLimitError(err) {
@@ -308,5 +316,74 @@ return { slope = c1.slope, count = c2.count }
 	}
 	if _, err := EvalFS(boundFS, "over.lua", exactLim); !isLimitError(err) {
 		t.Fatalf("EvalFS MaxBytes+1 expected ErrLimit, got %v", err)
+	}
+}
+
+func TestMultiMountWithContextSourcesFormatting(t *testing.T) {
+	baseDir := t.TempDir()
+	modDir := t.TempDir()
+	write := func(root, rel, content string) {
+		t.Helper()
+		full := filepath.Join(root, filepath.FromSlash(rel))
+		if err := os.MkdirAll(filepath.Dir(full), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(full, []byte(content), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	write(baseDir, "units/shared.lua", `return { hp = 100 }`)
+	write(modDir, "units/shared.lua", `return { hp = `)
+
+	multiFS := vfs.New()
+	if err := multiFS.MountDirectory(baseDir, 10); err != nil {
+		t.Fatal(err)
+	}
+	if err := multiFS.MountDirectory(modDir, 20); err != nil {
+		t.Fatal(err)
+	}
+
+	sources := multiFS.Sources("units/shared.lua")
+	if len(sources) != 2 {
+		t.Fatalf("expected 2 VFS sources, got %d", len(sources))
+	}
+	p0 := sources[0].Source.ProviderID()
+	p1 := sources[1].Source.ProviderID()
+
+	_, evalErr := EvalFS(multiFS, "units/shared.lua", DefaultLimits())
+	if evalErr == nil {
+		t.Fatal("expected syntax error from broken mod overlay")
+	}
+	var luaErr *Error
+	if !errors.As(evalErr, &luaErr) || luaErr.Kind != ErrSyntax {
+		t.Fatalf("expected ErrSyntax, got %v", evalErr)
+	}
+	if len(luaErr.Providers) != 2 || luaErr.Providers[0] != p0 || luaErr.Providers[1] != p1 {
+		t.Fatalf("Providers = %v, want [%s %s]", luaErr.Providers, p0, p1)
+	}
+	if luaErr.Provider != p0 {
+		t.Fatalf("Provider = %q, want %q", luaErr.Provider, p0)
+	}
+	wantProviders := "providers searched [" + p0 + ", " + p1 + "]"
+	if !strings.Contains(luaErr.Error(), wantProviders) {
+		t.Fatalf("EvalFS error %q missing %q", luaErr.Error(), wantProviders)
+	}
+
+	// Verify WithContext attaches all Sources() providers to a bare Eval error.
+	_, bareErr := Eval([]byte(`return { x = 1`), "", nil, DefaultLimits())
+	ctxErr := WithContext(multiFS, bareErr, "units/shared.lua")
+	var ctxLuaErr *Error
+	if !errors.As(ctxErr, &ctxLuaErr) {
+		t.Fatalf("expected *Error from WithContext, got %T", ctxErr)
+	}
+	if ctxLuaErr.LogicalPath != "units/shared.lua" {
+		t.Fatalf("LogicalPath = %q, want units/shared.lua", ctxLuaErr.LogicalPath)
+	}
+	if len(ctxLuaErr.Providers) != 2 || ctxLuaErr.Providers[0] != p0 || ctxLuaErr.Providers[1] != p1 {
+		t.Fatalf("WithContext Providers = %v, want [%s %s]", ctxLuaErr.Providers, p0, p1)
+	}
+	if !strings.Contains(ctxLuaErr.Error(), wantProviders) {
+		t.Fatalf("WithContext error %q missing %q", ctxLuaErr.Error(), wantProviders)
 	}
 }
