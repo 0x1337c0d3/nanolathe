@@ -10,7 +10,14 @@ import (
 	"github.com/nanolathe-gg/nanolathe/vfs"
 )
 
-const maxIncludeDepth = 32
+const (
+	maxIncludeDepth    = 32
+	maxIncludeCount    = 4096
+	maxMacroExpansions = 250000
+	maxExpandedTokens  = 1 << 20
+	maxMacroDepth      = 512
+	maxIfExprDepth     = 256
+)
 
 type ppTokKind uint8
 
@@ -52,11 +59,14 @@ type ppIfFrame struct {
 }
 
 type ppState struct {
-	fs       vfs.FSOps
-	rootFile string
-	macros   map[string]ppMacro // indexed only; NEVER range over this map
-	deps     []string
-	out      []ppToken
+	fs         vfs.FSOps
+	rootFile   string
+	macros     map[string]ppMacro // indexed only; NEVER range over this map
+	deps       []string
+	out        []ppToken
+	includes   int
+	expansions int
+	tokens     int
 }
 
 var hyphenatedKeywords = []string{
@@ -116,6 +126,26 @@ func preprocess(src []byte, logicalPath string, fs vfs.FSOps) ([]ppToken, []stri
 		col:      1,
 	})
 	return st.out, st.deps, nil
+}
+
+func (st *ppState) accountTokens(n int, file, provider string, line, col int, rawLine string) error {
+	if n <= 0 {
+		return nil
+	}
+	if n > maxExpandedTokens-st.tokens {
+		st.tokens = maxExpandedTokens + 1
+		return st.makeErr(file, provider, line, col, rawLine, fmt.Sprintf("preprocessed token count exceeds limit %d", maxExpandedTokens))
+	}
+	st.tokens += n
+	return nil
+}
+
+func (st *ppState) recordMacroExpansion(file, provider string, line, col int, rawLine string) error {
+	st.expansions++
+	if st.expansions > maxMacroExpansions {
+		return st.makeErr(file, provider, line, col, rawLine, fmt.Sprintf("macro expansion count exceeds limit %d", maxMacroExpansions))
+	}
+	return nil
 }
 
 func (st *ppState) addDep(logical string) {
@@ -314,10 +344,14 @@ func (st *ppState) processFile(src, file, provider string, depth int) error {
 		if len(pendingNonDir) == 0 {
 			return nil
 		}
-		expanded, err := st.expandTokens(pendingNonDir, nil)
+		firstTok := pendingNonDir[0]
+		expanded, err := st.expandTokens(pendingNonDir, nil, 0)
 		pendingNonDir = nil
 		if err != nil {
 			return err
+		}
+		if len(expanded) > maxExpandedTokens-len(st.out) {
+			return st.makeErr(firstTok.file, firstTok.provider, firstTok.line, firstTok.col, firstTok.rawLine, fmt.Sprintf("preprocessed token count exceeds limit %d", maxExpandedTokens))
 		}
 		st.out = append(st.out, expanded...)
 		return nil
@@ -464,6 +498,9 @@ func (st *ppState) processFile(src, file, provider string, depth int) error {
 		if err != nil {
 			return err
 		}
+		if err := st.accountTokens(len(toks), file, provider, ln.lineNum, 1, ln.rawLine); err != nil {
+			return err
+		}
 		pendingNonDir = append(pendingNonDir, toks...)
 	}
 
@@ -553,6 +590,10 @@ func cleanIncludeRel(raw string) (string, bool) {
 }
 
 func (st *ppState) handleInclude(rawInc, file, provider string, line, col int, rawLine string, depth int) error {
+	st.includes++
+	if st.includes > maxIncludeCount {
+		return st.makeErr(file, provider, line, col, rawLine, fmt.Sprintf("include count exceeds limit %d", maxIncludeCount))
+	}
 	norm := strings.ToLower(strings.ReplaceAll(strings.TrimSpace(rawInc), "\\", "/"))
 	var candidates []string
 	addCand := func(c string) {
@@ -755,7 +796,7 @@ func isMacroDisabled(disabled []string, name string) bool {
 	return false
 }
 
-func (st *ppState) expandTokens(toks []ppToken, disabled []string) ([]ppToken, error) {
+func (st *ppState) expandTokens(toks []ppToken, disabled []string, macroDepth int) ([]ppToken, error) {
 	out := make([]ppToken, 0, len(toks))
 	for i := 0; i < len(toks); {
 		tok := toks[i]
@@ -771,6 +812,15 @@ func (st *ppState) expandTokens(toks []ppToken, disabled []string) ([]ppToken, e
 			continue
 		}
 		if !macro.isFunc {
+			if macroDepth >= maxMacroDepth {
+				return nil, st.makeErr(tok.file, tok.provider, tok.line, tok.col, tok.rawLine, fmt.Sprintf("macro expansion depth exceeds limit %d", maxMacroDepth))
+			}
+			if err := st.recordMacroExpansion(tok.file, tok.provider, tok.line, tok.col, tok.rawLine); err != nil {
+				return nil, err
+			}
+			if err := st.accountTokens(len(macro.body), tok.file, tok.provider, tok.line, tok.col, tok.rawLine); err != nil {
+				return nil, err
+			}
 			nextDisabled := append(append([]string(nil), disabled...), tok.text)
 			bodyCopy := make([]ppToken, len(macro.body))
 			for bi, bt := range macro.body {
@@ -781,7 +831,7 @@ func (st *ppState) expandTokens(toks []ppToken, disabled []string) ([]ppToken, e
 				bt.rawLine = tok.rawLine
 				bodyCopy[bi] = bt
 			}
-			exp, err := st.expandTokens(bodyCopy, nextDisabled)
+			exp, err := st.expandTokens(bodyCopy, nextDisabled, macroDepth+1)
 			if err != nil {
 				return nil, err
 			}
@@ -804,9 +854,15 @@ func (st *ppState) expandTokens(toks []ppToken, disabled []string) ([]ppToken, e
 		if len(macro.params) != len(args) {
 			return nil, st.makeErr(tok.file, tok.provider, tok.line, tok.col, tok.rawLine, fmt.Sprintf("macro %s expects %d arguments, got %d", macro.name, len(macro.params), len(args)))
 		}
+		if macroDepth >= maxMacroDepth {
+			return nil, st.makeErr(tok.file, tok.provider, tok.line, tok.col, tok.rawLine, fmt.Sprintf("macro expansion depth exceeds limit %d", maxMacroDepth))
+		}
+		if err := st.recordMacroExpansion(tok.file, tok.provider, tok.line, tok.col, tok.rawLine); err != nil {
+			return nil, err
+		}
 		expandedArgs := make([][]ppToken, len(args))
 		for ai, arg := range args {
-			ea, err := st.expandTokens(arg, disabled)
+			ea, err := st.expandTokens(arg, disabled, macroDepth+1)
 			if err != nil {
 				return nil, err
 			}
@@ -824,9 +880,15 @@ func (st *ppState) expandTokens(toks []ppToken, disabled []string) ([]ppToken, e
 					}
 				}
 				if paramIdx >= 0 {
+					if err := st.accountTokens(len(expandedArgs[paramIdx]), tok.file, tok.provider, tok.line, tok.col, tok.rawLine); err != nil {
+						return nil, err
+					}
 					substituted = append(substituted, expandedArgs[paramIdx]...)
 					continue
 				}
+			}
+			if err := st.accountTokens(1, tok.file, tok.provider, tok.line, tok.col, tok.rawLine); err != nil {
+				return nil, err
 			}
 			bt.file = tok.file
 			bt.provider = tok.provider
@@ -836,7 +898,7 @@ func (st *ppState) expandTokens(toks []ppToken, disabled []string) ([]ppToken, e
 			substituted = append(substituted, bt)
 		}
 		nextDisabled := append(append([]string(nil), disabled...), tok.text)
-		exp, err := st.expandTokens(substituted, nextDisabled)
+		exp, err := st.expandTokens(substituted, nextDisabled, macroDepth+1)
 		if err != nil {
 			return nil, err
 		}
@@ -922,7 +984,10 @@ func (st *ppState) evalIfExpr(exprStr, file, provider string, line, col int, raw
 		i++
 	}
 
-	expanded, err := st.expandTokens(resolved, nil)
+	if err := st.accountTokens(len(resolved), file, provider, line, col, rawLine); err != nil {
+		return 0, err
+	}
+	expanded, err := st.expandTokens(resolved, nil, 0)
 	if err != nil {
 		return 0, err
 	}
@@ -947,6 +1012,7 @@ type ifExprParser struct {
 	st       *ppState
 	toks     []ppToken
 	pos      int
+	depth    int
 	file     string
 	provider string
 	line     int
@@ -1234,6 +1300,11 @@ func (p *ifExprParser) parseMul() (int64, error) {
 }
 
 func (p *ifExprParser) parseUnary() (int64, error) {
+	p.depth++
+	if p.depth > maxIfExprDepth {
+		return 0, p.st.makeErr(p.file, p.provider, p.line, p.col, p.rawLine, fmt.Sprintf("#if expression nesting exceeds limit %d", maxIfExprDepth))
+	}
+	defer func() { p.depth-- }()
 	switch {
 	case p.matchPunct("!"):
 		v, err := p.parseUnary()

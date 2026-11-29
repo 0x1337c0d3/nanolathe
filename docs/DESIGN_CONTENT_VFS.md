@@ -834,11 +834,13 @@ exports pretty-printed `.lua` and `.bos` overlays and checks parity against the
 source catalog:
 - *Flags.* `--root` (required install/mod root), `--out` (required output
   directory), `--only` (optional comma-separated selective export selectors),
-  `--verify` (10-type parity check), repeatable `--mod` (extra mod roots mounted
-  above `--root`), `--mod-config` (Schema 2 `nanolathe-mod.json` for source
-  layout and limits), `--lang` (language tag for translation parity under
-  `--verify`), and `--mod-id`, `--mod-name`, `--mod-version` (overrides for the
-  emitted Schema 2 `nanolathe-mod.json`).
+  `--verify` (10-type parity check), `--verify-only` (verify 10-type parity of
+  an existing `--out` directory without re-exporting), repeatable `--mod` (extra
+  mod roots mounted above `--root`), `--mod-config` (Schema 2
+  `nanolathe-mod.json` for source layout and limits), `--lang` (language tag for
+  translation parity under `--verify` or `--verify-only`), and `--mod-id`,
+  `--mod-name`, `--mod-version` (overrides for the emitted Schema 2
+  `nanolathe-mod.json`).
 - *Selectors (`--only`).* Supports `units`, `units/<id>`, `weapons`,
   `weapons/<group>`, `features`, `features/<subpath>`, `gamedata` (exports
   `sidedata`, `moveinfo`, `sound`, `allsound`; excludes `modern_ai`),
@@ -851,13 +853,13 @@ source catalog:
   exports, `mod-manifest`, missing manifest, or `--mod-*` overrides),
   `.lua` catalog/AI files (including `require()`d Lua dependencies), decompiled
   or validated `.bos` scripts, and `scripts/**/*.h` plus fallback
-  `scripts/headers/{sfxtype,exptype}.h` when unshadowed. `--verify` mounts
-  `--out` over the source tree and asserts zero diffs across `UnitDef`,
-  `WeaponDef`, `FeatureDef`, `MovementClass`, `SideDef`, `SoundCategory`,
-  `BuildMenuPage`, `AIProfile`, `ModernAIConfig`, and `cob.Program` (plus
-  translation tables when `--lang` is set). Exit codes: `0` success, `1`
-  mount/export/unmatched-target/`--verify` failure, `2` flag or selector syntax
-  error.
+  `scripts/headers/{sfxtype,exptype}.h` when unshadowed. `--verify` and
+  `--verify-only` mount `--out` over the source tree and assert zero diffs
+  across `UnitDef`, `WeaponDef`, `FeatureDef`, `MovementClass`, `SideDef`,
+  `SoundCategory`, `BuildMenuPage`, `AIProfile`, `ModernAIConfig`, and
+  `cob.Program` (plus translation tables when `--lang` is set). Exit codes: `0`
+  success, `1` mount/export/unmatched-target/`--verify` failure, `2` flag or
+  selector syntax error.
 
 **Downloaded community maps** (user-authorized 2026-10-05) live in a separate
 map library. Ordinary desktop mounts put its installed map/feature roots
