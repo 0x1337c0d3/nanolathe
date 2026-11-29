@@ -1011,10 +1011,11 @@ func (st *evalState) fnStringFormat(args []Value) ([]Value, error) {
 			continue
 		}
 		specStart := i - 1
-		var hasPlus, hasSpace, hasHash, hasZero bool
+		var hasMinus, hasPlus, hasSpace, hasHash, hasZero bool
 		for i < len(fmtStr) {
 			switch fmtStr[i] {
 			case '-':
+				hasMinus = true
 			case '+':
 				hasPlus = true
 			case ' ':
@@ -1104,18 +1105,18 @@ func (st *evalState) fnStringFormat(args []Value) ([]Value, error) {
 				goSpec := strings.ReplaceAll(spec, "u", "d")
 				piece = fmt.Sprintf(goSpec, uint64(n))
 			} else {
-				useSpec := spec
-				if n == 0 && (conv == 'x' || conv == 'X') && strings.ContainsRune(useSpec, '#') {
-					useSpec = strings.ReplaceAll(useSpec, "#", "")
-				}
-				piece = fmt.Sprintf(useSpec, uint64(n))
+				piece = formatLuaBaseInt(uint64(n), conv, hasMinus, hasHash, hasZero, width, hasDot, prec)
 			}
 		case 'f', 'e', 'E', 'g', 'G':
 			f, ok := toFloatOperand(val)
 			if !ok {
 				return nil, &Error{Kind: ErrRuntime, Msg: "bad argument to 'string.format' (number expected)"}
 			}
-			piece = fmt.Sprintf(spec, f)
+			if math.IsNaN(f) || math.IsInf(f, 0) {
+				piece = formatLuaNonFiniteFloat(f, conv, hasMinus, hasPlus, hasSpace, width)
+			} else {
+				piece = fmt.Sprintf(spec, f)
+			}
 		case 'c':
 			if hasPlus || hasSpace || hasHash || hasZero || hasDot {
 				return nil, &Error{Kind: ErrRuntime, Msg: fmt.Sprintf("invalid conversion '%s' to 'format'", spec)}
@@ -1159,6 +1160,91 @@ func (st *evalState) fnStringFormat(args []Value) ([]Value, error) {
 	return []Value{String(out.String())}, nil
 }
 
+func formatLuaBaseInt(u uint64, conv byte, hasMinus, hasHash, hasZero bool, width int, hasDot bool, prec int) string {
+	base := 16
+	if conv == 'o' {
+		base = 8
+	}
+	var digits string
+	if u == 0 && hasDot && prec == 0 {
+		digits = ""
+	} else {
+		digits = strconv.FormatUint(u, base)
+		if conv == 'X' {
+			digits = strings.ToUpper(digits)
+		}
+	}
+	if hasDot && len(digits) < prec {
+		digits = strings.Repeat("0", prec-len(digits)) + digits
+	}
+	prefix := ""
+	if hasHash {
+		if conv == 'o' {
+			if digits == "" || digits[0] != '0' {
+				digits = "0" + digits
+			}
+		} else if u != 0 {
+			if conv == 'X' {
+				prefix = "0X"
+			} else {
+				prefix = "0x"
+			}
+		}
+	}
+	totalLen := len(prefix) + len(digits)
+	if width <= totalLen {
+		return prefix + digits
+	}
+	padLen := width - totalLen
+	if hasZero && !hasMinus && !hasDot {
+		return prefix + strings.Repeat("0", padLen) + digits
+	}
+	pad := strings.Repeat(" ", padLen)
+	if hasMinus {
+		return prefix + digits + pad
+	}
+	return pad + prefix + digits
+}
+
+func formatLuaNonFiniteFloat(f float64, conv byte, hasMinus, hasPlus, hasSpace bool, width int) string {
+	upper := conv == 'E' || conv == 'G'
+	var body string
+	switch {
+	case math.IsNaN(f):
+		if upper {
+			body = "NAN"
+		} else {
+			body = "nan"
+		}
+	case math.IsInf(f, -1):
+		if upper {
+			body = "-INF"
+		} else {
+			body = "-inf"
+		}
+	default:
+		sign := ""
+		if hasPlus {
+			sign = "+"
+		} else if hasSpace {
+			sign = " "
+		}
+		if upper {
+			body = sign + "INF"
+		} else {
+			body = sign + "inf"
+		}
+	}
+	if width <= len(body) {
+		return body
+	}
+	pad := strings.Repeat(" ", width-len(body))
+	if hasMinus {
+		return body + pad
+	}
+	return pad + body
+}
+
 func quoteLuaValue(v Value) (string, error) {
 	switch v.kind {
 	case KindNil:
@@ -1166,6 +1252,9 @@ func quoteLuaValue(v Value) (string, error) {
 	case KindBool:
 		return v.String(), nil
 	case KindInt:
+		if v.i == math.MinInt64 {
+			return "0x8000000000000000", nil
+		}
 		return strconv.FormatInt(v.i, 10), nil
 	case KindFloat:
 		if math.IsNaN(v.f) {

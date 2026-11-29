@@ -1266,3 +1266,79 @@ return {
 	checkNaN("acos_under")
 	checkNaN("acos_nan")
 }
+
+func TestStringFormatLuaParityEdgeCases(t *testing.T) {
+	src := `
+local qMin = string.format("%q", math.mininteger)
+return {
+	q_min = qMin,
+	nonfinite = string.format("%f %g %e", 0/0, 1/0, -1/0),
+	nonfinite_upper = string.format("%E %G %G", 0/0, 1/0, -1/0),
+	nonfinite_flags = string.format("%+f|% f|%6f|%-6f|%06f|%+6f|%-+6f|%6f|%6E", 1/0, 1/0, 1/0, 1/0, 1/0, 1/0, 1/0, -1/0, 0/0),
+	nonfinite_nan_flags = string.format("%+f|% f|%06f|%-+6f", 0/0, 0/0, 0/0, 0/0),
+	hex_08x = string.format("%#08x", 15),
+	hex_08X = string.format("%#08X", 15),
+	hex_8x = string.format("%#8x", 15),
+	hex_left = string.format("%-#8x", 15),
+	hex_left_zero = string.format("%-#08x", 15),
+	hex_08x_zero = string.format("%#08x", 0),
+	hex_8x_zero = string.format("%#8x", 0),
+	hex_prec = string.format("%#08.4x|%#8.4x|%-#8.4x", 15, 15, 15),
+	hex_over = string.format("%#04x|%#02x|%#03x", 0x1234, 1, 1),
+	hex_neg = string.format("%#08x", -1),
+	oct_hash_prec0_zero = string.format("%#.0o", 0),
+	oct_hash_prec0_nonzero = string.format("%#.0o", 8),
+	oct_hash_width = string.format("%#5.0o|%-#5.0o|%#05.0o|%#08o|%#8o|%#08o", 0, 0, 0, 15, 15, 0),
+	oct_hash_prec = string.format("%#8.4o|%#8.4o", 8, 15),
+	hex_prec0_zero = string.format("%#.0x|%#.0X|%.0o", 0, 0, 0),
+}
+`
+	v := mustEval(t, src)
+	tbl, _ := v.AsTable()
+
+	qMin, err := StringOr(tbl, "q_min", "")
+	if err != nil || qMin != "0x8000000000000000" {
+		t.Fatalf("q_min = %q (err=%v), want %q", qMin, err, "0x8000000000000000")
+	}
+	roundTrip, err := Eval([]byte("return "+qMin+" + 1"), "q_min_rt.lua", nil, DefaultLimits())
+	if err != nil {
+		t.Fatalf("re-eval %q + 1 failed: %v", qMin, err)
+	}
+	if roundTrip.Kind() != KindInt {
+		t.Fatalf("re-eval %q + 1 kind = %v, want KindInt", qMin, roundTrip.Kind())
+	}
+	if got, ok := roundTrip.AsInt64(); !ok || got != math.MinInt64+1 {
+		t.Fatalf("re-eval %q + 1 = %d (ok=%v), want %d", qMin, got, ok, int64(math.MinInt64+1))
+	}
+
+	checks := []struct {
+		key  string
+		want string
+	}{
+		{"nonfinite", "nan inf -inf"},
+		{"nonfinite_upper", "NAN INF -INF"},
+		{"nonfinite_flags", "+inf| inf|   inf|inf   |   inf|  +inf|+inf  |  -inf|   NAN"},
+		{"nonfinite_nan_flags", "nan|nan|   nan|nan   "},
+		{"hex_08x", "0x00000f"},
+		{"hex_08X", "0X00000F"},
+		{"hex_8x", "     0xf"},
+		{"hex_left", "0xf     "},
+		{"hex_left_zero", "0xf     "},
+		{"hex_08x_zero", "00000000"},
+		{"hex_8x_zero", "       0"},
+		{"hex_prec", "  0x000f|  0x000f|0x000f  "},
+		{"hex_over", "0x1234|0x1|0x1"},
+		{"hex_neg", "0xffffffffffffffff"},
+		{"oct_hash_prec0_zero", "0"},
+		{"oct_hash_prec0_nonzero", "010"},
+		{"oct_hash_width", "    0|0    |    0|00000017|     017|00000000"},
+		{"oct_hash_prec", "    0010|    0017"},
+		{"hex_prec0_zero", "||"},
+	}
+	for _, tc := range checks {
+		got, err := StringOr(tbl, tc.key, "")
+		if err != nil || got != tc.want {
+			t.Fatalf("%s = %q (err=%v), want %q", tc.key, got, err, tc.want)
+		}
+	}
+}
