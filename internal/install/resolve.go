@@ -44,6 +44,18 @@ func Candidates(explicit []string) ([]string, error) {
 	return candidates(nil, currentHost())
 }
 
+func defaultBaseRootFor(h host) string {
+	if h.getenv != nil {
+		if xdg := strings.TrimSpace(h.getenv("XDG_DATA_HOME")); xdg != "" && filepath.IsAbs(xdg) {
+			return filepath.Join(xdg, "nanolathe", "base")
+		}
+	}
+	if h.home != "" {
+		return filepath.Join(h.home, ".local", "share", "nanolathe", "base")
+	}
+	return ""
+}
+
 func currentHost() host {
 	home, _ := os.UserHomeDir()
 	cwd, _ := os.Getwd()
@@ -149,12 +161,18 @@ func installerRoot(h host) string {
 }
 
 // discover searches all candidates, in deterministic order, without a
-// recursive disk scan: registered and standard installations first, nearby
-// portable copies next, and ~/TotalAnnihilation last. Discovery recognizes a
-// totala1.hpi file; archive validation remains the mount layer's
-// responsibility. Arbitrarily relocated installations still require --root.
+// recursive disk scan: Nanolathe's unpacked XDG base directory first,
+// registered and standard installations next, nearby portable copies after
+// that, and ~/TotalAnnihilation last. Discovery recognizes either a
+// totala1.hpi file or an unpacked base directory supplying both
+// gamedata/sidedata.{lua,tdf} and gamedata/moveinfo.{lua,tdf}; archive and
+// content validation remain the mount layer's responsibility. Arbitrarily
+// relocated installations still require --root.
 func discover(h host) ([]string, error) {
 	d := discovery{platform: h.platform, seen: make(map[string]bool), steamSeen: make(map[string]bool)}
+	if base := defaultBaseRootFor(h); base != "" {
+		d.game(base)
+	}
 	for _, root := range h.registryRoots {
 		d.game(root)
 	}
@@ -277,6 +295,7 @@ func (d *discovery) game(path string) {
 	if err != nil {
 		return
 	}
+	matched := false
 	for _, entry := range entries {
 		if !strings.EqualFold(entry.Name(), "totala1.hpi") {
 			continue
@@ -285,23 +304,44 @@ func (d *discovery) game(path string) {
 		if err != nil || !info.Mode().IsRegular() {
 			continue
 		}
-		canonical, err := filepath.EvalSymlinks(absolute)
-		if err != nil {
-			canonical = absolute
-		}
-		rootInfo, err := os.Stat(absolute)
-		if err != nil {
-			return
-		}
-		for _, earlier := range d.rootInfo {
-			if os.SameFile(earlier, rootInfo) {
-				return
-			}
-		}
-		d.rootInfo = append(d.rootInfo, rootInfo)
-		d.roots = append(d.roots, canonical)
+		matched = true
+		break
+	}
+	if !matched && hasUnpackedBaseMarkers(absolute) {
+		matched = true
+	}
+	if !matched {
 		return
 	}
+	canonical, err := filepath.EvalSymlinks(absolute)
+	if err != nil {
+		canonical = absolute
+	}
+	rootInfo, err := os.Stat(absolute)
+	if err != nil {
+		return
+	}
+	for _, earlier := range d.rootInfo {
+		if os.SameFile(earlier, rootInfo) {
+			return
+		}
+	}
+	d.rootInfo = append(d.rootInfo, rootInfo)
+	d.roots = append(d.roots, canonical)
+}
+
+func hasUnpackedBaseMarkers(root string) bool {
+	hasRegularAny := func(candidates ...string) bool {
+		for _, rel := range candidates {
+			p := childPath(root, rel)
+			if info, err := os.Stat(p); err == nil && info.Mode().IsRegular() {
+				return true
+			}
+		}
+		return false
+	}
+	return hasRegularAny("gamedata/sidedata.lua", "gamedata/sidedata.tdf") &&
+		hasRegularAny("gamedata/moveinfo.lua", "gamedata/moveinfo.tdf")
 }
 
 var gameNames = []string{"TotalAnnihilation", "Total Annihilation", "Total Annihilation Commander Pack", "Total Annihilation - Commander Pack", "Total Annihilation - Commander Pack (English)", "total-annihilation", "TotalA", "TA"}

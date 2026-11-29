@@ -834,7 +834,10 @@ exports pretty-printed `.lua` and `.bos` overlays and checks parity against the
 source catalog:
 - *Flags.* `--root` (required install/mod root), `--out` (required output
   directory), `--only` (optional comma-separated selective export selectors),
-  `--verify` (10-type parity check), `--verify-only` (verify 10-type parity of
+  `--include-assets` (also extract winning binary and supporting non-Lua game
+  assets into canonical lowercase subdirectories for standalone unpacked roots),
+  `--verify` (10-type parity check, plus standalone unpacked-root verification
+  when combined with a full `--include-assets` export), `--verify-only` (verify
   an existing `--out` directory without re-exporting), repeatable `--mod` (extra
   mod roots mounted above `--root`), `--mod-config` (Schema 2
   `nanolathe-mod.json` for source layout and limits), `--lang` (language tag for
@@ -848,7 +851,8 @@ source catalog:
   `modern-ai` (alias `gamedata/modern_ai`, `gamedata/modern_ai.lua`),
   `download`, `download/<name>`, `ai`, `ai/<name>`, `scripts` (also exports
   headers), `scripts/headers`, `scripts/<unit>` (auto-exports headers when any
-  script is exported), `factions`, `factions/<id>`, and `mod-manifest`.
+  script is exported), `factions`, `factions/<id>`, `assets`, `assets/<dir>`,
+  and `mod-manifest`.
 - *Output layout & verification.* Emits Schema 2 `nanolathe-mod.json` (for full
   exports, `mod-manifest`, missing manifest, or `--mod-*` overrides),
   `.lua` catalog/AI files (including `require()`d Lua dependencies), decompiled
@@ -1296,19 +1300,22 @@ link), the game folder the installer's launcher validated and remembered
 "Files and shortcuts") is the one root, provided it is an absolute path that
 still holds `totala1.hpi`; otherwise it is ignored. Launching the installed
 executable directly therefore uses the same data as its shortcut (issue #24).
-Otherwise bounded searches find likely installed copies, require a
-case-insensitive `totala1.hpi` file, deduplicate physical locations, and order
-all matches deterministically; the first match is the one root mounted, and
-`internal/install.Candidates` returns the whole list. Missing candidates are
-skipped; an empty result reports searched paths and requests `--root`. Detection is a candidate
+Otherwise bounded searches find likely installed copies, require either a
+case-insensitive `totala1.hpi` file or an unpacked base directory supplying both
+`gamedata/sidedata.{lua,tdf}` and `gamedata/moveinfo.{lua,tdf}`, deduplicate
+physical locations, and order all matches deterministically; the first match is
+the one root mounted, and `internal/install.Candidates` returns the whole list.
+Missing candidates are skipped; an empty result reports searched paths and requests `--root`. Detection is a candidate
 check: normal VFS mounting and required-product checks still validate the data.
 No whole-disk recursive scan is performed, and arbitrary custom directories
 remain selectable through `--root`. Windows-style custom Steam library paths
 inside Wine metadata also require explicit roots; discovery reads native host
 paths from Steam metadata.
 
-Discovery checks Windows registry hints and standard/platform installation
-locations first, including Steam libraries, GOG game collections, and known
+Discovery checks Nanolathe's unpacked XDG base directory
+(`$XDG_DATA_HOME/nanolathe/base`, defaulting to `~/.local/share/nanolathe/base`)
+first, followed by Windows registry hints and standard/platform installation
+locations, including Steam libraries, GOG game collections, and known
 Wine prefixes. It then checks the launch and executable directories (including
 nearby named game folders), and finally `~/TotalAnnihilation`, which remains a
 convenient place for macOS and Linux users to put their data. Directory children

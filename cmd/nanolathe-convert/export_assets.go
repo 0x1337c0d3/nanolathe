@@ -1,0 +1,174 @@
+package main
+
+import (
+	"fmt"
+	"io"
+	"os"
+	"path"
+	"path/filepath"
+	"strings"
+
+	"github.com/nanolathe-gg/nanolathe/vfs"
+)
+
+// knownAssetDirs lists the top-level logical directories holding binary and
+// supporting non-Lua game assets that --include-assets and --only assets[/<dir>]
+// extract into matching lowercase subdirectories.
+var knownAssetDirs = map[string]bool{
+	"anims":           true,
+	"bitmaps":         true,
+	"bitmaps-french":  true,
+	"bitmaps-german":  true,
+	"bitmaps-italian": true,
+	"bitmaps-spanish": true,
+	"camps":           true,
+	"data":            true,
+	"fonts":           true,
+	"gamedata":        true,
+	"guis":            true,
+	"maps":            true,
+	"music":           true,
+	"nanolathe":       true,
+	"objects3d":       true,
+	"palettes":        true,
+	"sections":        true,
+	"sounds":          true,
+	"textures":        true,
+	"unitpics":        true,
+}
+
+// liveSupportingGamedata lists the non-Lua gamedata files that the engine
+// actively reads at runtime. Inert retail leftovers (weapons.tdf, category.tdf,
+// buildinfo.tdf, unitview.tdf, version.tdf) and files already exported as Lua
+// (sidedata, moveinfo, sound, allsound, modern_ai) are excluded.
+var liveSupportingGamedata = map[string]bool{
+	"los.tdf":             true,
+	"meteor.tdf":          true,
+	"translate.tdf":       true,
+	"help.tdf":            true,
+	"survival_roster.tdf": true,
+}
+
+func isKnownAssetDir(dir string) bool {
+	return knownAssetDirs[strings.ToLower(strings.Trim(dir, "/"))]
+}
+
+func isSkippedClutterFile(logical string) bool {
+	lp := cleanLogicalPath(logical)
+	base := path.Base(lp)
+	if base == "" || base == ".ds_store" || base == "thumbs.db" || base == "desktop.ini" || strings.HasPrefix(base, "._") {
+		return true
+	}
+	if vfs.IsArchiveName(base) {
+		return true
+	}
+	switch strings.ToLower(path.Ext(base)) {
+	case ".bat", ".pl", ".xls", ".doc", ".pdf", ".exe", ".dll", ".ini", ".inf":
+		return true
+	}
+	return false
+}
+
+func shouldExportAssetEntry(logical string) (topDir string, ok bool) {
+	lp := cleanLogicalPath(logical)
+	if lp == "" || isConvertiblePath(lp, nil) || isSkippedClutterFile(lp) {
+		return "", false
+	}
+	slash := strings.IndexByte(lp, '/')
+	if slash <= 0 {
+		return "", false
+	}
+	topDir = lp[:slash]
+	if !knownAssetDirs[topDir] {
+		return "", false
+	}
+	base := path.Base(lp)
+	switch topDir {
+	case "gamedata":
+		if strings.Contains(lp[slash+1:], "/") || !liveSupportingGamedata[base] {
+			return "", false
+		}
+	case "maps":
+		ext := strings.ToLower(path.Ext(base))
+		if ext != ".tnt" && ext != ".ota" {
+			return "", false
+		}
+	}
+	return topDir, true
+}
+
+func normalizedAssetOutPath(entry vfs.EntryInfo) string {
+	lp := cleanLogicalPath(entry.Path)
+	dir := path.Dir(lp)
+	orig := strings.ReplaceAll(strings.TrimSpace(entry.OriginalPath), "\\", "/")
+	leaf := path.Base(orig)
+	if leaf == "" || leaf == "." || leaf == "/" {
+		leaf = path.Base(lp)
+	}
+	if dir == "." || dir == "" {
+		return leaf
+	}
+	return dir + "/" + leaf
+}
+
+func copyVFSFileStream(fs vfs.FSOps, outDir, logicalSrc, outRel string) error {
+	src, err := fs.Open(logicalSrc)
+	if err != nil {
+		return fmt.Errorf("nanolathe: opening asset %s: %w", logicalSrc, err)
+	}
+	defer src.Close()
+
+	full := filepath.Join(outDir, filepath.FromSlash(outRel))
+	if err := os.MkdirAll(filepath.Dir(full), 0o755); err != nil {
+		return fmt.Errorf("nanolathe: creating asset output directory for %s: %w", outRel, err)
+	}
+	dst, err := os.OpenFile(full, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o644)
+	if err != nil {
+		return fmt.Errorf("nanolathe: creating exported asset %s: %w", outRel, err)
+	}
+	if _, err := io.Copy(dst, src); err != nil {
+		_ = dst.Close()
+		return fmt.Errorf("nanolathe: writing exported asset %s: %w", outRel, err)
+	}
+	if err := dst.Close(); err != nil {
+		return fmt.Errorf("nanolathe: closing exported asset %s: %w", outRel, err)
+	}
+	return nil
+}
+
+func exportAssets(fs vfs.FSOps, opts exportOptions, rep *exportReport) error {
+	var walk func(dir string) error
+	walk = func(dir string) error {
+		entries, err := fs.ReadDir(dir)
+		if err != nil {
+			return nil
+		}
+		for _, entry := range entries {
+			lp := cleanLogicalPath(entry.Path)
+			if entry.IsDir {
+				top := lp
+				if slash := strings.IndexByte(lp, '/'); slash >= 0 {
+					top = lp[:slash]
+				}
+				if !knownAssetDirs[top] || !opts.Selectors.wantsAssetDir(top, opts.IncludeAssets) {
+					continue
+				}
+				if err := walk(entry.Path); err != nil {
+					return err
+				}
+				continue
+			}
+			topDir, ok := shouldExportAssetEntry(lp)
+			if !ok || !opts.Selectors.matchAssetDir(topDir, opts.IncludeAssets) {
+				continue
+			}
+			outRel := normalizedAssetOutPath(entry)
+			if err := copyVFSFileStream(fs, opts.OutDir, entry.Path, outRel); err != nil {
+				return err
+			}
+			rep.record(outRel)
+		}
+		return nil
+	}
+	return walk("")
+}

@@ -365,3 +365,60 @@ func TestInstallerRootIgnoresUnusableMemory(t *testing.T) {
 		t.Fatalf("current link = %v, %v; want %v", got, err, chosen)
 	}
 }
+
+func unpackedMarkers(t *testing.T, root, sidedataName, moveinfoName string) string {
+	t.Helper()
+	gd := filepath.Join(root, "gamedata")
+	if err := os.MkdirAll(gd, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(gd, sidedataName), []byte("return {}\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(gd, moveinfoName), []byte("return {}\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	resolved, err := filepath.EvalSymlinks(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return resolved
+}
+
+func TestDiscoveryFindsUnpackedXDGBaseAheadOfRetailArchives(t *testing.T) {
+	h := fixtureHost(t, "darwin")
+	unpacked := unpackedMarkers(t, filepath.Join(h.home, ".local", "share", "nanolathe", "base"), "sidedata.lua", "moveinfo.lua")
+	retail := marker(t, filepath.Join(h.home, "TotalAnnihilation"), "totala1.hpi")
+
+	all, err := candidates(nil, h)
+	if want := []string{unpacked, retail}; err != nil || !reflect.DeepEqual(all, want) {
+		t.Fatalf("candidates = %v, %v; want %v", all, err, want)
+	}
+	got, err := resolve(nil, h)
+	if err != nil || !reflect.DeepEqual(got, []string{unpacked}) {
+		t.Fatalf("resolve = %v, %v; want unpacked base %s", got, err, unpacked)
+	}
+
+	// XDG_DATA_HOME overrides ~/.local/share.
+	xdg := filepath.Join(t.TempDir(), "custom-xdg")
+	xdgBase := unpackedMarkers(t, filepath.Join(xdg, "nanolathe", "base"), "SIDEDATA.TDF", "MOVEINFO.TDF")
+	h.getenv = func(key string) string {
+		if key == "XDG_DATA_HOME" {
+			return xdg
+		}
+		return ""
+	}
+	got, err = resolve(nil, h)
+	if err != nil || !reflect.DeepEqual(got, []string{xdgBase}) {
+		t.Fatalf("resolve with XDG_DATA_HOME = %v, %v; want %s", got, err, xdgBase)
+	}
+
+	// An empty gamedata/ directory without both required files is not treated as an install.
+	hEmpty := fixtureHost(t, "darwin")
+	if err := os.MkdirAll(filepath.Join(hEmpty.home, ".local", "share", "nanolathe", "base", "gamedata"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := resolve(nil, hEmpty); err == nil {
+		t.Fatal("empty gamedata directory in nanolathe/base should not satisfy install discovery")
+	}
+}

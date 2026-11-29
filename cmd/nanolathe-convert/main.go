@@ -32,6 +32,7 @@ func runCLI(args []string) int {
 	root := fsFlags.String("root", "", "TA install root or mod directory/archive (required)")
 	outDir := fsFlags.String("out", "", "output directory for exported Lua and BOS files (required)")
 	only := fsFlags.String("only", "", "optional comma-separated selective export selectors")
+	includeAssets := fsFlags.Bool("include-assets", false, "also extract winning binary and supporting non-Lua game assets into subdirectories")
 	verify := fsFlags.Bool("verify", false, "verify 10-type parity between source VFS and exported overlay")
 	verifyOnly := fsFlags.Bool("verify-only", false, "verify 10-type parity of an existing --out directory without re-exporting")
 	var mods stringList
@@ -84,17 +85,24 @@ func runCLI(args []string) int {
 			fmt.Fprintln(os.Stderr, err)
 			return 1
 		}
+		if *includeAssets && sel.isFull() {
+			if err := verifyStandaloneBase(srcView, *outDir, limits, *lang); err != nil {
+				fmt.Fprintln(os.Stderr, err)
+				return 1
+			}
+		}
 		fmt.Printf("nanolathe-convert: verified 10-type parity for %s\n", *outDir)
 		return 0
 	}
 
 	rep, err := runExport(srcView, providers, exportOptions{
-		OutDir:     *outDir,
-		Selectors:  sel,
-		Limits:     limits,
-		ModID:      *modID,
-		ModName:    *modName,
-		ModVersion: *modVersion,
+		OutDir:        *outDir,
+		Selectors:     sel,
+		IncludeAssets: *includeAssets,
+		Limits:        limits,
+		ModID:         *modID,
+		ModName:       *modName,
+		ModVersion:    *modVersion,
 	})
 	if err != nil {
 		fmt.Fprintln(os.Stderr, err)
@@ -105,6 +113,12 @@ func runCLI(args []string) int {
 		if err := runVerify(srcView, *outDir, limits, *lang, sel, rep); err != nil {
 			fmt.Fprintln(os.Stderr, err)
 			return 1
+		}
+		if *includeAssets && sel.isFull() {
+			if err := verifyStandaloneBase(srcView, *outDir, limits, *lang); err != nil {
+				fmt.Fprintln(os.Stderr, err)
+				return 1
+			}
 		}
 		fmt.Printf("nanolathe-convert: exported %d files to %s and verified 10-type parity\n", len(rep.ExportedFiles), *outDir)
 		return 0

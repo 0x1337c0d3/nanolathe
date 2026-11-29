@@ -10,6 +10,7 @@ import (
 
 	"github.com/nanolathe-gg/nanolathe/internal/cob"
 	"github.com/nanolathe-gg/nanolathe/internal/content"
+	"github.com/nanolathe-gg/nanolathe/internal/mission"
 	"github.com/nanolathe-gg/nanolathe/vfs"
 )
 
@@ -595,6 +596,77 @@ func runVerify(srcView vfs.FSOps, outDir string, limits content.Limits, lang str
 	}
 	if err := compareModernAI(srcCat, dstCat); err != nil {
 		return err
+	}
+	return nil
+}
+
+// verifyStandaloneBase mounts outDir on its own with no source fallback and
+// verifies that the unpacked Lua + BOS + binary asset directory compiles an
+// identical catalog, map set, SimArt table, and campaign list.
+func verifyStandaloneBase(srcView vfs.FSOps, outDir string, limits content.Limits, lang string) error {
+	standaloneFS := vfs.New()
+	defer standaloneFS.Close()
+	if err := standaloneFS.MountGameDirectory(outDir); err != nil {
+		return fmt.Errorf("nanolathe: standalone verify: mounting %s: %w", outDir, err)
+	}
+
+	srcCat, err := content.CompileWithOptions(srcView, content.Options{Limits: limits})
+	if err != nil {
+		return fmt.Errorf("nanolathe: standalone verify: compiling source catalog: %w", err)
+	}
+	dstCat, err := content.CompileWithOptions(standaloneFS, content.Options{Limits: limits})
+	if err != nil {
+		return fmt.Errorf("nanolathe: standalone verify: compiling standalone catalog from %s: %w", outDir, err)
+	}
+
+	if _, err := compareUnitsAndPrograms(srcView, standaloneFS, srcCat, dstCat, lang); err != nil {
+		return err
+	}
+	if err := compareWeapons(srcCat, dstCat); err != nil {
+		return err
+	}
+	if err := compareFeatures(srcCat, dstCat); err != nil {
+		return err
+	}
+	if err := compareMovement(srcCat, dstCat); err != nil {
+		return err
+	}
+	if err := compareSides(srcCat, dstCat); err != nil {
+		return err
+	}
+	if err := compareSoundsAndAliases(srcCat, dstCat); err != nil {
+		return err
+	}
+	if err := compareBuildMenusAndDownloads(srcCat, dstCat); err != nil {
+		return err
+	}
+	if err := compareAIProfiles(srcCat, dstCat); err != nil {
+		return err
+	}
+	if err := compareModernAI(srcCat, dstCat); err != nil {
+		return err
+	}
+	if len(srcCat.Maps) != len(dstCat.Maps) {
+		return fmt.Errorf("nanolathe: standalone verify: map count mismatch (%d vs %d)", len(srcCat.Maps), len(dstCat.Maps))
+	}
+	for k, sm := range srcCat.Maps {
+		dm := dstCat.Maps[k]
+		if dm == nil || sm.Hash != dm.Hash {
+			return fmt.Errorf("nanolathe: standalone verify: map %q hash mismatch", k)
+		}
+	}
+	srcArt := content.CompileSimArt(srcView, srcCat)
+	dstArt := content.CompileSimArt(standaloneFS, dstCat)
+	if len(srcArt.Diagnostics()) != len(dstArt.Diagnostics()) {
+		return fmt.Errorf("nanolathe: standalone verify: SimArt diagnostics count mismatch (%d vs %d)", len(srcArt.Diagnostics()), len(dstArt.Diagnostics()))
+	}
+	srcCamps, srcCampErr := mission.Discover(srcView)
+	dstCamps, dstCampErr := mission.Discover(standaloneFS)
+	if (srcCampErr == nil) != (dstCampErr == nil) {
+		return fmt.Errorf("nanolathe: standalone verify: campaign discovery error mismatch (%v vs %v)", srcCampErr, dstCampErr)
+	}
+	if srcCampErr == nil && len(srcCamps) != len(dstCamps) {
+		return fmt.Errorf("nanolathe: standalone verify: campaign count mismatch (%d vs %d)", len(srcCamps), len(dstCamps))
 	}
 	return nil
 }

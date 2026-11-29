@@ -18,12 +18,13 @@ import (
 )
 
 type exportOptions struct {
-	OutDir     string
-	Selectors  *selectorSet
-	Limits     content.Limits
-	ModID      string
-	ModName    string
-	ModVersion string
+	OutDir        string
+	Selectors     *selectorSet
+	IncludeAssets bool
+	Limits        content.Limits
+	ModID         string
+	ModName       string
+	ModVersion    string
 }
 
 type exportReport struct {
@@ -31,6 +32,7 @@ type exportReport struct {
 	ArchiveProviders map[string]string
 	WroteManifest    bool
 	WroteModernAI    bool
+	WroteAssets      bool
 	UsedLimits       content.Limits
 	recorded         map[string]bool
 }
@@ -138,6 +140,12 @@ func runExport(fs vfs.FSOps, providers []string, opts exportOptions) (*exportRep
 		if err := exportHeaders(fs, opts.OutDir, rep); err != nil {
 			return nil, err
 		}
+	}
+	if sel.wantsAnyAssets(opts.IncludeAssets) {
+		if err := exportAssets(fs, opts, rep); err != nil {
+			return nil, err
+		}
+		rep.WroteAssets = true
 	}
 
 	if err := sel.verifyMatched(providers); err != nil {

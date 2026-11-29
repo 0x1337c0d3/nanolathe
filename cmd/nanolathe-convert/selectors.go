@@ -7,7 +7,7 @@ import (
 	"github.com/nanolathe-gg/nanolathe/internal/content"
 )
 
-const validSelectorList = "modern-ai, gamedata/modern_ai, units, units/<id>, weapons, weapons/<group>, features, features/<subpath>, gamedata, gamedata/<name> (sidedata, moveinfo, sound, allsound, modern_ai), download, download/<name>, ai, ai/<name>, scripts, scripts/headers, scripts/<unit>, factions, factions/<id>, mod-manifest"
+const validSelectorList = "modern-ai, gamedata/modern_ai, units, units/<id>, weapons, weapons/<group>, features, features/<subpath>, gamedata, gamedata/<name> (sidedata, moveinfo, sound, allsound, modern_ai), download, download/<name>, ai, ai/<name>, scripts, scripts/headers, scripts/<unit>, factions, factions/<id>, assets, assets/<dir>, mod-manifest"
 
 type selectorSet struct {
 	raw        string
@@ -33,6 +33,8 @@ type selectorSet struct {
 	scriptIDs  map[string]bool
 	allFact    bool
 	factionIDs map[string]bool
+	allAssets  bool
+	assetDirs  map[string]bool
 	matched    map[string]bool
 }
 
@@ -46,6 +48,7 @@ func parseSelectors(raw string) (*selectorSet, error) {
 		aiNames:    make(map[string]bool),
 		scriptIDs:  make(map[string]bool),
 		factionIDs: make(map[string]bool),
+		assetDirs:  make(map[string]bool),
 		matched:    make(map[string]bool),
 	}
 	trimmed := strings.TrimSpace(raw)
@@ -146,6 +149,14 @@ func parseSelectors(raw string) (*selectorSet, error) {
 				return nil, fmt.Errorf("nanolathe: invalid selector %q: expected factions/<id>; valid selectors: %s", tok, validSelectorList)
 			}
 			s.factionIDs[content.CanonicalKey(id)] = true
+		case norm == "assets":
+			s.allAssets = true
+		case strings.HasPrefix(norm, "assets/"):
+			dir := strings.Trim(strings.TrimPrefix(norm, "assets/"), "/")
+			if dir == "" || strings.Contains(dir, "/") || !isKnownAssetDir(dir) {
+				return nil, fmt.Errorf("nanolathe: invalid selector %q: expected assets/<dir>; valid selectors: %s", tok, validSelectorList)
+			}
+			s.assetDirs[dir] = true
 		default:
 			return nil, fmt.Errorf("nanolathe: unknown selector %q; valid selectors: %s", tok, validSelectorList)
 		}
@@ -154,7 +165,8 @@ func parseSelectors(raw string) (*selectorSet, error) {
 		!s.allWeapons && len(s.weaponGrps) == 0 && !s.allFeats && len(s.featPaths) == 0 &&
 		!s.sidedata && !s.moveinfo && !s.sound && !s.allsound &&
 		!s.allDown && len(s.downNames) == 0 && !s.allAI && len(s.aiNames) == 0 &&
-		!s.allScripts && !s.headers && len(s.scriptIDs) == 0 && !s.allFact && len(s.factionIDs) == 0 {
+		!s.allScripts && !s.headers && len(s.scriptIDs) == 0 && !s.allFact && len(s.factionIDs) == 0 &&
+		!s.allAssets && len(s.assetDirs) == 0 {
 		return nil, fmt.Errorf("nanolathe: --only must name at least one selector; valid selectors: %s", validSelectorList)
 	}
 	return s, nil
@@ -194,6 +206,29 @@ func (s *selectorSet) wantsAnyScripts() bool {
 }
 func (s *selectorSet) wantsAnyFactions() bool {
 	return s.isFull() || s.allFact || len(s.factionIDs) > 0
+}
+func (s *selectorSet) wantsAnyAssets(includeAssets bool) bool {
+	return includeAssets || s.allAssets || len(s.assetDirs) > 0
+}
+func (s *selectorSet) wantsAssetDir(topDir string, includeAssets bool) bool {
+	if (s.isFull() && includeAssets) || s.allAssets || (includeAssets && len(s.assetDirs) == 0) {
+		return true
+	}
+	return s.assetDirs[strings.ToLower(topDir)]
+}
+func (s *selectorSet) matchAssetDir(topDir string, includeAssets bool) bool {
+	k := strings.ToLower(topDir)
+	if (s.isFull() && includeAssets) || s.allAssets || (includeAssets && len(s.assetDirs) == 0) {
+		if s.assetDirs[k] {
+			s.matched["assets/"+k] = true
+		}
+		return true
+	}
+	if s.assetDirs[k] {
+		s.matched["assets/"+k] = true
+		return true
+	}
+	return false
 }
 
 func (s *selectorSet) matchUnit(stem, unitName string) bool {
@@ -320,6 +355,9 @@ func (s *selectorSet) verifyMatched(providers []string) error {
 		return err
 	}
 	if err := check("factions/", s.factionIDs, "matching faction directory"); err != nil {
+		return err
+	}
+	if err := check("assets/", s.assetDirs, "matching asset directory"); err != nil {
 		return err
 	}
 	return nil

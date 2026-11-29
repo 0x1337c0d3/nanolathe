@@ -862,3 +862,72 @@ func TestModConfigLayoutRemappingAndVerify(t *testing.T) {
 		t.Fatalf("exported manifest should omit content.layout, got %v", meta.Content().Directories)
 	}
 }
+
+func TestIncludeAssetsAndStandaloneVerify(t *testing.T) {
+	root := writeSyntheticRoot(t, false)
+	// Add loose music, video, inert gamedata, and OS clutter to verify selective admission.
+	for rel, body := range map[string]string{
+		"music/track01.mp3":     "fake-mp3-bytes",
+		"Data/intro.zrb":        "fake-zrb-bytes",
+		"gamedata/version.tdf":  "[VERSION]{version=3.1;}",
+		"units/.DS_Store":       "junk",
+		"maps/stray_ignore.tdf": "[STRAY]{}",
+	} {
+		full := filepath.Join(root, filepath.FromSlash(rel))
+		if err := os.MkdirAll(filepath.Dir(full), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(full, []byte(body), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	outFull := filepath.Join(t.TempDir(), "standalone_base")
+	if code := runCLI([]string{"--root", root, "--out", outFull, "--include-assets", "--verify"}); code != 0 {
+		t.Fatalf("--include-assets --verify exited %d, want 0", code)
+	}
+	if code := runCLI([]string{"--root", root, "--out", outFull, "--include-assets", "--verify-only"}); code != 0 {
+		t.Fatalf("--include-assets --verify-only exited %d, want 0", code)
+	}
+
+	for _, rel := range []string{
+		"units/armcom.lua",
+		"scripts/armcom.bos",
+		"objects3d/armcom.3do",
+		"anims/vismasks.gaf",
+		"maps/test.tnt",
+		"maps/test.ota",
+		"gamedata/los.tdf",
+		"music/track01.mp3",
+		"data/intro.zrb",
+	} {
+		if _, err := os.Stat(filepath.Join(outFull, filepath.FromSlash(rel))); err != nil {
+			t.Fatalf("missing expected standalone file %s: %v", rel, err)
+		}
+	}
+	for _, excluded := range []string{
+		"gamedata/version.tdf",
+		"units/.DS_Store",
+		"maps/stray_ignore.tdf",
+		"units/armcom.fbi",
+	} {
+		if _, err := os.Stat(filepath.Join(outFull, filepath.FromSlash(excluded))); err == nil {
+			t.Fatalf("unexpected excluded file %s was exported", excluded)
+		}
+	}
+
+	// Selective --only assets/maps,assets/anims should extract only those asset directories.
+	outSub := filepath.Join(t.TempDir(), "sub_assets")
+	if code := runCLI([]string{"--root", root, "--only", "assets/maps,assets/anims", "--out", outSub}); code != 0 {
+		t.Fatalf("--only assets/maps,assets/anims exited %d, want 0", code)
+	}
+	if _, err := os.Stat(filepath.Join(outSub, "maps", "test.tnt")); err != nil {
+		t.Fatalf("missing maps/test.tnt in selective asset export: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(outSub, "anims", "vismasks.gaf")); err != nil {
+		t.Fatalf("missing anims/vismasks.gaf in selective asset export: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(outSub, "objects3d", "armcom.3do")); err == nil {
+		t.Fatal("objects3d should not be exported when --only selects maps and anims")
+	}
+}
