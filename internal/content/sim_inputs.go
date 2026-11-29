@@ -11,7 +11,6 @@ package content
 import (
 	"errors"
 	"fmt"
-	"path"
 	"slices"
 	"strings"
 
@@ -699,36 +698,38 @@ func (f *freezer) freezeMap(requested string, r SimulationInputRequest) {
 }
 
 // freezeAI records the selected AI profile as the planner loads it: the named
-// profile, or its `ai/default.txt` fallback when that file is missing, as
-// authored bytes so directive and argument order are preserved
-// (ai.LoadProfile, [08 "Established AI-facing data and rooted planner"]).
+// profile (.lua or .txt), or its `ai/default.*` fallback when that file is
+// missing (ai.LoadProfile, [08 "Established AI-facing data and rooted planner"]).
 func (f *freezer) freezeAI(name string) {
-	clean := strings.TrimSpace(name)
-	if clean == "" {
-		clean = "default"
+	loaded, err := LoadAIProfileFromFS(f.view, name)
+	entry := SimulationInput{Family: SimulationFamilyAI, Key: snapshotKey(loaded.PrimaryPath), Presence: SimulationInputAbsent}
+	if err != nil {
+		f.entries = append(f.entries, entry)
+		f.addProvenance(SimulationFamilyAI, entry.Key, 0, loaded.UsedPath)
+		return
 	}
-	if strings.HasSuffix(strings.ToLower(clean), ".txt") {
-		clean = strings.TrimSpace(clean[:len(clean)-4])
-		if clean == "" {
-			clean = "default"
+	if loaded.Fallback {
+		entry.Presence = SimulationInputFallback
+		entry.FallbackKey = snapshotKey(loaded.UsedPath)
+	} else {
+		entry.Presence = SimulationInputPresent
+	}
+	if loaded.IsLua {
+		d := newSemanticDigest("nanolathe/sim-content/ai/lua/1")
+		d.text(loaded.Profile.Hash)
+		d.s64(int64(len(loaded.Directives)))
+		for _, dir := range loaded.Directives {
+			d.text(dir.Keyword)
+			d.texts(dir.Args)
 		}
+		entry.SemanticDigest = d.sum()
+		f.entries = append(f.entries, entry)
+		f.addProvenance(SimulationFamilyAI, entry.Key, 0, loaded.Deps...)
+		return
 	}
-	primary := path.Join("ai", clean+".txt")
-	const fallback = "ai/default.txt"
-	entry := SimulationInput{Family: SimulationFamilyAI, Key: snapshotKey(primary), Presence: SimulationInputAbsent}
-	data, err := f.view.ReadFileLimit(primary, 1<<20)
-	used := primary
-	switch {
-	case err == nil:
-		entry.Presence, entry.SemanticDigest = SimulationInputPresent, fileDigest(data)
-	case errors.Is(err, vfs.ErrNotFound) && !strings.EqualFold(primary, fallback):
-		if data, err = f.view.ReadFileLimit(fallback, 1<<20); err == nil {
-			entry.Presence, entry.FallbackKey, entry.SemanticDigest = SimulationInputFallback, fallback, fileDigest(data)
-			used = fallback
-		}
-	}
+	entry.SemanticDigest = fileDigest(loaded.RawBytes)
 	f.entries = append(f.entries, entry)
-	f.addProvenance(SimulationFamilyAI, entry.Key, 0, used)
+	f.addProvenance(SimulationFamilyAI, entry.Key, 0, loaded.UsedPath)
 }
 
 // installedProductsEntry is the AI-family entry of the products the

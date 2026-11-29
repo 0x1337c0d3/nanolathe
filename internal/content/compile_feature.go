@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"github.com/nanolathe-gg/nanolathe/formats"
+	"github.com/nanolathe-gg/nanolathe/formats/luadata"
 	"github.com/nanolathe-gg/nanolathe/internal/sim/numeric"
 	"github.com/nanolathe-gg/nanolathe/vfs"
 )
@@ -299,6 +300,120 @@ func compileFeatureSection(section *formats.Section, featureName string, prov Pr
 		Unknown:              unknown,
 	}
 
+	hashFeatureDef(fd)
+	return fd
+}
+
+func compileFeatureLuaSection(tbl *luadata.Table, featureName string, prov Provenance, isArray bool) *FeatureDef {
+	description, _ := luaString(tbl, "Description", "")
+	object, _ := luaString(tbl, "object", "")
+	filename, _ := luaString(tbl, "filename", "")
+	seqname, _ := luaString(tbl, "seqname", "")
+	seqnameshad, _ := luaString(tbl, "seqnameshad", "")
+	seqnameburn, _ := luaString(tbl, "seqnameburn", "")
+	seqnameburnshad, _ := luaString(tbl, "seqnameburnshad", "")
+	seqnamedie, _ := luaString(tbl, "seqnamedie", "")
+	seqnamedieshad, _ := luaString(tbl, "seqnamedieshad", "")
+	seqnamereclamate, _ := luaString(tbl, "seqnamereclamate", "")
+	seqnamereclamateshad, _ := luaString(tbl, "seqnamereclamateshad", "")
+	burnweapon, _ := luaString(tbl, "burnweapon", "")
+	description = boundedString(description, 19)
+	object = boundedString(object, 255)
+	filename = boundedString(filename, 255)
+	seqname = boundedString(seqname, 255)
+	seqnameshad = boundedString(seqnameshad, 255)
+	seqnameburn = boundedString(seqnameburn, 255)
+	seqnameburnshad = boundedString(seqnameburnshad, 255)
+	seqnamedie = boundedString(seqnamedie, 255)
+	seqnamedieshad = boundedString(seqnamedieshad, 255)
+	seqnamereclamate = boundedString(seqnamereclamate, 255)
+	seqnamereclamateshad = boundedString(seqnamereclamateshad, 255)
+	burnweapon = boundedString(burnweapon, 255)
+
+	footprintx := int32(int16(luaInt32(tbl, "footprintx", 0)))
+	footprintz := int32(int16(luaInt32(tbl, "footprintz", 0)))
+	height := int32(uint8(luaInt32(tbl, "height", 0)))
+	metal := int32(uint16(luaInt32(tbl, "metal", 0)))
+	energy := int32(uint16(luaInt32(tbl, "energy", 0)))
+	damage := int32(uint16(luaInt32(tbl, "damage", 0)))
+	spreadchance := int32(uint8(luaInt32(tbl, "spreadchance", 0)))
+	reproduce := int32(uint8(luaInt32(tbl, "reproduce", 0)))
+	reproducearea := int32(uint8(luaInt32(tbl, "reproducearea", 0)))
+	animating := luaInt32(tbl, "animating", 0) & 1
+	animtrans := luaInt32(tbl, "animtrans", 0) & 1
+	shadtrans := luaInt32(tbl, "shadtrans", 0) & 1
+
+	sparktimeFloat := luaFloat64(tbl, "sparktime", 0)
+	sparktime := int32(int16(numeric.TruncateFloat64ToLow32(sparktimeFloat * 30)))
+
+	flamable := luaFlag(tbl, "flamable", false)
+	geothermal := luaFlag(tbl, "geothermal", false)
+	blocking := luaFlag(tbl, "blocking", false)
+	reclaimable := luaFlag(tbl, "reclaimable", false)
+	autoreclaimable := luaFlag(tbl, "autoreclaimable", true)
+	indestructible := luaFlag(tbl, "indestructible", false)
+	nodisplayinfo := luaFlag(tbl, "nodisplayinfo", false)
+	nodrawundergray := luaFlag(tbl, "nodrawundergray", false)
+	nodrawundergray = nodrawundergray || forcesNoDrawUnderGray(featureName)
+
+	featuredead, _ := luaString(tbl, "featuredead", "")
+	featurereclamate, _ := luaString(tbl, "featurereclamate", "")
+	featureburnt, _ := luaString(tbl, "featureburnt", "")
+
+	var excludes []string
+	if isArray {
+		excludes = append(excludes, "key", "section")
+	}
+	unknown := luaUnknown(tbl, knownFeatureKeys, excludes...)
+
+	fd := &FeatureDef{
+		DefinitionHeader: DefinitionHeader{
+			CanonicalKey: CanonicalKey(featureName),
+			Provenance:   prov,
+		},
+		Description:          description,
+		FootprintX:           footprintx,
+		FootprintZ:           footprintz,
+		Height:               height,
+		Object:               object,
+		Filename:             filename,
+		SeqName:              seqname,
+		SeqNameShad:          seqnameshad,
+		SeqNameBurn:          seqnameburn,
+		SeqNameBurnShad:      seqnameburnshad,
+		SeqNameDie:           seqnamedie,
+		SeqNameDieShad:       seqnamedieshad,
+		SeqNameReclamate:     seqnamereclamate,
+		SeqNameReclamateShad: seqnamereclamateshad,
+		Metal:                metal,
+		Energy:               energy,
+		Damage:               damage,
+		SpreadChance:         spreadchance,
+		Reproduce:            reproduce,
+		ReproduceArea:        reproducearea,
+		SparkTime:            sparktime,
+		BurnWeapon:           burnweapon,
+		Animating:            animating,
+		AnimTrans:            animtrans,
+		ShadTrans:            shadtrans,
+		Flamable:             flamable,
+		Geothermal:           geothermal,
+		Blocking:             blocking,
+		Reclaimable:          reclaimable,
+		Autoreclaimable:      autoreclaimable,
+		Indestructible:       indestructible,
+		NoDisplayInfo:        nodisplayinfo,
+		NoDrawUnderGray:      nodrawundergray,
+		FeatureDead:          trimTDFSemantic(featuredead),
+		FeatureReclamate:     trimTDFSemantic(featurereclamate),
+		FeatureBurnt:         trimTDFSemantic(featureburnt),
+		Unknown:              unknown,
+	}
+	hashFeatureDef(fd)
+	return fd
+}
+
+func hashFeatureDef(fd *FeatureDef) {
 	// Hash over canonical bytes including defaults, independent of map iteration (I1) [02 §5] C12.
 	var b strings.Builder
 	fmt.Fprintf(&b, "%s|", fd.CanonicalKey)
@@ -321,7 +436,6 @@ func compileFeatureSection(section *formats.Section, featureName string, prov Pr
 		fmt.Fprintf(&b, "%s=%s|", k, fd.Unknown[k])
 	}
 	fd.Hash = HashDefinition([]byte(b.String()))
-	return fd
 }
 
 // LinkFeatureSuccessors resolves featuredead/featurereclamate/featureburnt hops.
@@ -386,6 +500,11 @@ func CompileFeatures(fs vfs.FSOps) (map[string]*FeatureDef, error) {
 			// For the top-level features dir, propagate error.
 			return requiredContentError(fs, dir, "readable feature directory", err)
 		}
+		selected := selectDualEntries(entries, ".tdf")
+		selectedPaths := make(map[string]bool, len(selected))
+		for _, se := range selected {
+			selectedPaths[se.Path] = true
+		}
 		// ReadDir already sorts by Path [vfs.ReadDir], so iteration is stable (I1).
 		for _, e := range entries {
 			if e.IsDir {
@@ -394,13 +513,34 @@ func CompileFeatures(fs vfs.FSOps) (map[string]*FeatureDef, error) {
 				}
 				continue
 			}
-			// Filter by extension — only *.tdf are definitions.
-			if !strings.HasSuffix(asciiFoldContent(e.Path), ".tdf") {
+			if !selectedPaths[e.Path] {
+				continue
+			}
+			prov := ProvenanceFrom(e)
+			if isLuaPath(e.Path) {
+				root, err := evalLuaTable(fs, e.Path, defaultLuaEvalOptions())
+				if err != nil {
+					return err
+				}
+				sections, err := namedLuaSections(fs, root, e.Path, "features")
+				if err != nil {
+					return err
+				}
+				for _, sec := range sections {
+					name := trimTDFSemantic(sec.name)
+					if name == "" {
+						continue
+					}
+					fd := compileFeatureLuaSection(sec.table, name, prov, sec.isArray)
+					key := CanonicalKey(name)
+					if _, exists := result[key]; !exists {
+						result[key] = fd
+					}
+				}
 				continue
 			}
 			// The parser's own byte budget is the admission bound; a smaller
 			// read cap silently dropped otherwise valid feature packs [fmt tdf].
-			prov := ProvenanceFrom(e)
 			data, err := fs.ReadFileLimit(e.Path, int64(formats.DefaultTDFLimits().MaxBytes))
 			if err != nil {
 				return fmt.Errorf("nanolathe: feature definition read: logical path %s, providers searched [%s], expected readable feature definitions: %w", e.Path, prov.ProviderID, portableContentCause(err))

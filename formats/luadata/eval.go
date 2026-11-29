@@ -78,7 +78,8 @@ func Eval(src []byte, logicalPath string, fs vfs.FSOps, limits Limits) (Value, e
 	if err := limits.Validate(); err != nil {
 		return Nil(), WithContext(fs, err, logicalPath)
 	}
-	return evalInternal(src, logicalPath, fs, EvalOptions{Limits: limits})
+	v, _, err := evalInternalWithDeps(src, logicalPath, fs, EvalOptions{Limits: limits})
+	return v, err
 }
 
 // EvalFS reads logicalPath from fs (enforcing limits.MaxBytes) and evaluates it.
@@ -86,26 +87,45 @@ func EvalFS(fs vfs.FSOps, logicalPath string, limits Limits) (Value, error) {
 	if err := limits.Validate(); err != nil {
 		return Nil(), WithContext(fs, err, logicalPath)
 	}
+	return EvalFSWithOptions(fs, logicalPath, EvalOptions{Limits: limits})
+}
+
+// EvalFSWithOptions reads logicalPath from fs (enforcing opts.Limits.MaxBytes)
+// and evaluates it with opts. Zero Limits defaults to DefaultLimits().
+func EvalFSWithOptions(fs vfs.FSOps, logicalPath string, opts EvalOptions) (Value, error) {
+	v, _, err := EvalFSWithDeps(fs, logicalPath, opts)
+	return v, err
+}
+
+// EvalFSWithDeps reads logicalPath from fs and evaluates it with opts, also
+// returning the logical paths of all `require`d sub-modules in deterministic
+// evaluation order.
+func EvalFSWithDeps(fs vfs.FSOps, logicalPath string, opts EvalOptions) (Value, []string, error) {
+	if opts.Limits == (Limits{}) {
+		opts.Limits = DefaultLimits()
+	} else if err := opts.Limits.Validate(); err != nil {
+		return Nil(), nil, WithContext(fs, err, logicalPath)
+	}
 	if fs == nil {
-		return Nil(), &Error{
+		return Nil(), nil, &Error{
 			Kind:        ErrIO,
 			LogicalPath: logicalPath,
 			Msg:         "nil VFS provided to EvalFS",
 		}
 	}
-	src, err := fs.ReadFileLimit(logicalPath, int64(limits.MaxBytes))
+	src, err := fs.ReadFileLimit(logicalPath, int64(opts.Limits.MaxBytes))
 	if err != nil {
 		if errors.Is(err, vfs.ErrTooLarge) {
-			return Nil(), WithContext(fs, &Error{
+			return Nil(), nil, WithContext(fs, &Error{
 				Kind:        ErrLimit,
 				LogicalPath: logicalPath,
-				Msg:         fmt.Sprintf("file exceeds MaxBytes limit (%d)", limits.MaxBytes),
+				Msg:         fmt.Sprintf("file exceeds MaxBytes limit (%d)", opts.Limits.MaxBytes),
 				Cause:       err,
 			}, logicalPath)
 		}
-		return Nil(), WithContext(fs, err, logicalPath)
+		return Nil(), nil, WithContext(fs, err, logicalPath)
 	}
-	return evalInternal(src, logicalPath, fs, EvalOptions{Limits: limits})
+	return evalInternalWithDeps(src, logicalPath, fs, opts)
 }
 
 // EvalWithOptions evaluates a Lua data chunk with custom options (including
@@ -116,12 +136,13 @@ func EvalWithOptions(src []byte, logicalPath string, fs vfs.FSOps, opts EvalOpti
 	} else if err := opts.Limits.Validate(); err != nil {
 		return Nil(), WithContext(fs, err, logicalPath)
 	}
-	return evalInternal(src, logicalPath, fs, opts)
+	v, _, err := evalInternalWithDeps(src, logicalPath, fs, opts)
+	return v, err
 }
 
-func evalInternal(src []byte, logicalPath string, fs vfs.FSOps, opts EvalOptions) (Value, error) {
+func evalInternalWithDeps(src []byte, logicalPath string, fs vfs.FSOps, opts EvalOptions) (Value, []string, error) {
 	if len(src) > opts.Limits.MaxBytes {
-		return Nil(), WithContext(fs, &Error{
+		return Nil(), nil, WithContext(fs, &Error{
 			Kind:        ErrLimit,
 			LogicalPath: logicalPath,
 			Msg:         fmt.Sprintf("source size %d exceeds MaxBytes limit %d", len(src), opts.Limits.MaxBytes),
@@ -130,7 +151,7 @@ func evalInternal(src []byte, logicalPath string, fs vfs.FSOps, opts EvalOptions
 
 	b, err := parseChunk(src, logicalPath, opts.Limits.MaxCallDepth)
 	if err != nil {
-		return Nil(), WithContext(fs, err, logicalPath)
+		return Nil(), nil, WithContext(fs, err, logicalPath)
 	}
 
 	st := &evalState{
@@ -146,7 +167,7 @@ func evalInternal(src []byte, logicalPath string, fs vfs.FSOps, opts EvalOptions
 	if opts.Globals != nil {
 		for _, e := range opts.Globals.Entries() {
 			if err := st.globals.SetAt(e.Key, e.Value, e.Line, e.Column); err != nil {
-				return Nil(), WithContext(fs, err, logicalPath)
+				return Nil(), nil, WithContext(fs, err, logicalPath)
 			}
 		}
 	}
@@ -160,13 +181,14 @@ func evalInternal(src []byte, logicalPath string, fs vfs.FSOps, opts EvalOptions
 		src:    src,
 	}
 	rets, err := st.callLuaFunc(chunkFn, nil, 0, 0)
+	deps := st.loaded.StringKeys()
 	if err != nil {
-		return Nil(), WithContext(fs, err, logicalPath)
+		return Nil(), deps, WithContext(fs, err, logicalPath)
 	}
 	if len(rets) == 0 {
-		return Nil(), nil
+		return Nil(), deps, nil
 	}
-	return rets[0], nil
+	return rets[0], deps, nil
 }
 
 func (st *evalState) runtimeErr(line, col int, msg string) error {

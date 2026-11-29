@@ -10,6 +10,7 @@ import (
 
 	"github.com/nanolathe-gg/nanolathe/internal/content"
 	"github.com/nanolathe-gg/nanolathe/internal/maplibrary"
+	"github.com/nanolathe-gg/nanolathe/internal/modlibrary"
 	"github.com/nanolathe-gg/nanolathe/internal/session"
 	"github.com/nanolathe-gg/nanolathe/vfs"
 )
@@ -260,4 +261,83 @@ func equalStrings(a, b []string) bool {
 		}
 	}
 	return true
+}
+
+func TestRoomContentHandlesLuaAndBOSInModsAndDetectsBaseLoose(t *testing.T) {
+	t.Setenv("XDG_DATA_HOME", t.TempDir())
+	root := roomTestBase(t)
+	if looseSimulationFiles([]string{root}) != true {
+		t.Fatal("expected loose.fbi in base root to trigger looseSimulationFiles")
+	}
+	// Replace loose.fbi with a loose .lua / .bos / factions file in base root.
+	if err := os.Remove(filepath.Join(root, "units", "loose.fbi")); err != nil {
+		t.Fatal(err)
+	}
+	for _, rel := range []string{"units/loose.lua", "scripts/loose.bos", "factions/x/sidedata.lua"} {
+		full := filepath.Join(root, filepath.FromSlash(rel))
+		if err := os.MkdirAll(filepath.Dir(full), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(full, []byte("loose"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if !looseSimulationFiles([]string{root}) {
+		t.Fatal("expected loose .lua/.bos/factions in base root to trigger looseSimulationFiles")
+	}
+
+	// Build a minimal valid base archive + a mounted Lua+BOS mod directory.
+	baseRoot := t.TempDir()
+	writeRoomArchive(t, baseRoot, "totala1.hpi",
+		vfs.ArchiveFile{Path: "maps/Test Map.ota", Data: []byte("[GlobalHeader]{}")},
+		vfs.ArchiveFile{Path: "maps/Test Map.tnt", Data: []byte("")},
+	)
+	modDir := t.TempDir()
+	for rel, body := range map[string]string{
+		"gamedata/sidedata.lua": `return { sides = { { name = "ARM", nameprefix = "ARM", commander = "ARMCOM", font = "console", LOGO = {x1=0,y1=0,x2=1,y2=1}, ENERGYBAR = {x1=0,y1=0,x2=1,y2=1}, ENERGYNUM = {x1=0,y1=0,x2=1,y2=1}, ENERGYMAX = {x1=0,y1=0,x2=1,y2=1}, ENERGY0 = {x1=0,y1=0,x2=1,y2=1}, METALBAR = {x1=0,y1=0,x2=1,y2=1}, METALNUM = {x1=0,y1=0,x2=1,y2=1}, METALMAX = {x1=0,y1=0,x2=1,y2=1}, METAL0 = {x1=0,y1=0,x2=1,y2=1}, TOTALUNITS = {x1=0,y1=0,x2=1,y2=1}, TOTALTIME = {x1=0,y1=0,x2=1,y2=1}, ENERGYPRODUCED = {x1=0,y1=0,x2=1,y2=1}, ENERGYCONSUMED = {x1=0,y1=0,x2=1,y2=1}, METALPRODUCED = {x1=0,y1=0,x2=1,y2=1}, METALCONSUMED = {x1=0,y1=0,x2=1,y2=1}, LOGO2 = {x1=0,y1=0,x2=1,y2=1}, UNITNAME = {x1=0,y1=0,x2=1,y2=1}, DAMAGEBAR = {x1=0,y1=0,x2=1,y2=1}, UNITMETALMAKE = {x1=0,y1=0,x2=1,y2=1}, UNITMETALUSE = {x1=0,y1=0,x2=1,y2=1}, UNITENERGYMAKE = {x1=0,y1=0,x2=1,y2=1}, UNITENERGYUSE = {x1=0,y1=0,x2=1,y2=1}, MISSIONTEXT = {x1=0,y1=0,x2=1,y2=1}, UNITNAME2 = {x1=0,y1=0,x2=1,y2=1}, DAMAGEBAR2 = {x1=0,y1=0,x2=1,y2=1}, NAME = {x1=0,y1=0,x2=1,y2=1}, DESCRIPTION = {x1=0,y1=0,x2=1,y2=1}, RELOAD1 = {x1=0,y1=0,x2=1,y2=1}, RELOAD2 = {x1=0,y1=0,x2=1,y2=1}, RELOAD3 = {x1=0,y1=0,x2=1,y2=1} } } }`,
+		"gamedata/moveinfo.lua": `return { classes = { { name = "KBOT2", footprintx = 2, footprintz = 2 } } }`,
+		"gamedata/sound.lua":    `return { categories = { ARM_COM = { select1 = "sel" } } }`,
+		"units/armcom.lua":      `return unit { unitname = "ARMCOM", side = "ARM", objectname = "ARMCOM", movementclass = "KBOT2", bmcode = 1 }`,
+		"scripts/armcom.bos":    `piece base; Create() { return (0); }`,
+		"features/f.lua":        `return { ROCK = { metal = 1 } }`,
+		"weapons/w.lua":         `return { NOWEAPON = { id = 0 } }`,
+		"ai/default.lua":        `return { any = { weights = { ARMCOM = 0.5 } } }`,
+	} {
+		full := filepath.Join(modDir, filepath.FromSlash(rel))
+		if err := os.MkdirAll(filepath.Dir(full), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(full, []byte(body), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	cs := roomTestInstall(t, baseRoot)
+	cs.mod = &modlibrary.Mod{Metadata: modlibrary.Metadata{ID: "lua-mod"}, Dir: modDir}
+	archives, err := baseArchives(cs)
+	if err != nil {
+		t.Fatal(err)
+	}
+	entries, err := onlineRoomContent(cs, archives, nil, "Test Map")
+	if err != nil {
+		t.Fatal(err)
+	}
+	plan := resolveRoomContent(cs, archives, nil, nil, entries)
+	if len(plan.missing) != 0 {
+		t.Fatalf("missing entries: %+v", plan.missing)
+	}
+	mounted, view, err := roomContentFS(cs, plan)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer mounted.Close()
+	if _, err := view.Stat("units/armcom.lua"); err != nil {
+		t.Fatalf("mod units/armcom.lua missing from roomContentFS: %v", err)
+	}
+	if _, err := view.Stat("scripts/armcom.bos"); err != nil {
+		t.Fatalf("mod scripts/armcom.bos missing from roomContentFS: %v", err)
+	}
+	// Verify roomCatalog also compiles the Lua+BOS mod cleanly (including 3DO absence note vs full compile).
+	if cat, err := content.CompileUnits(view); err != nil || cat["armcom"] == nil {
+		t.Fatalf("CompileUnits on mod roomContentFS: cat=%v err=%v", cat, err)
+	}
 }

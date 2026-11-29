@@ -5,10 +5,10 @@ package content
 import (
 	"errors"
 	"fmt"
-	"path"
 	"sort"
 
 	"github.com/nanolathe-gg/nanolathe/formats"
+	"github.com/nanolathe-gg/nanolathe/formats/luadata"
 	"github.com/nanolathe-gg/nanolathe/vfs"
 )
 
@@ -65,12 +65,91 @@ func CompileDownloadMenus(fs vfs.FSOps, units map[string]*UnitDef) ([]DownloadMe
 		}
 		return nil, fmt.Errorf("content: download: %w", err)
 	}
-	placements := make([]DownloadMenuPlacement, 0, len(entries))
-	fileOrder := 0
-	for _, entry := range entries {
-		if entry.IsDir || asciiFoldContent(path.Ext(entry.Path)) != ".tdf" {
+	selected := selectDualEntries(entries, ".tdf")
+	placements := make([]DownloadMenuPlacement, 0, len(selected))
+	addPlacement := func(builderName, productName string, menuByte, buttonByte uint8, prov Provenance, fileOrder, itemOrder int) {
+		builderName = boundedString(trimTDFSemantic(builderName), 31)
+		productName = boundedString(trimTDFSemantic(productName), 31)
+		builder := units[CanonicalKey(builderName)]
+		product := units[CanonicalKey(productName)]
+		if builder != nil {
+			builderName = builder.UnitName
+		}
+		if product != nil {
+			productName = product.UnitName
+		}
+		placements = append(placements, DownloadMenuPlacement{
+			Builder:         builderName,
+			Menu:            menuByte,
+			Button:          buttonByte,
+			Product:         productName,
+			BuilderResolved: builder != nil,
+			ProductResolved: product != nil,
+			Provenance:      prov,
+			FileOrder:       fileOrder,
+			ItemOrder:       itemOrder,
+		})
+	}
+	for fileOrder, entry := range selected {
+		prov := ProvenanceFrom(entry)
+		if isLuaPath(entry.Path) {
+			root, err := evalLuaTable(fs, entry.Path, defaultLuaEvalOptions())
+			if err != nil {
+				return nil, err
+			}
+			menusTbl := root
+			if mEntry, ok := lookupLuaField(root, "menus"); ok {
+				if mEntry.Value.IsNil() {
+					menusTbl = nil
+				} else {
+					tbl, isTbl := mEntry.Value.AsTable()
+					if !isTbl {
+						return nil, luadata.WithContext(fs, &luadata.Error{
+							Kind:        luadata.ErrType,
+							LogicalPath: entry.Path,
+							Line:        mEntry.Line,
+							Column:      mEntry.Column,
+							Msg:         fmt.Sprintf("field %q must be a table, got %s", "menus", mEntry.Value.Kind()),
+						}, entry.Path)
+					}
+					menusTbl = tbl
+				}
+			} else if root.Len() == 0 {
+				menusTbl = nil
+			}
+			if menusTbl != nil {
+				for itemOrder, e := range menusTbl.IPairs() {
+					itemTbl, isTbl := e.Value.AsTable()
+					if !isTbl {
+						return nil, luadata.WithContext(fs, &luadata.Error{
+							Kind:        luadata.ErrType,
+							LogicalPath: entry.Path,
+							Line:        e.Line,
+							Column:      e.Column,
+							Msg:         fmt.Sprintf("download menu entry must be a table, got %s", e.Value.Kind()),
+						}, entry.Path)
+					}
+					builderName, ok := luaString(itemTbl, "builder", "")
+					if !ok {
+						builderName, _ = luaString(itemTbl, "unitmenu", "")
+					}
+					productName, ok := luaString(itemTbl, "unit", "")
+					if !ok {
+						productName, _ = luaString(itemTbl, "unitname", "")
+					}
+					var menuByte uint8
+					if _, hasMenu := lookupLuaField(itemTbl, "menu"); hasMenu {
+						menuByte = uint8(luaInt32(itemTbl, "menu", 0))
+					} else if _, hasPage := lookupLuaField(itemTbl, "page"); hasPage {
+						menuByte = uint8(luaInt32(itemTbl, "page", 0) + 1)
+					}
+					buttonByte := uint8(luaInt32(itemTbl, "button", 0))
+					addPlacement(builderName, productName, menuByte, buttonByte, prov, fileOrder, itemOrder)
+				}
+			}
 			continue
 		}
+
 		data, readErr := fs.ReadFileLimit(entry.Path, 1<<20)
 		if readErr != nil {
 			return nil, fmt.Errorf("content: %s: %w", entry.Path, readErr)
@@ -79,33 +158,13 @@ func CompileDownloadMenus(fs vfs.FSOps, units map[string]*UnitDef) ([]DownloadMe
 		if parseErr != nil {
 			return nil, formats.WithTDFContext(fs, parseErr, entry.Path)
 		}
-		prov := ProvenanceFrom(entry)
 		for itemOrder, section := range doc.Root.Sections() {
 			builderName, _ := section.StringValue("UNITMENU", "")
 			productName, _ := section.StringValue("UNITNAME", "")
-			builderName = boundedString(trimTDFSemantic(builderName), 31)
-			productName = boundedString(trimTDFSemantic(productName), 31)
-			builder := units[CanonicalKey(builderName)]
-			product := units[CanonicalKey(productName)]
-			if builder != nil {
-				builderName = builder.UnitName
-			}
-			if product != nil {
-				productName = product.UnitName
-			}
-			placements = append(placements, DownloadMenuPlacement{
-				Builder:         builderName,
-				Menu:            uint8(section.IntValue("MENU", 0)),
-				Button:          uint8(section.IntValue("BUTTON", 0)),
-				Product:         productName,
-				BuilderResolved: builder != nil,
-				ProductResolved: product != nil,
-				Provenance:      prov,
-				FileOrder:       fileOrder,
-				ItemOrder:       itemOrder,
-			})
+			menuByte := uint8(section.IntValue("MENU", 0))
+			buttonByte := uint8(section.IntValue("BUTTON", 0))
+			addPlacement(builderName, productName, menuByte, buttonByte, prov, fileOrder, itemOrder)
 		}
-		fileOrder++
 	}
 	return placements, nil
 }

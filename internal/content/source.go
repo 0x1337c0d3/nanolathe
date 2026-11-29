@@ -28,37 +28,6 @@ func isArchiveProvider(p vfs.Provenance) bool {
 	return strings.EqualFold(p.ProviderType, "hpi")
 }
 
-// discoverArchiveContent enumerates archive-backed winning entries only. A
-// loose winner is never replaced with a shadowed archive entry [02 R-CAT-01 §1].
-func discoverArchiveContent(fs vfs.FSOps, directory, suffix string) ([]archiveContentFile, error) {
-	return discoverEntries(fs, directory, suffix, true)
-}
-
-// discoverUnitContent preserves every winning FBI so CompileUnits can parse a
-// loose winner before applying its silent compatibility drop [02 R-CAT-01 §4].
-func discoverUnitContent(fs vfs.FSOps) ([]archiveContentFile, error) {
-	return discoverEntries(fs, "units", ".fbi", false)
-}
-
-func discoverEntries(fs vfs.FSOps, directory, suffix string, archiveOnly bool) ([]archiveContentFile, error) {
-	entries, err := fs.ReadDir(directory)
-	if err != nil {
-		return nil, err
-	}
-	result := make([]archiveContentFile, 0, len(entries))
-	for _, entry := range entries {
-		if entry.IsDir || !strings.HasSuffix(asciiFoldContent(entry.Path), suffix) {
-			continue
-		}
-		archive := isArchiveProvider(entry.Source)
-		if archiveOnly && !archive {
-			continue
-		}
-		result = append(result, archiveContentFile{info: entry, archive: archive})
-	}
-	return result, nil
-}
-
 func readContentEntry(fs vfs.FSOps, entry archiveContentFile) ([]byte, error) {
 	data, err := fs.ReadFileLimit(entry.info.Path, 1<<20)
 	if err != nil {
