@@ -638,7 +638,7 @@ func (st *ppState) tokenizeLine(text, file, provider string, line int, rawLine s
 			i = j
 			continue
 		}
-		if isDigit(ch) {
+		if isDigit(ch) || (ch == '.' && i+1 < n && isDigit(text[i+1])) {
 			j := i
 			if ch == '0' && j+1 < n && (text[j+1] == 'x' || text[j+1] == 'X') {
 				j += 2

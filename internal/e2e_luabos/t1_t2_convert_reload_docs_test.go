@@ -219,10 +219,10 @@ func TestConvertCLIF19_Tier2_Boundary(t *testing.T) {
 		if err := os.WriteFile(unitPath, []byte(mutated), 0o644); err != nil {
 			t.Fatal(err)
 		}
-		// Use --only mod-manifest --verify so --out's mutated units/armflash.lua is preserved and verified against legacyRoot.
-		out, err := exec.Command(bin, "--root", legacyRoot, "--out", outDir, "--only", "mod-manifest", "--verify").CombinedOutput()
+		// Verify existing --out without re-exporting so mutated units/armflash.lua is preserved and checked against legacyRoot.
+		out, err := exec.Command(bin, "--root", legacyRoot, "--out", outDir, "--verify-only").CombinedOutput()
 		if err == nil {
-			t.Fatalf("expected --verify to fail after mutating units/armflash.lua, output:\n%s", string(out))
+			t.Fatalf("expected --verify-only to fail after mutating units/armflash.lua, output:\n%s", string(out))
 		}
 	})
 
@@ -236,10 +236,10 @@ func TestConvertCLIF19_Tier2_Boundary(t *testing.T) {
 		if err := os.WriteFile(bosPath, []byte("piece base, turret, extra;\nCreate() { return (42); }\n"), 0o644); err != nil {
 			t.Fatal(err)
 		}
-		// Use --only mod-manifest --verify so --out's mutated scripts/armflash.bos is preserved and verified against legacyRoot.
-		out, err := exec.Command(bin, "--root", legacyRoot, "--out", outDir, "--only", "mod-manifest", "--verify").CombinedOutput()
+		// Verify existing --out without re-exporting so mutated scripts/armflash.bos is preserved and checked against legacyRoot.
+		out, err := exec.Command(bin, "--root", legacyRoot, "--out", outDir, "--verify-only").CombinedOutput()
 		if err == nil {
-			t.Fatalf("expected --verify to fail after mutating scripts/armflash.bos, output:\n%s", string(out))
+			t.Fatalf("expected --verify-only to fail after mutating scripts/armflash.bos, output:\n%s", string(out))
 		}
 	})
 

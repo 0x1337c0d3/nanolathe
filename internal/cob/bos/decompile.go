@@ -242,6 +242,10 @@ func decompileFunction(
 	bodyInstrs := instrs[allocCount:]
 
 	// Analyze local references.
+	const maxDecompileSlots = 4096
+	if allocCount > maxDecompileSlots {
+		return "", fmt.Errorf("local variable allocation count %d exceeds supported limit %d", allocCount, maxDecompileSlots)
+	}
 	maxLocalRef := -1
 	written := make([]bool, 64)
 	readBeforeWrite := make([]bool, 64)
@@ -253,17 +257,23 @@ func decompileFunction(
 	}
 	for _, ins := range bodyInstrs {
 		if (ins.op == 0x10021000 && ins.mode == 2) || (ins.op == 0x10023000 && ins.mode == 2) {
+			if int32(ins.op1) < 0 || ins.op1 >= maxDecompileSlots {
+				return "", fmt.Errorf("local variable slot %d out of supported bounds [0, %d)", int32(ins.op1), maxDecompileSlots)
+			}
 			slot := int(ins.op1)
-			if slot >= 0 {
-				if slot > maxLocalRef {
-					maxLocalRef = slot
-				}
-				ensureCap(slot)
-				if ins.op == 0x10021000 && !written[slot] {
-					readBeforeWrite[slot] = true
-				} else if ins.op == 0x10023000 {
-					written[slot] = true
-				}
+			if slot > maxLocalRef {
+				maxLocalRef = slot
+			}
+			ensureCap(slot)
+			if ins.op == 0x10021000 && !written[slot] {
+				readBeforeWrite[slot] = true
+			} else if ins.op == 0x10023000 {
+				written[slot] = true
+			}
+		}
+		if ins.op == 0x10061000 || ins.op == 0x10062000 {
+			if int32(ins.op2) < 0 || ins.op2 >= maxDecompileSlots {
+				return "", fmt.Errorf("call argument count %d out of supported bounds [0, %d)", int32(ins.op2), maxDecompileSlots)
 			}
 		}
 	}
@@ -1107,9 +1117,17 @@ func renderStmts(b *strings.Builder, stmts []astStmt, indent int, ctx *renderCtx
 		case astAssign:
 			b.WriteString(pad)
 			if s.isLocal {
-				b.WriteString(ctx.localNames[s.slot])
+				if s.slot >= 0 && s.slot < len(ctx.localNames) {
+					b.WriteString(ctx.localNames[s.slot])
+				} else {
+					fmt.Fprintf(b, "local_%d", s.slot)
+				}
 			} else {
-				b.WriteString(ctx.staticNames[s.slot])
+				if s.slot >= 0 && s.slot < len(ctx.staticNames) {
+					b.WriteString(ctx.staticNames[s.slot])
+				} else {
+					fmt.Fprintf(b, "static_%d", s.slot)
+				}
 			}
 			b.WriteString(" = ")
 			b.WriteString(formatExpr(s.val, 0, ctx))

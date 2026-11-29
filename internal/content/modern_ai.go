@@ -2722,6 +2722,9 @@ func decodeUnitOverrides(t *luadata.Table, dst *[]ModernAIUnitOverride) error {
 			return &luadata.Error{Kind: luadata.ErrType, Line: e.Line, Column: e.Column, Msg: "unit_overrides keys must be non-empty unit name strings"}
 		}
 		key := CanonicalKey(rawKey)
+		if key == "" {
+			return &luadata.Error{Kind: luadata.ErrType, Line: e.Line, Column: e.Column, Msg: "unit_overrides keys must be non-empty unit name strings"}
+		}
 		sub, ok := e.Value.AsTable()
 		if !ok {
 			return &luadata.Error{Kind: luadata.ErrType, Line: e.Line, Column: e.Column, Msg: fmt.Sprintf("unit_overrides[%q]: expected table", rawKey)}
@@ -3105,6 +3108,27 @@ func (c *ModernAIConfig) Validate() error {
 		kv := &c.Survival.Defaults[i]
 		if err := validateModernAIParamPair(c, kv.Key, kv.Value, seenStyles, seenArch); err != nil {
 			return fmt.Errorf("nanolathe: modern_ai survival.defaults[%q]=%q: %w", kv.Key, kv.Value, err)
+		}
+	}
+	seenUnitOverrides := make(map[string]struct{}, len(c.UnitOverrides))
+	for i := range c.UnitOverrides {
+		ov := &c.UnitOverrides[i]
+		if strings.TrimSpace(ov.Key) == "" {
+			return fmt.Errorf("nanolathe: modern_ai unit_overrides[%d] key must not be empty", i)
+		}
+		ck := CanonicalKey(ov.Key)
+		if ck == "" {
+			return fmt.Errorf("nanolathe: modern_ai unit_overrides[%d] key %q canonicalizes to empty", i, ov.Key)
+		}
+		if _, dup := seenUnitOverrides[ck]; dup {
+			return fmt.Errorf("nanolathe: modern_ai unit_overrides duplicate key %q", ov.Key)
+		}
+		seenUnitOverrides[ck] = struct{}{}
+		if ov.WeightPermille < 0 || ov.WeightPermille > 100000 {
+			return fmt.Errorf("nanolathe: modern_ai unit_overrides[%q].weight_permille %d out of range [0, 100000]", ov.Key, ov.WeightPermille)
+		}
+		if ov.DPSPermille < 0 || ov.DPSPermille > 100000 {
+			return fmt.Errorf("nanolathe: modern_ai unit_overrides[%q].dps_permille %d out of range [0, 100000]", ov.Key, ov.DPSPermille)
 		}
 	}
 	return nil

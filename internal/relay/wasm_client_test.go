@@ -66,8 +66,19 @@ func TestWasmClientPlaysHostedMatch(t *testing.T) {
 	runner := filepath.Join(strings.TrimSpace(string(goroot)), "lib", "wasm", "go_js_wasm_exec")
 	run := exec.CommandContext(ctx, runner, wasm, "-test.run=^TestWasmSeats$", "-test.count=1", "-test.v")
 	// Go's wasm port has one thread; a host GOMAXPROCS budget would stop it.
-	run.Env = append(os.Environ(), "GOMAXPROCS=1", "NANOLATHE_WASM_RELAY_URL=ws://"+s.Addr()+"/relay",
-		"NANOLATHE_WASM_BARE_URL=ws://"+bare+"/relay")
+	// Also keep the child environment minimal so large host variables never
+	// exceed wasm_exec.js's 8 KiB wasmMinDataAddr argv+env limit.
+	runEnv := []string{
+		"GOMAXPROCS=1",
+		"NANOLATHE_WASM_RELAY_URL=ws://" + s.Addr() + "/relay",
+		"NANOLATHE_WASM_BARE_URL=ws://" + bare + "/relay",
+	}
+	for _, key := range []string{"PATH", "HOME", "TMPDIR"} {
+		if v := os.Getenv(key); v != "" {
+			runEnv = append(runEnv, key+"="+v)
+		}
+	}
+	run.Env = runEnv
 	var output bytes.Buffer
 	run.Stdout, run.Stderr = &output, &output
 	if err := run.Start(); err != nil {

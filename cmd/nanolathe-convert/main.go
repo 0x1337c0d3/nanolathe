@@ -33,6 +33,7 @@ func runCLI(args []string) int {
 	outDir := fsFlags.String("out", "", "output directory for exported Lua and BOS files (required)")
 	only := fsFlags.String("only", "", "optional comma-separated selective export selectors")
 	verify := fsFlags.Bool("verify", false, "verify 10-type parity between source VFS and exported overlay")
+	verifyOnly := fsFlags.Bool("verify-only", false, "verify 10-type parity of an existing --out directory without re-exporting")
 	var mods stringList
 	fsFlags.Var(&mods, "mod", "optional mod archive or directory mounted above --root (repeatable)")
 	modConfig := fsFlags.String("mod-config", "", "optional Schema 2 nanolathe-mod.json for source layout/limits")
@@ -77,6 +78,15 @@ func runCLI(args []string) int {
 
 	srcView := layout.Apply(srcFS)
 	providers := srcFS.ProviderIDs()
+
+	if *verifyOnly {
+		if err := runVerify(srcView, *outDir, limits, *lang, sel, nil); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			return 1
+		}
+		fmt.Printf("nanolathe-convert: verified 10-type parity for %s\n", *outDir)
+		return 0
+	}
 
 	rep, err := runExport(srcView, providers, exportOptions{
 		OutDir:     *outDir,

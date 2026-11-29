@@ -2,13 +2,17 @@ package modlibrary
 
 import (
 	"fmt"
+	"strings"
 
+	"github.com/nanolathe-gg/nanolathe/formats/luadata"
 	"github.com/nanolathe-gg/nanolathe/internal/content"
 	"github.com/nanolathe-gg/nanolathe/vfs"
 )
 
 type requiredProduct struct {
 	logical    string
+	luaPath    string
+	tdfPath    string
 	candidates []string
 }
 
@@ -17,8 +21,139 @@ type requiredProduct struct {
 // owns it: MOVEINFO (.lua or .tdf) and SIDEDATA (.lua or .tdf) are the hard
 // requirements, and GAMEDATA.TDF is not one (docs/SPEC_CONFLICTS.md SC2).
 var requiredProducts = [...]requiredProduct{
-	{logical: "gamedata/moveinfo.lua or gamedata/moveinfo.tdf", candidates: []string{"gamedata/moveinfo.lua", "gamedata/moveinfo.tdf"}},
-	{logical: "gamedata/sidedata.lua or gamedata/sidedata.tdf", candidates: []string{"gamedata/sidedata.lua", "gamedata/sidedata.tdf"}},
+	{
+		logical:    "gamedata/moveinfo.lua or gamedata/moveinfo.tdf",
+		luaPath:    "gamedata/moveinfo.lua",
+		tdfPath:    "gamedata/moveinfo.tdf",
+		candidates: []string{"gamedata/moveinfo.lua", "gamedata/moveinfo.tdf"},
+	},
+	{
+		logical:    "gamedata/sidedata.lua or gamedata/sidedata.tdf",
+		luaPath:    "gamedata/sidedata.lua",
+		tdfPath:    "gamedata/sidedata.tdf",
+		candidates: []string{"gamedata/sidedata.lua", "gamedata/sidedata.tdf"},
+	},
+}
+
+func mountPrecedence(a, b vfs.Provenance) int {
+	if a.Priority != b.Priority {
+		if a.Priority > b.Priority {
+			return 1
+		}
+		return -1
+	}
+	if a.MountOrder != b.MountOrder {
+		if a.MountOrder > b.MountOrder {
+			return 1
+		}
+		return -1
+	}
+	return 0
+}
+
+func winningRequiredIsLua(view vfs.FSOps, req requiredProduct) (isLua bool, found bool) {
+	luaInfo, luaErr := view.Stat(req.luaPath)
+	luaOK := luaErr == nil && !luaInfo.IsDir
+	tdfInfo, tdfErr := view.Stat(req.tdfPath)
+	tdfOK := tdfErr == nil && !tdfInfo.IsDir
+	switch {
+	case !luaOK && !tdfOK:
+		return false, false
+	case luaOK && !tdfOK:
+		return true, true
+	case !luaOK && tdfOK:
+		return false, true
+	}
+	return mountPrecedence(luaInfo.Source, tdfInfo.Source) >= 0, true
+}
+
+func validateSideDataLua(view vfs.FSOps, logicalPath string) error {
+	val, err := luadata.EvalFSWithOptions(view, logicalPath, luadata.EvalOptions{Limits: luadata.DefaultLimits()})
+	if err != nil {
+		return luadata.WithContext(view, err, logicalPath)
+	}
+	root, ok := val.AsTable()
+	if !ok {
+		return luadata.WithContext(view, &luadata.Error{
+			Kind:        luadata.ErrType,
+			LogicalPath: logicalPath,
+			Msg:         fmt.Sprintf("expected top-level table, got %s", val.Kind()),
+		}, logicalPath)
+	}
+	lookupFold := func(tbl *luadata.Table, key string) (luadata.Entry, bool) {
+		for _, e := range tbl.Entries() {
+			if e.Key.Kind() == luadata.KindString && strings.EqualFold(e.Key.String(), key) {
+				return e, true
+			}
+		}
+		return luadata.Entry{}, false
+	}
+	checkSideEntry := func(sideTbl *luadata.Table, label string) error {
+		if ae, hasAnchors := lookupFold(sideTbl, "anchors"); hasAnchors && !ae.Value.IsNil() {
+			if _, isTbl := ae.Value.AsTable(); !isTbl {
+				return luadata.WithContext(view, luadata.WithTableSource(&luadata.Error{
+					Kind:        luadata.ErrType,
+					LogicalPath: logicalPath,
+					Line:        ae.Line,
+					Column:      ae.Column,
+					Msg:         fmt.Sprintf("%s anchors must be a table, got %s", label, ae.Value.Kind()),
+				}, sideTbl), logicalPath)
+			}
+		}
+		return nil
+	}
+	if entry, ok := lookupFold(root, "sides"); ok {
+		if entry.Value.IsNil() {
+			return nil
+		}
+		sidesTbl, isTbl := entry.Value.AsTable()
+		if !isTbl {
+			return luadata.WithContext(view, luadata.WithTableSource(&luadata.Error{
+				Kind:        luadata.ErrType,
+				LogicalPath: logicalPath,
+				Line:        entry.Line,
+				Column:      entry.Column,
+				Msg:         fmt.Sprintf("field %q must be a table, got %s", "sides", entry.Value.Kind()),
+			}, root), logicalPath)
+		}
+		for _, e := range sidesTbl.IPairs() {
+			sideTbl, isTbl := e.Value.AsTable()
+			if !isTbl {
+				return luadata.WithContext(view, luadata.WithTableSource(&luadata.Error{
+					Kind:        luadata.ErrType,
+					LogicalPath: logicalPath,
+					Line:        e.Line,
+					Column:      e.Column,
+					Msg:         fmt.Sprintf("side entry must be a table, got %s", e.Value.Kind()),
+				}, sidesTbl), logicalPath)
+			}
+			if err := checkSideEntry(sideTbl, fmt.Sprintf("sides[%s]", e.Key.String())); err != nil {
+				return err
+			}
+		}
+		return nil
+	}
+	for i := 0; ; i++ {
+		key := fmt.Sprintf("SIDE%d", i)
+		e, ok := lookupFold(root, key)
+		if !ok || e.Value.IsNil() {
+			break
+		}
+		sideTbl, isTbl := e.Value.AsTable()
+		if !isTbl {
+			return luadata.WithContext(view, luadata.WithTableSource(&luadata.Error{
+				Kind:        luadata.ErrType,
+				LogicalPath: logicalPath,
+				Line:        e.Line,
+				Column:      e.Column,
+				Msg:         fmt.Sprintf("%s must be a table, got %s", key, e.Value.Kind()),
+			}, root), logicalPath)
+		}
+		if err := checkSideEntry(sideTbl, key); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // WithConfig returns the mod with file's config in place of its own: the
@@ -64,15 +199,33 @@ func ContentValidator(baseRoots []string) func(stagedRoot string, meta Metadata)
 		}
 		view := profile.Layout().Apply(fileSystem)
 		for _, required := range requiredProducts {
-			found := false
-			for _, candidate := range required.candidates {
-				if info, err := view.Stat(candidate); err == nil && !info.IsDir {
-					found = true
-					break
-				}
-			}
+			isLua, found := winningRequiredIsLua(view, required)
 			if !found {
 				return diagnostic(fmt.Sprintf("mod %s@%s would not start: required content is missing", meta.ID, meta.Version), required.logical, fileSystem.ProviderIDs(), "a mounted archive or loose file supplying it")
+			}
+			if isLua {
+				switch required.luaPath {
+				case "gamedata/moveinfo.lua":
+					if _, err := content.CompileMovement(view); err != nil {
+						return &diagError{
+							what:      fmt.Sprintf("mod %s@%s would not start: %s does not load: %v", meta.ID, meta.Version, required.luaPath, err),
+							logical:   required.luaPath,
+							providers: fileSystem.ProviderIDs(),
+							expected:  "a valid Lua movement class definition",
+							wrapped:   err,
+						}
+					}
+				case "gamedata/sidedata.lua":
+					if err := validateSideDataLua(view, required.luaPath); err != nil {
+						return &diagError{
+							what:      fmt.Sprintf("mod %s@%s would not start: %s does not load: %v", meta.ID, meta.Version, required.luaPath, err),
+							logical:   required.luaPath,
+							providers: fileSystem.ProviderIDs(),
+							expected:  "a valid Lua side definition table",
+							wrapped:   err,
+						}
+					}
+				}
 			}
 		}
 		if _, err := content.LoadTranslationTable(view, "english"); err != nil {

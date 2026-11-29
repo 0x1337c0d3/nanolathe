@@ -144,9 +144,149 @@ func (m *maskedConvertibleFS) Sources(name string) []vfs.EntryInfo {
 	return nil
 }
 
+// overlayTopFS is the subset of *vfs.FS methods required by overlayFSOps.
+type overlayTopFS interface {
+	vfs.FSOps
+	RetailReadDir(string) ([]vfs.EntryInfo, error)
+	Sources(string) []vfs.EntryInfo
+}
+
+func scopeLogicalPath(name string) string {
+	p := cleanLogicalPath(name)
+	if p == "" {
+		return ""
+	}
+	p = path.Clean(p)
+	if p == "." {
+		return ""
+	}
+	return p
+}
+
+// scopedOutFS restricts an exported output directory mount to only the files
+// produced by the active conversion run (plus their ancestor directories), so
+// pre-existing or stale unrelated files in --out never pollute --verify.
+type scopedOutFS struct {
+	inner        *vfs.FS
+	allowedFiles map[string]bool
+	allowedDirs  map[string]bool
+}
+
+func newScopedOutFS(inner *vfs.FS, rep *exportReport) *scopedOutFS {
+	allowedFiles := make(map[string]bool, len(rep.ExportedFiles)+2)
+	allowedDirs := make(map[string]bool)
+	addFile := func(logical string) {
+		lp := scopeLogicalPath(logical)
+		if lp == "" {
+			return
+		}
+		allowedFiles[lp] = true
+		allowedDirs[""] = true
+		for dir := path.Dir(lp); dir != "." && dir != ""; dir = path.Dir(dir) {
+			allowedDirs[dir] = true
+		}
+	}
+	for _, p := range rep.ExportedFiles {
+		addFile(p)
+	}
+	if rep.WroteModernAI {
+		addFile("gamedata/modern_ai.lua")
+	}
+	if rep.WroteManifest {
+		addFile("nanolathe-mod.json")
+	}
+	return &scopedOutFS{
+		inner:        inner,
+		allowedFiles: allowedFiles,
+		allowedDirs:  allowedDirs,
+	}
+}
+
+func (s *scopedOutFS) Open(name string) (vfs.File, error) {
+	if !s.allowedFiles[scopeLogicalPath(name)] {
+		return nil, fmt.Errorf("%w: %s", vfs.ErrNotFound, name)
+	}
+	return s.inner.Open(name)
+}
+
+func (s *scopedOutFS) ReadFileLimit(name string, maxBytes int64) ([]byte, error) {
+	if !s.allowedFiles[scopeLogicalPath(name)] {
+		return nil, fmt.Errorf("%w: %s", vfs.ErrNotFound, name)
+	}
+	return s.inner.ReadFileLimit(name, maxBytes)
+}
+
+func (s *scopedOutFS) Stat(name string) (vfs.EntryInfo, error) {
+	lp := scopeLogicalPath(name)
+	if !s.allowedFiles[lp] && !s.allowedDirs[lp] {
+		return vfs.EntryInfo{}, fmt.Errorf("%w: %s", vfs.ErrNotFound, name)
+	}
+	return s.inner.Stat(name)
+}
+
+func (s *scopedOutFS) CacheStamp(name string) (string, error) {
+	if !s.allowedFiles[scopeLogicalPath(name)] {
+		return "", fmt.Errorf("%w: %s", vfs.ErrNotFound, name)
+	}
+	return s.inner.CacheStamp(name)
+}
+
+func (s *scopedOutFS) filterEntries(entries []vfs.EntryInfo) []vfs.EntryInfo {
+	out := make([]vfs.EntryInfo, 0, len(entries))
+	for _, e := range entries {
+		ep := scopeLogicalPath(e.Path)
+		if e.IsDir {
+			if s.allowedDirs[ep] {
+				out = append(out, e)
+			}
+		} else if s.allowedFiles[ep] {
+			out = append(out, e)
+		}
+	}
+	return out
+}
+
+func (s *scopedOutFS) ReadDir(name string) ([]vfs.EntryInfo, error) {
+	lp := scopeLogicalPath(name)
+	if !s.allowedDirs[lp] {
+		if lp == "" {
+			return nil, nil
+		}
+		return nil, fmt.Errorf("%w: %s", vfs.ErrNotFound, name)
+	}
+	entries, err := s.inner.ReadDir(name)
+	if err != nil {
+		return nil, err
+	}
+	return s.filterEntries(entries), nil
+}
+
+func (s *scopedOutFS) RetailReadDir(name string) ([]vfs.EntryInfo, error) {
+	lp := scopeLogicalPath(name)
+	if !s.allowedDirs[lp] {
+		if lp == "" {
+			return nil, nil
+		}
+		return nil, fmt.Errorf("%w: %s", vfs.ErrNotFound, name)
+	}
+	entries, err := s.inner.RetailReadDir(name)
+	if err != nil {
+		return nil, err
+	}
+	return s.filterEntries(entries), nil
+}
+
+func (s *scopedOutFS) Sources(name string) []vfs.EntryInfo {
+	lp := scopeLogicalPath(name)
+	if !s.allowedFiles[lp] && !s.allowedDirs[lp] {
+		return nil
+	}
+	return s.inner.Sources(name)
+}
+
 // overlayFSOps layers top (the exported --out directory at priority 1000) above base.
 type overlayFSOps struct {
-	top              *vfs.FS
+	top              overlayTopFS
 	base             vfs.FSOps
 	archiveProviders map[string]string
 }
@@ -320,8 +460,10 @@ func runVerify(srcView vfs.FSOps, outDir string, limits content.Limits, lang str
 	var baseView vfs.FSOps
 	if sel.isFull() {
 		extraDeps := make(map[string]bool)
-		for _, p := range rep.ExportedFiles {
-			extraDeps[cleanLogicalPath(p)] = true
+		if rep != nil {
+			for _, p := range rep.ExportedFiles {
+				extraDeps[cleanLogicalPath(p)] = true
+			}
 		}
 		baseView = &maskedConvertibleFS{inner: srcView, extraDeps: extraDeps}
 	} else {
@@ -333,9 +475,13 @@ func runVerify(srcView vfs.FSOps, outDir string, limits content.Limits, lang str
 	} else {
 		archiveProviders = buildArchiveProvidersFromSource(srcView)
 	}
-	dstView := &overlayFSOps{top: outFS, base: baseView, archiveProviders: archiveProviders}
+	var topFS overlayTopFS = outFS
+	if rep != nil && (rep.recorded != nil || len(rep.ExportedFiles) > 0 || rep.WroteManifest) {
+		topFS = newScopedOutFS(outFS, rep)
+	}
+	dstView := &overlayFSOps{top: topFS, base: baseView, archiveProviders: archiveProviders}
 
-	if rep.WroteModernAI {
+	if rep != nil && rep.WroteModernAI {
 		info, err := dstView.Stat("gamedata/modern_ai.lua")
 		if err != nil {
 			return fmt.Errorf("nanolathe: verify: exported gamedata/modern_ai.lua missing in overlay: %w", err)
@@ -345,7 +491,7 @@ func runVerify(srcView vfs.FSOps, outDir string, limits content.Limits, lang str
 		}
 	}
 
-	if !sel.isFull() {
+	if rep != nil && !sel.isFull() {
 		for _, logical := range rep.ExportedFiles {
 			info, err := dstView.Stat(logical)
 			if err != nil {
