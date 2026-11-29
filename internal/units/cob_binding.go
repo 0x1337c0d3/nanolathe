@@ -2,6 +2,7 @@ package units
 
 import (
 	"fmt"
+	"strings"
 
 	"github.com/nanolathe-gg/nanolathe/internal/cob"
 	"github.com/nanolathe-gg/nanolathe/internal/content"
@@ -203,9 +204,13 @@ func bindCOBWithPortsAndVisibility(fs vfs.FSOps, def *content.UnitDef, mdl *mode
 	for i := range mdl.Pieces {
 		modelPieces[i] = mdl.Pieces[i].Name
 	}
+	scriptPath := strings.TrimSpace(def.ScriptProvenance.LogicalPath)
+	if scriptPath == "" {
+		scriptPath = "scripts/" + def.UnitName + ".cob"
+	}
 	req := cob.BindingRequest{
 		UnitName:          def.UnitName,
-		ScriptPath:        "scripts/" + def.UnitName + ".cob",
+		ScriptPath:        scriptPath,
 		Program:           def.Script,
 		ProgramProvenance: def.ScriptProvenance,
 		Model:             mdl,

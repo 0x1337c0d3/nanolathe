@@ -11,6 +11,7 @@ package cob
 import (
 	"encoding/binary"
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/nanolathe-gg/nanolathe/vfs"
@@ -60,6 +61,15 @@ type Program struct {
 	// pure functions of the fields above, set only by Load.
 	scriptNames    []string
 	buildAnimation []codeRange
+}
+
+// ScriptNames returns a copy of the program's script name table in
+// ScriptCodeIndexArray order (0..NumberOfScripts-1), or nil when empty.
+func (p *Program) ScriptNames() []string {
+	if p == nil || len(p.scriptNames) == 0 {
+		return nil
+	}
+	return slices.Clone(p.scriptNames)
 }
 
 // ContentChecksum is the retail four-accumulator byte checksum. Each lane is
