@@ -916,3 +916,81 @@ func TestLuaUnitVeterancyThresholdsParityEdgeCases(t *testing.T) {
 		})
 	}
 }
+
+func TestLuaUnitUnknownIDAndScalarCanBuildParity(t *testing.T) {
+	fbiWithUnitName := `[UNITINFO]{
+	UnitName=IDUNIT;
+	id=99;
+	canbuild=foo;
+	name=ID Unit;
+	side=ARM;
+	objectname=IDUNIT;
+	maxdamage=500;
+}`
+	luaWithUnitName := `return unit {
+	unitname = "IDUNIT",
+	id = "99",
+	canbuild = "foo",
+	name = "ID Unit",
+	side = "ARM",
+	objectname = "IDUNIT",
+	maxdamage = 500,
+}`
+	resFBI, err := compileUnitsWithLanguage(newFixtureFS(t, fixtureFile{path: "units/idunit.fbi", data: fbiWithUnitName}), "")
+	if err != nil {
+		t.Fatalf("compile FBI unit: %v", err)
+	}
+	resLua, err := compileUnitsWithLanguage(newFixtureFS(t, fixtureFile{path: "units/idunit.lua", data: luaWithUnitName}), "")
+	if err != nil {
+		t.Fatalf("compile Lua unit: %v", err)
+	}
+	uf, ul := resFBI.units["idunit"], resLua.units["idunit"]
+	if uf == nil || ul == nil {
+		t.Fatalf("missing units: fbi=%v lua=%v", uf, ul)
+	}
+	if uf.Hash != ul.Hash {
+		t.Fatalf("hash mismatch: fbi=%s lua=%s", uf.Hash, ul.Hash)
+	}
+	if ul.Unknown["id"] != "99" || ul.Unknown["canbuild"] != "foo" {
+		t.Fatalf("unexpected Unknown: %v", ul.Unknown)
+	}
+	if _, ok := resLua.canBuild["idunit"]; ok {
+		t.Fatalf("scalar canbuild must not populate canBuild map: %v", resLua.canBuild)
+	}
+
+	// Empty unitname alongside id retains id in Unknown and leaves UnitName empty.
+	fbiNoName := `[UNITINFO]{
+	id=77;
+	name=NoUnitName;
+	maxdamage=100;
+}`
+	luaNoName := `return unit {
+	unitname = "",
+	id = "77",
+	name = "NoUnitName",
+	maxdamage = 100,
+}`
+	resFBINoName, err := compileUnitsWithLanguage(newFixtureFS(t, fixtureFile{path: "units/noname.fbi", data: fbiNoName}), "")
+	if err != nil {
+		t.Fatalf("compile no-name FBI: %v", err)
+	}
+	resLuaNoName, err := compileUnitsWithLanguage(newFixtureFS(t, fixtureFile{path: "units/noname.lua", data: luaNoName}), "")
+	if err != nil {
+		t.Fatalf("compile no-name Lua: %v", err)
+	}
+	if resFBINoName.units[""].Hash != resLuaNoName.units[""].Hash || resLuaNoName.units[""].Unknown["id"] != "77" {
+		t.Fatalf("no-unitname id parity mismatch: fbi=%+v lua=%+v", resFBINoName.units[""], resLuaNoName.units[""])
+	}
+
+	// Non-table, non-scalar canbuild (e.g. function) and non-string table entries remain ErrType.
+	for _, bad := range []string{
+		`return unit { unitname = "BADCB1", canbuild = function() end }`,
+		`return unit { unitname = "BADCB2", canbuild = { 123 } }`,
+	} {
+		_, err := compileUnitsWithLanguage(newFixtureFS(t, fixtureFile{path: "units/badcb.lua", data: bad}), "")
+		var luaErr *luadata.Error
+		if !errors.As(err, &luaErr) || luaErr.Kind != luadata.ErrType {
+			t.Fatalf("expected luadata.ErrType for %s, got %v", bad, err)
+		}
+	}
+}
