@@ -263,7 +263,7 @@ func mapgenWorld(ctx context.Context, fs vfs.FSOps, info mapgenWorldInfo, maxTNT
 		if len(m.Schemas) > 0 {
 			surface = append(surface, int(m.Schemas[0].SurfaceMetal))
 		}
-		if ota, err := formats.LoadOTA(r.ota); err == nil && ota.Global != nil {
+		if ota, err := formats.LoadOTAFile(fs, r.header.LogicalOTA); err == nil && ota.Global != nil {
 			solar = append(solar, int(ota.Global.IntValue("solarstrength", 0)))
 			if len(ota.Schemas) > 0 && ota.Schemas[0].Section != nil {
 				moho = append(moho, int(ota.Schemas[0].Section.IntValue("mohometal", 0)))

@@ -210,7 +210,7 @@ func Validator(baseRoots []string, mapPath string) func(string, modlibrary.Metad
 		} else {
 			found := false
 			for _, name := range paths {
-				if strings.EqualFold(name, mapPath) {
+				if formats.SameOTAPath(name, mapPath) {
 					found = true
 				}
 			}
@@ -240,7 +240,7 @@ func Validator(baseRoots []string, mapPath string) func(string, modlibrary.Metad
 		// supplies would be listed and played as the base edition while the
 		// catalogue called the download installed.
 		for _, name := range paths {
-			if info, err := combined.Stat(name); err == nil && !within(root, info.Source.SourcePath) {
+			if info, err := formats.StatOTAFile(combined, name); err == nil && !within(root, info.Source.SourcePath) {
 				return fmt.Errorf("nanolathe: %w: logical path %s, providers searched [%s], expected a map path the installed game and selected mod do not supply",
 					ErrMapInInstall, name, strings.Join(combined.ProviderIDs(), ", "))
 			}
@@ -337,9 +337,9 @@ func allowedContent(name string) bool {
 	ext := path.Ext(name)
 	switch dir {
 	case "maps":
-		return path.Dir(name) == "maps" && (ext == ".ota" || ext == ".tnt")
+		return path.Dir(name) == "maps" && (ext == ".ota" || ext == ".lua" || ext == ".tnt")
 	case "features":
-		return ext == ".tdf"
+		return ext == ".tdf" || ext == ".lua"
 	case "anims":
 		return ext == ".gaf" && name != "anims/vismasks.gaf"
 	case "objects3d":
@@ -407,18 +407,24 @@ func inspect(root string, tolerateClutter bool) (*vfs.FS, []string, error) {
 		return fail(err)
 	}
 	var paths []string
-	seen := make(map[string]bool)
-	for _, entry := range mounted.Entries() {
-		if entry.IsDir || !strings.HasPrefix(entry.Path, "maps/") || seen[entry.Path] || (tolerateClutter && modlibrary.OSClutter(entry.Path)) {
+	for _, entry := range formats.SelectOTAEntries(mounted.Entries(), true) {
+		if !strings.HasPrefix(entry.Path, "maps/") || (tolerateClutter && modlibrary.OSClutter(entry.Path)) {
 			continue
 		}
-		seen[entry.Path] = true
-		other := strings.TrimSuffix(entry.Path, path.Ext(entry.Path)) + ".ota"
-		if path.Ext(entry.Path) == ".ota" {
-			paths = append(paths, entry.Path)
-			other = strings.TrimSuffix(entry.Path, ".ota") + ".tnt"
-		}
+		paths = append(paths, entry.Path)
+		other := strings.TrimSuffix(entry.Path, path.Ext(entry.Path)) + ".tnt"
 		if _, err := mounted.Stat(other); err != nil {
+			return fail(diagnostic("map is missing its paired file", other, mounted.ProviderIDs(), "an OTA and TNT with the same basename"))
+		}
+	}
+	seenTNT := make(map[string]bool)
+	for _, entry := range mounted.Entries() {
+		if entry.IsDir || !strings.HasPrefix(entry.Path, "maps/") || path.Ext(entry.Path) != ".tnt" || seenTNT[entry.Path] || (tolerateClutter && modlibrary.OSClutter(entry.Path)) {
+			continue
+		}
+		seenTNT[entry.Path] = true
+		other := strings.TrimSuffix(entry.Path, ".tnt") + ".ota"
+		if _, err := formats.StatOTAFile(mounted, other); err != nil {
 			return fail(diagnostic("map is missing its paired file", other, mounted.ProviderIDs(), "an OTA and TNT with the same basename"))
 		}
 	}

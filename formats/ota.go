@@ -45,6 +45,15 @@ func LoadOTA(data []byte) (*OTA, error) {
 	if err != nil {
 		return nil, fmt.Errorf("ota: parse: %w", err)
 	}
+	return LoadOTAFromDocument(document)
+}
+
+// LoadOTAFromDocument builds an OTA projection from an already parsed Document.
+// A document without a GlobalHeader section returns ErrMissingOTAHeader [fmt ota].
+func LoadOTAFromDocument(document *Document) (*OTA, error) {
+	if document == nil || document.Root == nil {
+		return nil, ErrMissingOTAHeader
+	}
 	global := document.Root.Section("GlobalHeader")
 	if global == nil {
 		return nil, ErrMissingOTAHeader
@@ -87,9 +96,18 @@ func languageValue(section *Section, key string) string {
 	return value
 }
 
-// LoadOTAFile reads and parses a map or mission definition from the VFS.
+// LoadOTAFile reads and parses a map or mission definition (.lua or .ota) from
+// the VFS, preferring .lua over .ota at equal or higher mount precedence while
+// honoring a higher-precedence .ota override.
 func LoadOTAFile(fs vfs.FSOps, name string) (*OTA, error) {
-	data, err := readVFSWithLimit(fs, name, int64(DefaultTDFLimits().MaxBytes))
+	chosen, _, isLua, found := ResolveOTAFile(fs, name)
+	if !found {
+		chosen = name
+	}
+	if isLua {
+		return LoadOTALuaFS(fs, chosen)
+	}
+	data, err := readVFSWithLimit(fs, chosen, int64(DefaultTDFLimits().MaxBytes))
 	if err != nil {
 		return nil, err
 	}

@@ -7,7 +7,7 @@ import (
 	"github.com/nanolathe-gg/nanolathe/internal/content"
 )
 
-const validSelectorList = "modern-ai, gamedata/modern_ai, units, units/<id>, weapons, weapons/<group>, features, features/<subpath>, gamedata, gamedata/<name> (sidedata, moveinfo, sound, allsound, los, meteor, translate, help, survival_roster, modern_ai), download, download/<name>, guis, guis/<name>, camps, camps/<name>, camps/useonly, camps/useonly/<name>, ai, ai/<name>, scripts, scripts/headers, scripts/<unit>, factions, factions/<id>, assets, assets/<dir>, mod-manifest"
+const validSelectorList = "modern-ai, gamedata/modern_ai, units, units/<id>, weapons, weapons/<group>, features, features/<subpath>, gamedata, gamedata/<name> (sidedata, moveinfo, sound, allsound, los, meteor, translate, help, survival_roster, modern_ai), download, download/<name>, guis, guis/<name>, camps, camps/<name>, camps/useonly, camps/useonly/<name>, maps, maps/<name>, ai, ai/<name>, scripts, scripts/headers, scripts/<unit>, factions, factions/<id>, assets, assets/<dir>, mod-manifest"
 
 type selectorSet struct {
 	raw            string
@@ -37,6 +37,8 @@ type selectorSet struct {
 	campNames      map[string]bool
 	allUseOnly     bool
 	useOnlyNames   map[string]bool
+	allMaps        bool
+	mapNames       map[string]bool
 	allAI          bool
 	aiNames        map[string]bool
 	allScripts     bool
@@ -59,6 +61,7 @@ func parseSelectors(raw string) (*selectorSet, error) {
 		guiNames:     make(map[string]bool),
 		campNames:    make(map[string]bool),
 		useOnlyNames: make(map[string]bool),
+		mapNames:     make(map[string]bool),
 		aiNames:      make(map[string]bool),
 		scriptIDs:    make(map[string]bool),
 		factionIDs:   make(map[string]bool),
@@ -176,6 +179,14 @@ func parseSelectors(raw string) (*selectorSet, error) {
 				return nil, fmt.Errorf("nanolathe: invalid selector %q: expected camps/<name>; valid selectors: %s", tok, validSelectorList)
 			}
 			s.campNames[content.CanonicalKey(stem)] = true
+		case norm == "maps":
+			s.allMaps = true
+		case strings.HasPrefix(norm, "maps/"):
+			stem := stripExt(strings.TrimPrefix(norm, "maps/"), ".ota", ".lua")
+			if stem == "" || strings.Contains(stem, "/") {
+				return nil, fmt.Errorf("nanolathe: invalid selector %q: expected maps/<name>; valid selectors: %s", tok, validSelectorList)
+			}
+			s.mapNames[content.CanonicalKey(stem)] = true
 		case norm == "ai":
 			s.allAI = true
 		case strings.HasPrefix(norm, "ai/"):
@@ -221,6 +232,7 @@ func parseSelectors(raw string) (*selectorSet, error) {
 		!s.los && !s.meteor && !s.translate && !s.help && !s.survivalRoster &&
 		!s.allDown && len(s.downNames) == 0 && !s.allGUIs && len(s.guiNames) == 0 &&
 		!s.allCamps && len(s.campNames) == 0 && !s.allUseOnly && len(s.useOnlyNames) == 0 &&
+		!s.allMaps && len(s.mapNames) == 0 &&
 		!s.allAI && len(s.aiNames) == 0 &&
 		!s.allScripts && !s.headers && len(s.scriptIDs) == 0 && !s.allFact && len(s.factionIDs) == 0 &&
 		!s.allAssets && len(s.assetDirs) == 0 {
@@ -270,6 +282,9 @@ func (s *selectorSet) wantsAnyCamps() bool {
 }
 func (s *selectorSet) wantsAnyUseOnly() bool {
 	return s.isFull() || s.allUseOnly || len(s.useOnlyNames) > 0
+}
+func (s *selectorSet) wantsAnyMaps() bool {
+	return s.isFull() || s.allMaps || len(s.mapNames) > 0
 }
 func (s *selectorSet) wantsAnyAI() bool { return s.isFull() || s.allAI || len(s.aiNames) > 0 }
 func (s *selectorSet) wantsAnyScripts() bool {
@@ -394,6 +409,18 @@ func (s *selectorSet) matchUseOnly(stem string) bool {
 	return false
 }
 
+func (s *selectorSet) matchMap(stem string) bool {
+	if s.isFull() || s.allMaps {
+		return true
+	}
+	k := content.CanonicalKey(stem)
+	if s.mapNames[k] {
+		s.matched["maps/"+k] = true
+		return true
+	}
+	return false
+}
+
 func (s *selectorSet) matchAI(stem string) bool {
 	if s.isFull() || s.allAI {
 		return true
@@ -462,6 +489,9 @@ func (s *selectorSet) verifyMatched(providers []string) error {
 		return err
 	}
 	if err := check("camps/useonly/", s.useOnlyNames, "matching campaign UseOnlyUnits file"); err != nil {
+		return err
+	}
+	if err := check("maps/", s.mapNames, "matching map metadata file"); err != nil {
 		return err
 	}
 	if err := check("ai/", s.aiNames, "matching AI profile"); err != nil {

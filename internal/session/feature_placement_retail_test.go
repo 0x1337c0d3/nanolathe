@@ -20,11 +20,7 @@ import (
 // compiled map, which is the list the mission loader hands battle entry.
 func otaFeaturePlacements(t *testing.T, fs vfs.FSOps, mh *content.MapHeader) []mission.FeaturePlacement {
 	t.Helper()
-	data, err := fs.ReadFileLimit(mh.LogicalOTA, 1<<24)
-	if err != nil {
-		return nil
-	}
-	ota, err := formats.LoadOTA(data)
+	ota, err := formats.LoadOTAFile(fs, mh.LogicalOTA)
 	if err != nil || len(ota.Schemas) == 0 {
 		return nil
 	}

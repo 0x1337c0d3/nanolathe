@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/nanolathe-gg/nanolathe/formats"
 	"github.com/nanolathe-gg/nanolathe/formats/luadata"
 	"github.com/nanolathe-gg/nanolathe/internal/content"
 	"github.com/nanolathe-gg/nanolathe/vfs"
@@ -246,7 +247,13 @@ func MissingRequirements(base vfs.FSOps, meta Metadata) []string {
 			missing = append(missing, required)
 			continue
 		}
-		if _, err := base.Stat(required); err != nil {
+		var err error
+		if strings.HasSuffix(strings.ToLower(required), ".ota") {
+			_, err = formats.StatOTAFile(base, required)
+		} else {
+			_, err = base.Stat(required)
+		}
+		if err != nil {
 			missing = append(missing, required)
 		}
 	}

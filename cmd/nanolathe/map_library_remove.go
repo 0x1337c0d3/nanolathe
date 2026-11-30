@@ -8,6 +8,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/nanolathe-gg/nanolathe/formats"
 	"github.com/nanolathe-gg/nanolathe/internal/client"
 	"github.com/nanolathe-gg/nanolathe/internal/gui"
 	"github.com/nanolathe-gg/nanolathe/internal/input"
@@ -40,7 +41,7 @@ func (g *gameShell) removableLibraryMap(logical string) (*modlibrary.Library, *m
 }
 
 func (g *gameShell) removableMapProvider(logical string, installed []modlibrary.Mod) *modlibrary.Mod {
-	if _, err := g.cs.unmappedMount.Stat(logical); err != nil {
+	if _, err := formats.StatOTAFile(g.cs.unmappedMount, logical); err != nil {
 		return g.skippedMapProvider(logical, strings.TrimSuffix(logical, filepath.Ext(logical))+".tnt", installed)
 	}
 	return g.cs.mapPackage(logical, installed)
@@ -49,7 +50,7 @@ func (g *gameShell) removableMapProvider(logical string, installed []modlibrary.
 // mapPackage is the downloaded or saved library package that supplies both
 // files of a mounted map, or nil.
 func (c *contentSet) mapPackage(logical string, installed []modlibrary.Mod) *modlibrary.Mod {
-	ota, err := c.unmappedMount.Stat(logical)
+	ota, err := formats.StatOTAFile(c.unmappedMount, logical)
 	if err != nil {
 		return nil
 	}

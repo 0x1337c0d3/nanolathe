@@ -10,6 +10,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/nanolathe-gg/nanolathe/formats"
 	"github.com/nanolathe-gg/nanolathe/internal/clock"
 	"github.com/nanolathe-gg/nanolathe/internal/construction"
 	"github.com/nanolathe-gg/nanolathe/internal/content"
@@ -113,16 +114,19 @@ func (f *retailFixture) session(t *testing.T) *Session {
 
 func TestStageRetailBattleMeteorFailurePrecedesAIAndUnitReservation(t *testing.T) {
 	f := loadRetailFixture(t)
-	otaPath := "maps/" + retailMap + ".ota"
+	otaPath, _, _, found := formats.ResolveOTAFile(f.fs, "maps/"+retailMap+".ota")
+	if !found {
+		otaPath = "maps/" + retailMap + ".ota"
+	}
 	ota, err := f.fs.ReadFileLimit(otaPath, 1<<20)
 	if err != nil {
 		t.Fatalf("read retail fixture OTA: %v", err)
 	}
-	meteorRadius := regexp.MustCompile(`(?im)(meteorradius\s*=\s*)[^;]*;`)
+	meteorRadius := regexp.MustCompile(`(?im)(meteorradius\s*=\s*)[^;,\r\n]*([;,])`)
 	if !meteorRadius.Match(ota) {
 		t.Skipf("retail fixture OTA %q has no MeteorRadius key to select the default", otaPath)
 	}
-	override := meteorRadius.ReplaceAll(ota, []byte("${1}0;"))
+	override := meteorRadius.ReplaceAll(ota, []byte("${1}0${2}"))
 	stageFS := meteorStageOverrideFS{FSOps: f.fs, path: otaPath, data: override}
 
 	cat := f.cat.Clone()

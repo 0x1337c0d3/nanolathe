@@ -166,6 +166,11 @@ func runExport(fs vfs.FSOps, providers []string, opts exportOptions) (*exportRep
 			return nil, err
 		}
 	}
+	if sel.wantsAnyMaps() {
+		if err := exportMaps(fs, opts, rep); err != nil {
+			return nil, err
+		}
+	}
 	if sel.wantsAnyAI() {
 		if err := exportAIProfiles(fs, opts, rep); err != nil {
 			return nil, err

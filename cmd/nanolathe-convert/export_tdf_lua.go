@@ -482,3 +482,74 @@ func exportUseOnly(fs vfs.FSOps, opts exportOptions, rep *exportReport) error {
 	}
 	return nil
 }
+
+func mapExportStem(e vfs.EntryInfo) string {
+	orig := strings.ReplaceAll(strings.TrimSpace(e.OriginalPath), "\\", "/")
+	leaf := path.Base(orig)
+	if leaf == "" || leaf == "." || leaf == "/" {
+		leaf = e.Name
+	}
+	if leaf == "" {
+		leaf = path.Base(e.Path)
+	}
+	ext := path.Ext(leaf)
+	if strings.EqualFold(ext, ".ota") || strings.EqualFold(ext, ".lua") {
+		leaf = leaf[:len(leaf)-len(ext)]
+	}
+	return leaf
+}
+
+func exportMaps(fs vfs.FSOps, opts exportOptions, rep *exportReport) error {
+	var entries []vfs.EntryInfo
+	var err error
+	if ordered, ok := fs.(interface {
+		RetailReadDir(string) ([]vfs.EntryInfo, error)
+	}); ok {
+		entries, err = ordered.RetailReadDir("maps")
+	} else {
+		entries, err = fs.ReadDir("maps")
+	}
+	if err != nil {
+		if errors.Is(err, vfs.ErrNotFound) {
+			return nil
+		}
+		return fmt.Errorf("nanolathe: listing maps/: %w", err)
+	}
+	selected := formats.SelectOTAEntries(entries, true)
+	sel := opts.Selectors
+	for _, e := range selected {
+		origStem := mapExportStem(e)
+		if !sel.matchMap(origStem) {
+			continue
+		}
+		outLogical := "maps/" + origStem + ".lua"
+		if isArchiveProvider(e.Source) {
+			rep.recordArchiveProvider(outLogical, e.Source.ProviderID())
+		}
+		if isLuaLogicalPath(e.Path) {
+			evalLimits := luadata.DefaultLimits()
+			if maxB := formats.DefaultTDFLimits().MaxBytes; maxB > evalLimits.MaxBytes {
+				evalLimits.MaxBytes = maxB
+			}
+			evalLimits.MaxSteps = 32_000_000
+			evalLimits.MaxAllocCells = 4_000_000
+			if err := copyLuaWithDeps(fs, opts.OutDir, e.Path, luadata.EvalOptions{Limits: evalLimits}, rep); err != nil {
+				return err
+			}
+			continue
+		}
+		data, err := fs.ReadFileLimit(e.Path, int64(formats.DefaultTDFLimits().MaxBytes))
+		if err != nil {
+			return fmt.Errorf("nanolathe: reading %s: %w", e.Path, err)
+		}
+		doc, err := formats.ParseTDF(data)
+		if err != nil {
+			return formats.WithTDFContext(fs, err, e.Path)
+		}
+		if err := writeExportFile(opts.OutDir, outLogical, formats.FormatOTALua(doc)); err != nil {
+			return err
+		}
+		rep.record(outLogical)
+	}
+	return nil
+}

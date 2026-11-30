@@ -61,6 +61,8 @@ func isConvertiblePath(name string, extraDeps map[string]bool) bool {
 		return true
 	case strings.HasPrefix(p, "camps/") && !strings.Contains(strings.TrimPrefix(p, "camps/"), "/") && (strings.HasSuffix(p, ".tdf") || strings.HasSuffix(p, ".lua")):
 		return true
+	case strings.HasPrefix(p, "maps/") && !strings.Contains(strings.TrimPrefix(p, "maps/"), "/") && (strings.HasSuffix(p, ".ota") || strings.HasSuffix(p, ".lua")):
+		return true
 	case strings.HasPrefix(p, "ai/") && (strings.HasSuffix(p, ".txt") || strings.HasSuffix(p, ".lua")):
 		return true
 	case strings.HasPrefix(p, "download/") && (strings.HasSuffix(p, ".tdf") || strings.HasSuffix(p, ".lua")):
@@ -633,8 +635,74 @@ func runVerify(srcView vfs.FSOps, outDir string, limits content.Limits, lang str
 	if err := compareCampaignsAndUseOnly(srcView, dstView); err != nil {
 		return err
 	}
+	if err := compareMaps(srcView, dstView, srcCat, dstCat); err != nil {
+		return err
+	}
 	if err := compareGUIs(srcView, dstView, srcTr, dstTr); err != nil {
 		return err
+	}
+	return nil
+}
+
+func compareMaps(srcView, dstView vfs.FSOps, srcCat, dstCat *content.Catalog) error {
+	if len(srcCat.Maps) != len(dstCat.Maps) {
+		return fmt.Errorf("nanolathe: verify: map count mismatch (%d vs %d)", len(srcCat.Maps), len(dstCat.Maps))
+	}
+	for k, sm := range srcCat.Maps {
+		dm := dstCat.Maps[k]
+		if dm == nil || sm.Hash != dm.Hash {
+			return fmt.Errorf("nanolathe: verify: map %q hash mismatch", k)
+		}
+	}
+	entries, err := srcView.ReadDir("maps")
+	if err != nil {
+		if errors.Is(err, vfs.ErrNotFound) {
+			return nil
+		}
+		return fmt.Errorf("nanolathe: verify: listing source maps/: %w", err)
+	}
+	for _, e := range formats.SelectOTAEntries(entries, false) {
+		stem := stripExt(path.Base(e.Path), ".ota", ".lua")
+		probe := "maps/" + stem + ".ota"
+		sOTA, sErr := formats.LoadOTAFile(srcView, probe)
+		dOTA, dErr := formats.LoadOTAFile(dstView, probe)
+		if (sErr == nil) != (dErr == nil) || errors.Is(sErr, formats.ErrMissingOTAHeader) != errors.Is(dErr, formats.ErrMissingOTAHeader) {
+			return fmt.Errorf("nanolathe: verify map %s: load error mismatch (%v vs %v)", probe, sErr, dErr)
+		}
+		if sErr != nil {
+			continue
+		}
+		if sOTA.MissionName != dOTA.MissionName || sOTA.MissionDescription != dOTA.MissionDescription ||
+			sOTA.Memory != dOTA.Memory || sOTA.NumPlayers != dOTA.NumPlayers || sOTA.Size != dOTA.Size ||
+			len(sOTA.Schemas) != len(dOTA.Schemas) {
+			return fmt.Errorf("nanolathe: verify map %s: OTA summary mismatch", probe)
+		}
+		if !reflect.DeepEqual(mission.DecodeMissionGlobals(sOTA.Global), mission.DecodeMissionGlobals(dOTA.Global)) {
+			return fmt.Errorf("nanolathe: verify map %s: MissionGlobals mismatch", probe)
+		}
+		if !reflect.DeepEqual(mission.DecodeWindBounds(sOTA.Global), mission.DecodeWindBounds(dOTA.Global)) {
+			return fmt.Errorf("nanolathe: verify map %s: WindBounds mismatch", probe)
+		}
+		if mission.DecodeUseOnlyUnits(sOTA.Global) != mission.DecodeUseOnlyUnits(dOTA.Global) {
+			return fmt.Errorf("nanolathe: verify map %s: UseOnlyUnits mismatch", probe)
+		}
+		sVic, sDef := mission.DecodeTriggers(sOTA.Global)
+		dVic, dDef := mission.DecodeTriggers(dOTA.Global)
+		if !reflect.DeepEqual(sVic, dVic) || !reflect.DeepEqual(sDef, dDef) {
+			return fmt.Errorf("nanolathe: verify map %s: Triggers mismatch", probe)
+		}
+		for i := range sOTA.Schemas {
+			ss, ds := sOTA.Schemas[i].Section, dOTA.Schemas[i].Section
+			if !reflect.DeepEqual(mission.DecodeUnitPlacements(ss), mission.DecodeUnitPlacements(ds)) {
+				return fmt.Errorf("nanolathe: verify map %s schema %d: UnitPlacements mismatch", probe, i)
+			}
+			if !reflect.DeepEqual(mission.DecodeSpecials(ss), mission.DecodeSpecials(ds)) {
+				return fmt.Errorf("nanolathe: verify map %s schema %d: Specials mismatch", probe, i)
+			}
+			if !reflect.DeepEqual(mission.DecodeFeaturePlacements(ss), mission.DecodeFeaturePlacements(ds)) {
+				return fmt.Errorf("nanolathe: verify map %s schema %d: FeaturePlacements mismatch", probe, i)
+			}
+		}
 	}
 	return nil
 }
@@ -848,14 +916,8 @@ func verifyStandaloneBase(srcView vfs.FSOps, outDir string, limits content.Limit
 	if err := compareGUIs(srcView, standaloneFS, nil, nil); err != nil {
 		return err
 	}
-	if len(srcCat.Maps) != len(dstCat.Maps) {
-		return fmt.Errorf("nanolathe: standalone verify: map count mismatch (%d vs %d)", len(srcCat.Maps), len(dstCat.Maps))
-	}
-	for k, sm := range srcCat.Maps {
-		dm := dstCat.Maps[k]
-		if dm == nil || sm.Hash != dm.Hash {
-			return fmt.Errorf("nanolathe: standalone verify: map %q hash mismatch", k)
-		}
+	if err := compareMaps(srcView, standaloneFS, srcCat, dstCat); err != nil {
+		return err
 	}
 	srcArt := content.CompileSimArt(srcView, srcCat)
 	dstArt := content.CompileSimArt(standaloneFS, dstCat)

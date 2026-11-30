@@ -22,6 +22,7 @@ import (
 	"strings"
 	"sync"
 
+	"github.com/nanolathe-gg/nanolathe/formats"
 	"github.com/nanolathe-gg/nanolathe/internal/addonlibrary"
 	"github.com/nanolathe-gg/nanolathe/internal/content"
 	"github.com/nanolathe-gg/nanolathe/internal/maplibrary"
@@ -305,16 +306,17 @@ func roomMapHolders(cs *contentSet, mapName string) (map[string]bool, error) {
 	unpackedRoots := unpackedBaseRoots(cs)
 	base := roomMapBase(mapName)
 	found, playable := false, false
-	for _, ext := range []string{".ota", ".tnt"} {
+	for _, ext := range []string{".lua", ".ota", ".tnt"} {
+		isMeta := ext == ".lua" || ext == ".ota"
 		for _, src := range cs.unmappedMount.Sources("maps/" + base + ext) {
-			found = found || ext == ".ota"
+			found = found || isMeta
 			path := filepath.Clean(src.Source.SourcePath)
 			switch {
 			case src.Source.ProviderType != "directory":
 				holders[path] = true
-				playable = playable || ext == ".ota"
+				playable = playable || isMeta
 			case mapPackageRootOf(unpackedRoots, path) != "", mapPackageRootOf(cs.mapRoots, path) != "", cs.mod != nil && mapPackageRootOf([]string{cs.mod.Dir}, path) != "":
-				playable = playable || ext == ".ota"
+				playable = playable || isMeta
 			}
 		}
 	}
@@ -357,7 +359,11 @@ func roomMapPackages(cs *contentSet, mapName string) ([]session.MatchContentEntr
 		return nil, nil
 	}
 	base := roomMapBase(mapName)
-	sources := cs.unmappedMount.Sources("maps/" + base + ".ota")
+	chosenOTA, _, _, foundOTA := formats.ResolveOTAFile(cs.unmappedMount, "maps/"+base+".ota")
+	if !foundOTA {
+		chosenOTA = "maps/" + base + ".ota"
+	}
+	sources := cs.unmappedMount.Sources(chosenOTA)
 	if len(sources) == 0 {
 		return nil, nil
 	}

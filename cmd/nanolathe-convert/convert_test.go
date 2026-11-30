@@ -318,6 +318,7 @@ func TestSyntheticFullExportAndVerifyParity(t *testing.T) {
 		"factions/pack/moveinfo.lua",
 		"factions/pack/sound.lua",
 		"factions/pack/weapons.lua",
+		"maps/test.lua",
 	} {
 		if _, err := os.Stat(filepath.Join(outDir, filepath.FromSlash(rel))); err != nil {
 			t.Fatalf("missing expected exported file %s: %v", rel, err)
@@ -915,7 +916,7 @@ func TestIncludeAssetsAndStandaloneVerify(t *testing.T) {
 		"objects3d/armcom.3do",
 		"anims/vismasks.gaf",
 		"maps/test.tnt",
-		"maps/test.ota",
+		"maps/test.lua",
 		"gamedata/los.lua",
 		"gamedata/meteor.lua",
 		"gamedata/translate.lua",
@@ -953,6 +954,7 @@ func TestIncludeAssetsAndStandaloneVerify(t *testing.T) {
 		"gamedata/help.tdf",
 		"camps/Arm Campaign.tdf",
 		"camps/useonly/ac01.tdf",
+		"maps/test.ota",
 	} {
 		if _, err := os.Stat(filepath.Join(outFull, filepath.FromSlash(excluded))); err == nil {
 			t.Fatalf("unexpected excluded file %s was exported", excluded)

@@ -39,6 +39,7 @@ const (
 type Mission struct {
 	Type        Type
 	OTA         *formats.OTA
+	LogicalOTA  string              // winning VFS path of the loaded map metadata (.lua or .ota)
 	TerrainKey  string              // base name without extension, for TNT pairing [fmt ota]
 	Schema      Schema              // selected schema [08 "Schema choice"] [C3][C4]
 	Units       []UnitPlacement     // 36-byte retail identity, named fields per I13 [C6]
@@ -211,12 +212,12 @@ func LoadCampaignWithSink(fs vfs.FSOps, campaignPath string, missionIndex int, d
 	// Maps\.OTA, which then fails to open/parse and raises the "no mission
 	// defintion" box below, not Old TED [08 R-CAMP-01 §11 point 2].
 	otaLogical := buildOTAPath(missionFile)
-	ota, terrKey, err := resolveOTAStrict(fs, otaLogical, missionFile, sink)
+	ota, resolvedOTA, terrKey, err := resolveOTAStrict(fs, otaLogical, missionFile, sink)
 	if err != nil {
 		return nil, err
 	}
 	// Compose mission body in established order: schema -> placement -> wind -> useonly. [C4][C5][C8]
-	m, err := composeMission(fs, TypeCampaign, ota, terrKey, difficulty, playerCount, sink)
+	m, err := composeMission(fs, TypeCampaign, ota, resolvedOTA, terrKey, difficulty, playerCount, sink)
 	if err != nil {
 		return nil, err
 	}
@@ -247,20 +248,20 @@ func loadWithTypeInternal(fs vfs.FSOps, typ Type, logicalPath string, difficulty
 		// Type 1 always goes through camps/*.tdf:MISSION%d, above — but it is
 		// resolved with the same strict (no retry) rule as kind 1's OTA step.
 		otaLogical := buildOTAPath(logicalPath)
-		ota, terrKey, err := resolveOTAStrict(fs, otaLogical, logicalPath, sink)
+		ota, resolvedOTA, terrKey, err := resolveOTAStrict(fs, otaLogical, logicalPath, sink)
 		if err != nil {
 			return nil, err
 		}
-		return composeMission(fs, typ, ota, terrKey, difficulty, playerCount, sink)
+		return composeMission(fs, typ, ota, resolvedOTA, terrKey, difficulty, playerCount, sink)
 	case TypeSkirmish, TypeSaved:
 		// Types 2 and 3 build maps/<name>.ota directly; on a read/parse miss
 		// they retry exactly once via the reverse translation-table lookup,
 		// then fail silently [08 R-CAMP-01 §11].
-		ota, terrKey, err := resolveOTAWithFallback(fs, defaultLanguage, logicalPath, sink)
+		ota, resolvedOTA, terrKey, err := resolveOTAWithFallback(fs, defaultLanguage, logicalPath, sink)
 		if err != nil {
 			return nil, err
 		}
-		return composeMission(fs, typ, ota, terrKey, difficulty, playerCount, sink)
+		return composeMission(fs, typ, ota, resolvedOTA, terrKey, difficulty, playerCount, sink)
 	default:
 		e := fmt.Errorf("mission: unknown type %d", typ)
 		if sink != nil {
@@ -306,19 +307,31 @@ func buildOTAPath(name string) string {
 // reports the latter, a distinct condition that is never retried — the
 // common tail's [GlobalHeader] seek raises its own diagnostic instead
 // [08 "Common tail (all kinds)"].
-func tryLoadOTA(fs vfs.FSOps, otaLogical string) (ota *formats.OTA, terrainKey string, noGlobalHeader bool, miss bool) {
-	data, err := fs.ReadFileLimit(otaLogical, int64(formats.DefaultTDFLimits().MaxBytes))
-	if err != nil {
-		return nil, "", false, true
+func tryLoadOTA(fs vfs.FSOps, otaLogical string) (ota *formats.OTA, resolvedLogical, terrainKey string, noGlobalHeader bool, miss bool) {
+	chosen, _, isLua, found := formats.ResolveOTAFile(fs, otaLogical)
+	if !found {
+		chosen = otaLogical
+		isLua = strings.HasSuffix(strings.ToLower(otaLogical), ".lua")
 	}
-	o, err := formats.LoadOTA(data)
+	var o *formats.OTA
+	var err error
+	if isLua {
+		o, err = formats.LoadOTALuaFS(fs, chosen)
+	} else {
+		var data []byte
+		data, err = fs.ReadFileLimit(chosen, int64(formats.DefaultTDFLimits().MaxBytes))
+		if err != nil {
+			return nil, "", "", false, true
+		}
+		o, err = formats.LoadOTA(data)
+	}
 	if err != nil {
 		if strings.Contains(err.Error(), "GlobalHeader") {
-			return nil, "", true, false
+			return nil, "", "", true, false
 		}
-		return nil, "", false, true
+		return nil, "", "", false, true
 	}
-	return o, terrainKeyFromLogical(otaLogical), false, false
+	return o, chosen, terrainKeyFromLogical(chosen), false, false
 }
 
 // resolveOTAStrict resolves kind 1's OTA (both the campaign-wrapped path and
@@ -330,23 +343,23 @@ func tryLoadOTA(fs vfs.FSOps, otaLogical string) (ota *formats.OTA, terrainKey s
 // the same wording the campaign-file-open failure uses, but naming the
 // missionfile instead of the campaign path
 // [02 "Mission-file diagnostics"] [08 "Mission loader, campaign branch (kind 1)"].
-func resolveOTAStrict(fs vfs.FSOps, otaLogical, missionFileName string, sink Sink) (*formats.OTA, string, error) {
-	ota, terrKey, noGlobal, miss := tryLoadOTA(fs, otaLogical)
+func resolveOTAStrict(fs vfs.FSOps, otaLogical, missionFileName string, sink Sink) (*formats.OTA, string, string, error) {
+	ota, resolvedOTA, terrKey, noGlobal, miss := tryLoadOTA(fs, otaLogical)
 	if noGlobal {
 		e := errCorrupt(missionFileName)
 		if sink != nil {
 			sink.Report(e.Error())
 		}
-		return nil, "", e
+		return nil, "", "", e
 	}
 	if miss {
 		e := errNoMissionDefinition(missionFileName)
 		if sink != nil {
 			sink.Report(e.Error())
 		}
-		return nil, "", e
+		return nil, "", "", e
 	}
-	return ota, terrKey, nil
+	return ota, resolvedOTA, terrKey, nil
 }
 
 // resolveOTAWithFallback resolves kinds 2/3's OTA [08 R-CAMP-01 §11 point 1].
@@ -361,18 +374,18 @@ func resolveOTAStrict(fs vfs.FSOps, otaLogical, missionFileName string, sink Sin
 // [GlobalHeader] is never retried and still raises the verbatim
 // "No GlobalHeader block in mission file!" whether it is the first
 // candidate or the retried one.
-func resolveOTAWithFallback(fs vfs.FSOps, language, requestedName string, sink Sink) (*formats.OTA, string, error) {
+func resolveOTAWithFallback(fs vfs.FSOps, language, requestedName string, sink Sink) (*formats.OTA, string, string, error) {
 	otaLogical := buildOTAPath(requestedName)
-	ota, terrKey, noGlobal, miss := tryLoadOTA(fs, otaLogical)
+	ota, resolvedOTA, terrKey, noGlobal, miss := tryLoadOTA(fs, otaLogical)
 	if noGlobal {
 		e := errNoGlobalHeader()
 		if sink != nil {
 			sink.Report(e.Error())
 		}
-		return nil, "", e
+		return nil, "", "", e
 	}
 	if !miss {
-		return ota, terrKey, nil
+		return ota, resolvedOTA, terrKey, nil
 	}
 	// Read/parse miss: exactly one retry through the reverse translation
 	// lookup [08 R-CAMP-01 §11 point 1].
@@ -381,32 +394,32 @@ func resolveOTAWithFallback(fs vfs.FSOps, language, requestedName string, sink S
 		if sink != nil {
 			sink.Report(err.Error())
 		}
-		return nil, "", err
+		return nil, "", "", err
 	}
 	if source, hit := table.Source(requestedName); hit {
 		retryLogical := buildOTAPath(source)
-		ota2, terrKey2, noGlobal2, miss2 := tryLoadOTA(fs, retryLogical)
+		ota2, resolvedOTA2, terrKey2, noGlobal2, miss2 := tryLoadOTA(fs, retryLogical)
 		if noGlobal2 {
 			e := errNoGlobalHeader()
 			if sink != nil {
 				sink.Report(e.Error())
 			}
-			return nil, "", e
+			return nil, "", "", e
 		}
 		if !miss2 {
-			return ota2, terrKey2, nil
+			return ota2, resolvedOTA2, terrKey2, nil
 		}
 	}
 	// Silent failure: no message box from the loader
 	// [02 "Mission-file diagnostics"] [08 R-CAMP-01 §11 point 1].
-	return nil, "", fmt.Errorf("mission: map %q not found", requestedName)
+	return nil, "", "", fmt.Errorf("mission: map %q not found", requestedName)
 }
 
 // composeMission composes the mission body in the established order: schema
 // selection before placement instantiation, then wind-bounds retention, then
 // UseOnlyUnits routing. [C4][C5][C8] [08 "Schema choice"] [GAP T14]
 // It performs no RNG draws. [C5]
-func composeMission(fs vfs.FSOps, typ Type, ota *formats.OTA, terrainKey string, difficulty, playerCount int, sink Sink) (*Mission, error) {
+func composeMission(fs vfs.FSOps, typ Type, ota *formats.OTA, resolvedOTA, terrainKey string, difficulty, playerCount int, sink Sink) (*Mission, error) {
 	_ = fs
 	order := []string{}
 	// Schema selection happens before placement records are instantiated. [08 "Schema choice"] [C4]
@@ -459,6 +472,7 @@ func composeMission(fs vfs.FSOps, typ Type, ota *formats.OTA, terrainKey string,
 	m := &Mission{
 		Type:          typ,
 		OTA:           ota,
+		LogicalOTA:    resolvedOTA,
 		TerrainKey:    terrainKey,
 		Schema:        selected,
 		Units:         units,

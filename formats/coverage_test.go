@@ -157,10 +157,14 @@ func TestFormatCoverage(t *testing.T) {
 				ext = "fnt/.png"
 			}
 		case ".lua":
-			if !strings.HasPrefix(record.LogicalPath, "guis/") {
+			switch {
+			case strings.HasPrefix(record.LogicalPath, "guis/"):
+				ext = "guis/.lua"
+			case strings.HasPrefix(record.LogicalPath, "maps/"):
+				ext = "maps/.lua"
+			default:
 				continue
 			}
-			ext = "guis/.lua"
 		default:
 			continue
 		}
@@ -187,6 +191,11 @@ func TestFormatCoverage(t *testing.T) {
 				// map packs carry terrain files of about 65 MiB.
 				if j.ext == "guis/.lua" {
 					_, err := formats.LoadGUILuaFS(fileSystem, j.path)
+					results[idx] = corpusFile{ext: j.ext, path: j.path, err: err}
+					continue
+				}
+				if j.ext == "maps/.lua" {
+					_, err := formats.LoadOTALuaFS(fileSystem, j.path)
 					results[idx] = corpusFile{ext: j.ext, path: j.path, err: err}
 					continue
 				}

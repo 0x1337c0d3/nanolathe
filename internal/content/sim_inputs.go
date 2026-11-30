@@ -549,11 +549,18 @@ func (f *freezer) checkCatalogCapture(r SimulationInputRequest) error {
 	if header == nil {
 		return nil
 	}
-	otaData, err := f.view.ReadFileLimit(header.LogicalOTA, int64(formats.DefaultTDFLimits().MaxBytes))
-	if err != nil {
-		return reject(header.LogicalOTA, "the map the catalog's header was compiled from")
+	var ota *formats.OTA
+	var err error
+	if strings.HasSuffix(asciiFoldContent(header.LogicalOTA), ".lua") {
+		ota, err = formats.LoadOTALuaFS(f.view, header.LogicalOTA)
+	} else {
+		var otaData []byte
+		otaData, err = f.view.ReadFileLimit(header.LogicalOTA, int64(formats.DefaultTDFLimits().MaxBytes))
+		if err != nil {
+			return reject(header.LogicalOTA, "the map the catalog's header was compiled from")
+		}
+		ota, err = formats.LoadOTA(otaData)
 	}
-	ota, err := formats.LoadOTA(otaData)
 	if err != nil {
 		return reject(header.LogicalOTA, "the map the catalog's header was compiled from")
 	}
@@ -671,11 +678,17 @@ func (f *freezer) freezeMap(requested string, r SimulationInputRequest) {
 	otaKey := snapshotKey(ota)
 	entry := f.freezeFile(SimulationFamilyMap, otaKey, ota)
 	if base := captureMapBase(requested); base != "" {
-		if want := snapshotKey("maps/" + base + ".ota"); want != otaKey && entry.Presence == SimulationInputPresent {
-			entry.Key, entry.Presence, entry.FallbackKey = want, SimulationInputFallback, otaKey
-			table := f.freezeFile(SimulationFamilyMap, "gamedata/translate.tdf", "gamedata/translate.tdf")
+		wantOTA := snapshotKey("maps/" + base + ".ota")
+		wantLua := snapshotKey("maps/" + base + ".lua")
+		if wantOTA != otaKey && wantLua != otaKey && entry.Presence == SimulationInputPresent {
+			entry.Key, entry.Presence, entry.FallbackKey = wantOTA, SimulationInputFallback, otaKey
+			trPath := "gamedata/translate.tdf"
+			if _, luaErr := f.view.Stat("gamedata/translate.lua"); luaErr == nil {
+				trPath = "gamedata/translate.lua"
+			}
+			table := f.freezeFile(SimulationFamilyMap, trPath, trPath)
 			f.entries = append(f.entries, table)
-			f.addProvenance(SimulationFamilyMap, table.Key, 0, "gamedata/translate.tdf")
+			f.addProvenance(SimulationFamilyMap, table.Key, 0, trPath)
 		}
 	}
 	f.entries = append(f.entries, entry)

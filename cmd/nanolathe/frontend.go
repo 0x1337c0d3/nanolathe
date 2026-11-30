@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"path"
 	"sort"
 	"strings"
 	"time"
@@ -1418,10 +1419,7 @@ func censusSkirmishMaps(fs *vfs.FS) (skirmishMapCensus, error) {
 	seen := make(map[string]bool, len(entries))
 	supplierIndex := make(map[string]int)
 	var names []string
-	for _, entry := range entries {
-		if entry.IsDir || !strings.HasSuffix(strings.ToLower(entry.Name), ".ota") {
-			continue
-		}
+	for _, entry := range formats.SelectOTAEntries(entries, true) {
 		p := entry.Path
 		ota, err := formats.LoadOTAFile(fs, p)
 		if err != nil {
@@ -1432,7 +1430,9 @@ func censusSkirmishMaps(fs *vfs.FS) (skirmishMapCensus, error) {
 			continue
 		}
 		base := entry.Name
-		base = strings.TrimSuffix(strings.TrimSuffix(base, ".ota"), ".OTA")
+		if ext := path.Ext(base); strings.EqualFold(ext, ".ota") || strings.EqualFold(ext, ".lua") {
+			base = base[:len(base)-len(ext)]
+		}
 		key := strings.ToLower(base)
 		if seen[key] {
 			continue

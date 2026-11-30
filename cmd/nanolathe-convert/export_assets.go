@@ -83,7 +83,7 @@ func shouldExportAssetEntry(logical string) (topDir string, ok bool) {
 		}
 	case "maps":
 		ext := strings.ToLower(path.Ext(base))
-		if ext != ".tnt" && ext != ".ota" {
+		if ext != ".tnt" {
 			return "", false
 		}
 	}

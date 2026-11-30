@@ -306,7 +306,7 @@ func TestTranslatedNameFallback(t *testing.T) {
 			"maps/Alpha.ota":         alphaOTA,
 			"gamedata/translate.tdf": "[Alpha]\n{\n    German=Anfang;\n}\n",
 		})
-		ota, terrKey, err := resolveOTAWithFallback(fs, "German", "Anfang", nil)
+		ota, _, terrKey, err := resolveOTAWithFallback(fs, "German", "Anfang", nil)
 		if err != nil {
 			t.Fatalf("translated-name retry: %v", err)
 		}
@@ -323,7 +323,7 @@ func TestTranslatedNameFallback(t *testing.T) {
 			// gamedata/translate.tdf is absent: "no table loaded" per §11.
 		})
 		sink := &CollectSink{}
-		_, _, err := resolveOTAWithFallback(fs, "German", "Anfang", sink)
+		_, _, _, err := resolveOTAWithFallback(fs, "German", "Anfang", sink)
 		if err == nil {
 			t.Fatalf("want failure with no translation table")
 		}
@@ -337,7 +337,7 @@ func TestTranslatedNameFallback(t *testing.T) {
 			"gamedata/translate.tdf": "[Alpha]{ German=Anfang",
 		})
 		sink := &CollectSink{}
-		_, _, err := resolveOTAWithFallback(fs, "German", "Anfang", sink)
+		_, _, _, err := resolveOTAWithFallback(fs, "German", "Anfang", sink)
 		if err == nil {
 			t.Fatal("malformed translation table was accepted")
 		}
@@ -357,7 +357,7 @@ func TestTranslatedNameFallback(t *testing.T) {
 			// misses too, so nothing further is tried.
 		})
 		sink := &CollectSink{}
-		_, _, err := resolveOTAWithFallback(fs, "German", "Anfang", sink)
+		_, _, _, err := resolveOTAWithFallback(fs, "German", "Anfang", sink)
 		if err == nil {
 			t.Fatalf("want failure on a second miss")
 		}

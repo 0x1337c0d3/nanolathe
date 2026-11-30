@@ -17,6 +17,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/nanolathe-gg/nanolathe/formats"
 	"github.com/nanolathe-gg/nanolathe/internal/gui"
 	"github.com/nanolathe-gg/nanolathe/internal/maplibrary"
 	"github.com/nanolathe-gg/nanolathe/internal/modfetch"
@@ -426,7 +427,7 @@ func (g *gameShell) mapInInstall(libRoot, logical string) bool {
 	if logical == "" || g.cs == nil || g.cs.unmappedMount == nil {
 		return false
 	}
-	info, err := g.cs.unmappedMount.Stat(logical)
+	info, err := formats.StatOTAFile(g.cs.unmappedMount, logical)
 	return err == nil && !pathInsideMapPackage(libRoot, info.Source.SourcePath)
 }
 

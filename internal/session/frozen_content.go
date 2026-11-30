@@ -60,7 +60,11 @@ func skirmishSimulationRequest(cat *content.Catalog, m *mission.Mission, entry c
 	}
 	// No compiled header: the paths the mission and terrain loaders fall back
 	// to for this terrain key.
-	request.MapOTA = "maps/" + m.TerrainKey + ".ota"
+	if m.LogicalOTA != "" {
+		request.MapOTA = m.LogicalOTA
+	} else {
+		request.MapOTA = "maps/" + m.TerrainKey + ".ota"
+	}
 	request.MapTNT = "maps/" + strings.ToLower(strings.TrimSpace(m.TerrainKey)) + ".tnt"
 	return request
 }

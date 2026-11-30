@@ -69,6 +69,7 @@ func CaptureSimulationSources(fs vfs.FSOps, mapName string) (*SimulationSources,
 	sources := &SimulationSources{snap: snap, mapName: strings.TrimSpace(mapName)}
 	sources.view = snap.newView(nil, false)
 	if base := captureMapBase(sources.mapName); base != "" {
+		snap.captureWhole("maps/" + base + ".lua")
 		snap.captureWhole("maps/" + base + ".ota")
 		snap.captureWhole("maps/" + base + ".tnt")
 	}

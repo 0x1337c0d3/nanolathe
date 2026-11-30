@@ -351,18 +351,24 @@ func compileMapsWithDiagnostics(fs vfs.FSOps, limits Limits, report Progress) (m
 	if err != nil {
 		return nil, nil, fmt.Errorf("content: maps: %w", err)
 	}
-	// ReadDir is sorted by Path [vfs.ReadDir] (I1). Build paired sets.
+	// ReadDir is sorted by Path [vfs.ReadDir] (I1). Build paired sets,
+	// preferring .lua over .ota at equal or higher mount precedence.
 	otaByBase := make(map[string]vfs.EntryInfo) // base -> entry
 	tntByBase := make(map[string]vfs.EntryInfo)
+	for _, e := range formats.SelectOTAEntries(entries, false) {
+		lower := asciiFoldContent(e.Path)
+		base := strings.TrimPrefix(lower, "maps/")
+		if dot := strings.LastIndexByte(base, '.'); dot >= 0 {
+			base = base[:dot]
+		}
+		otaByBase[base] = e
+	}
 	for _, e := range entries {
 		if e.IsDir {
 			continue
 		}
 		lower := asciiFoldContent(e.Path)
-		if strings.HasSuffix(lower, ".ota") {
-			base := strings.TrimSuffix(strings.TrimPrefix(lower, "maps/"), ".ota")
-			otaByBase[base] = e
-		} else if strings.HasSuffix(lower, ".tnt") {
+		if strings.HasSuffix(lower, ".tnt") {
 			base := strings.TrimSuffix(strings.TrimPrefix(lower, "maps/"), ".tnt")
 			tntByBase[base] = e
 		}
@@ -387,14 +393,20 @@ func compileMapsWithDiagnostics(fs vfs.FSOps, limits Limits, report Progress) (m
 		tntLogical := tntEntry.Path
 		otaProv := ProvenanceFrom(otaEntry)
 		tntProv := ProvenanceFrom(tntEntry)
-		// OTA via formats/ota.go [PLAN 02].
+		// OTA via formats/ota.go or formats/ota_lua.go [PLAN 02].
 		// The parser owns the host byte bound; there is no separate retail OTA
 		// size gate [02 R-MALF-01 §4].
-		otaData, err := fs.ReadFileLimit(otaLogical, int64(formats.DefaultTDFLimits().MaxBytes))
-		if err != nil {
-			return nil, warnings, fmt.Errorf("content: %s: %w", otaLogical, err)
+		var ota *formats.OTA
+		if strings.HasSuffix(asciiFoldContent(otaLogical), ".lua") {
+			ota, err = formats.LoadOTALuaFS(fs, otaLogical)
+		} else {
+			var otaData []byte
+			otaData, err = fs.ReadFileLimit(otaLogical, int64(formats.DefaultTDFLimits().MaxBytes))
+			if err != nil {
+				return nil, warnings, fmt.Errorf("content: %s: %w", otaLogical, err)
+			}
+			ota, err = formats.LoadOTA(otaData)
 		}
-		ota, err := formats.LoadOTA(otaData)
 		if errors.Is(err, formats.ErrMissingOTAHeader) {
 			warnings = append(warnings, fmt.Sprintf("nanolathe: map rejected: logical path %s, providers searched [%s], expected OTA GlobalHeader: %v", otaLogical, otaProv.ProviderID, err))
 			continue
