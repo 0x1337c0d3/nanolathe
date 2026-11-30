@@ -882,7 +882,8 @@ func TestIncludeAssetsAndStandaloneVerify(t *testing.T) {
 		"Data/intro.zrb":         "fake-zrb-bytes",
 		"unitpics/ARMCOM.PCX":    miniPCX.String(),
 		"guis/MAINMENU.GUI":      "[GADGET0]{[COMMON]{id=0;name=HEADER;width=640;height=480;active=1;}panel=MAIN;}[GADGET1]{[COMMON]{id=1;name=SINGLE;xpos=10;ypos=20;width=96;height=20;active=1;}text=SINGLE;quickkey=83;}",
-		"guis/ARMBUTT.FNT":       "fake-fnt-bytes",
+		"guis/ARMBUTT.FNT":       string([]byte{1, 0, 0, 255, 6, 0, 1, 128}),
+		"fonts/COMIX.FNT":        string([]byte{2, 0, 1, 255, 6, 0, 2, 0xa0}),
 		"gamedata/help.tdf":      "[Help]{Line0=A|Attack;}",
 		"camps/Arm Campaign.tdf": "[HEADER]{campaignside=ARM;}[MISSION0]{missionfile=test.ota;missionname=First;}",
 		"camps/useonly/ac01.tdf": "[ARMCOM]{}[ARMFLASH]{}",
@@ -926,7 +927,8 @@ func TestIncludeAssetsAndStandaloneVerify(t *testing.T) {
 		"data/intro.zrb",
 		"unitpics/armcom.png",
 		"guis/mainmenu.lua",
-		"guis/ARMBUTT.FNT",
+		"guis/armbutt.png",
+		"fonts/comix.png",
 	} {
 		if _, err := os.Stat(filepath.Join(outFull, filepath.FromSlash(rel))); err != nil {
 			t.Fatalf("missing expected standalone file %s: %v", rel, err)
@@ -941,6 +943,10 @@ func TestIncludeAssetsAndStandaloneVerify(t *testing.T) {
 		"unitpics/armcom.pcx",
 		"guis/MAINMENU.GUI",
 		"guis/mainmenu.gui",
+		"guis/ARMBUTT.FNT",
+		"guis/armbutt.fnt",
+		"fonts/COMIX.FNT",
+		"fonts/comix.fnt",
 		"gamedata/los.tdf",
 		"gamedata/meteor.tdf",
 		"gamedata/translate.tdf",

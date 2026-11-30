@@ -186,9 +186,10 @@ func TestMissingMandatoryFailsBeforeClientWithDiagnostic(t *testing.T) {
 	if err != nil {
 		t.Fatalf("battleSide: %v", err)
 	}
-	mandatoryFont := "fonts/" + strings.ToLower(side.Font) + ".fnt"
+	mandatoryStem := "fonts/" + strings.ToLower(side.Font)
+	mandatoryFont := mandatoryStem + ".fnt"
 	providers := cs.unmappedMount.Providers()
-	hfs := newHiddenFS(cs.fs, providers, mandatoryFont)
+	hfs := newHiddenFS(cs.fs, providers, mandatoryFont, mandatoryStem+".png")
 	_, err = loadRetailBattleHUD(hfs, sess, sess.Catalog, pal, nil, newBattleWindowContext(cs, nil))
 	if err == nil {
 		t.Fatalf("expected HUD load to fail when mandatory font %s missing", mandatoryFont)

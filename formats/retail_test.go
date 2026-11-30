@@ -57,7 +57,7 @@ func TestRetailMainMenuResources(t *testing.T) {
 			}
 			return nil
 		}},
-		{"fonts/SMLFONT.FNT", func() error {
+		{"fonts/smlfont", func() error {
 			fnt, err := LoadFNTFile(fs, "fonts/smlfont.fnt")
 			if err != nil {
 				return err
@@ -103,7 +103,7 @@ func TestRetailMainMenuResources(t *testing.T) {
 		}},
 	}
 	for _, check := range checks {
-		if check.path != "units/armflash" && check.path != "unitpics/armflash" && check.path != "guis/mainmenu" {
+		if check.path != "units/armflash" && check.path != "unitpics/armflash" && check.path != "guis/mainmenu" && check.path != "fonts/smlfont" {
 			if _, err := fs.Stat(check.path); err != nil {
 				t.Fatalf("missing %s: %v", check.path, err)
 			}

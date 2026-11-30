@@ -66,11 +66,17 @@ func LoadFNT(data []byte) (*FNT, error) {
 	return fnt, nil
 }
 
-// LoadFNTFile reads and decodes a font from the VFS.
+// LoadFNTFile reads and decodes a font from the VFS, preferring .png over .fnt
+// when both exist at equal or higher mount precedence while honoring a higher-
+// precedence .fnt override.
 func LoadFNTFile(fs vfs.FSOps, name string) (*FNT, error) {
-	data, err := readVFS(fs, name)
+	chosen, isPNG := resolveFNTFile(fs, name)
+	data, err := readVFS(fs, chosen)
 	if err != nil {
 		return nil, err
+	}
+	if isPNG || HasPNGSignature(data) {
+		return LoadFNTPNG(data)
 	}
 	return LoadFNT(data)
 }

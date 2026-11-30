@@ -84,6 +84,8 @@ func parseAndMeasure(ext string, data []byte) corpusFile {
 		_, f.err = formats.LoadPCX(data)
 	case ".png":
 		_, f.err = formats.LoadPNGBitmap(data)
+	case "fnt/.png":
+		_, f.err = formats.LoadFNTPNG(data)
 	case ".fnt":
 		_, f.err = formats.LoadFNT(data)
 	case ".wav":
@@ -151,6 +153,9 @@ func TestFormatCoverage(t *testing.T) {
 		case ".tdf", ".fbi", ".ota", ".gui", ".pal", ".tnt", ".3do", ".gaf", ".pcx", ".png", ".fnt", ".wav":
 			// .cob joins this walk when formats gains a COB loader (phase 6
 			// owns it); there is nothing to exercise today.
+			if ext == ".png" && (strings.HasPrefix(record.LogicalPath, "fonts/") || strings.HasPrefix(record.LogicalPath, "guis/")) {
+				ext = "fnt/.png"
+			}
 		case ".lua":
 			if !strings.HasPrefix(record.LogicalPath, "guis/") {
 				continue

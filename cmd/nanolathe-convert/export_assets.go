@@ -179,6 +179,30 @@ func exportAssets(fs vfs.FSOps, opts exportOptions, rep *exportReport) error {
 					continue
 				}
 			}
+			if strings.EqualFold(path.Ext(lp), ".fnt") {
+				pngSibling := strings.TrimSuffix(lp, path.Ext(lp)) + ".png"
+				if pngInfo, statErr := fs.Stat(pngSibling); statErr == nil && !pngInfo.IsDir {
+					if compareMountPrecedence(pngInfo.Source, entry.Source) >= 0 {
+						continue
+					}
+				}
+				rawFNT, readErr := fs.ReadFileLimit(entry.Path, 16<<20)
+				if readErr != nil {
+					return fmt.Errorf("nanolathe: reading FNT asset %s: %w", entry.Path, readErr)
+				}
+				if decoded, fntErr := formats.LoadFNT(rawFNT); fntErr == nil {
+					pngBytes, encErr := formats.EncodeFNTPNG(decoded)
+					if encErr != nil {
+						return fmt.Errorf("nanolathe: encoding FNT PNG asset for %s: %w", entry.Path, encErr)
+					}
+					pngRel := strings.TrimSuffix(lp, path.Ext(lp)) + ".png"
+					if err := writeExportFile(opts.OutDir, pngRel, pngBytes); err != nil {
+						return err
+					}
+					rep.record(pngRel)
+					continue
+				}
+			}
 			outRel := normalizedAssetOutPath(entry)
 			if err := copyVFSFileStream(fs, opts.OutDir, entry.Path, outRel); err != nil {
 				return err

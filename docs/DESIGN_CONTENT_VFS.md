@@ -115,7 +115,7 @@ allocating presentation geometry or sorting a second time.
 | `LoadGUI`, `LoadGUIFile`, `LoadGUILuaFS`, `FormatGUILua`, `GUI`, `Gadget`, `CommonGadget` | Interface panel files in Lua (`guis/*.lua`), text `.gui` and legacy binary form, preferring `.lua` over `.gui` at equal or higher mount precedence | `[fmt gui]` `[02 §6]` |
 | `LoadOTA`, `OTA`, `OTASchema` | Map metadata over a TDF document: the global header, the schema probe, the language-prefixed strings | `[fmt ota]` `[02 §6]` |
 | `LoadPAL`, `LoadPaletteTable`, `Palette`, `PaletteTable` | The 768/1024-byte palette and the rectangular lookup tables built on it | `[fmt pal]` `[02 §7]` |
-| `LoadFNT`, `FNT`, `FNTGlyph` | The bitmap font: byte height, ignored byte, signed baseline, first code, per-glyph rasters | `[fmt fnt]` `[02 §7]` |
+| `LoadFNT`, `LoadFNTFile`, `LoadFNTPNG`, `EncodeFNTPNG`, `FNT`, `FNTGlyph` | The bitmap font in lossless 16x16 PNG glyph-sheet (`NF1`) or legacy `.fnt` form, preferring `.png` over `.fnt` at equal or higher mount precedence: byte height, ignored byte, signed baseline, first code, per-glyph rasters | `[fmt fnt]` `[02 §7]` |
 | `LoadPCX`, `PCX` | The run-length image used by the front end | `[fmt pcx]` `[02 §7]` |
 | `LoadWAV`, `LoadAudio`, `WAV` | PCM metadata for canonical RIFF/WAVE and the legacy container, sample bytes left in the VFS | `[fmt wav]` `[02 §7]` |
 | `zrb.New`, `Decoder.Next`, `Decoder.DecodeAudio` | Smacker 2 movie frames, palette history, static and dynamic Huffman trees, PCM/DPCM soundtrack; bounded state and explicit unsupported-codec rejection | `[fmt zrb]` |

@@ -103,6 +103,8 @@ func (g *gameShell) frontendFilesPresent(paths ...string) bool {
 		)
 		ext := path.Ext(p)
 		switch {
+		case strings.EqualFold(ext, ".fnt") || (strings.HasPrefix(strings.ToLower(p), "fonts/") && strings.EqualFold(ext, ".png")):
+			info, err = formats.StatFNTFile(g.cs.fs, p)
 		case strings.EqualFold(ext, ".pcx") || strings.EqualFold(ext, ".png"):
 			info, err = formats.StatBitmapFile(g.cs.fs, p)
 		case strings.EqualFold(ext, ".gui") || (strings.HasPrefix(strings.ToLower(p), "guis/") && strings.EqualFold(ext, ".lua")):
