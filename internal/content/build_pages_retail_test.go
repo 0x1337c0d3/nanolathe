@@ -5,6 +5,8 @@ package content
 import (
 	"fmt"
 	"testing"
+
+	"github.com/nanolathe-gg/nanolathe/formats"
 )
 
 // The page-count byte starts from the authored `guis/<unitname>N.GUI` probe
@@ -24,8 +26,7 @@ func TestBuildPageCountFollowsAuthoredPageWindowsAndDownloads(t *testing.T) {
 	pageWindows := func(name string) int {
 		n := 0
 		for page := 1; page <= 7; page++ {
-			info, err := fs.Stat(fmt.Sprintf("guis/%s%d.gui", name, page))
-			if err != nil || info.Size == 0 {
+			if !formats.HasNonEmptyGUIFile(fs, fmt.Sprintf("guis/%s%d.gui", name, page)) {
 				break
 			}
 			n = page

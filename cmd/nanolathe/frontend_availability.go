@@ -87,7 +87,7 @@ func (g *gameShell) hasFrontendCampaign() bool {
 }
 
 func (g *gameShell) frontendLoadDialogAvailable() bool {
-	if _, err := g.cs.fs.Stat(retailSaveLoadGUI); errors.Is(err, vfs.ErrNotFound) {
+	if _, err := formats.StatGUIFile(g.cs.fs, retailSaveLoadGUI); errors.Is(err, vfs.ErrNotFound) {
 		return g.frontendFilesPresent("guis/loadlist.gui")
 	}
 	return g.frontendFilesPresent(retailSaveLoadGUI, loadScreenMode.backdrop())
@@ -101,9 +101,13 @@ func (g *gameShell) frontendFilesPresent(paths ...string) bool {
 			info vfs.EntryInfo
 			err  error
 		)
-		if ext := path.Ext(p); strings.EqualFold(ext, ".pcx") || strings.EqualFold(ext, ".png") {
+		ext := path.Ext(p)
+		switch {
+		case strings.EqualFold(ext, ".pcx") || strings.EqualFold(ext, ".png"):
 			info, err = formats.StatBitmapFile(g.cs.fs, p)
-		} else {
+		case strings.EqualFold(ext, ".gui") || (strings.HasPrefix(strings.ToLower(p), "guis/") && strings.EqualFold(ext, ".lua")):
+			info, err = formats.StatGUIFile(g.cs.fs, p)
+		default:
 			info, err = g.cs.fs.Stat(p)
 		}
 		if errors.Is(err, vfs.ErrNotFound) || (err == nil && info.IsDir) {

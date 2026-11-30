@@ -8,6 +8,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/nanolathe-gg/nanolathe/formats"
 	"github.com/nanolathe-gg/nanolathe/internal/camera"
 	"github.com/nanolathe-gg/nanolathe/internal/content"
 	"github.com/nanolathe-gg/nanolathe/internal/gui"
@@ -101,7 +102,7 @@ func TestRetailARMLabGeneratedSecondPageQueuesWarriorAndFlea(t *testing.T) {
 	if cur == nil || cur.CommandPage.Page != 2 {
 		t.Fatalf("NEXT selected page %v, want ARMLAB page 2", cur)
 	}
-	if _, err := cs.fs.Stat("guis/armlab2.gui"); !errors.Is(err, vfs.ErrNotFound) {
+	if _, err := formats.StatGUIFile(cs.fs, "guis/armlab2.gui"); !errors.Is(err, vfs.ErrNotFound) {
 		t.Fatalf("guis/armlab2.gui unexpectedly exists or probe failed differently: %v", err)
 	}
 	generated, pageArt, err := b.hud.windowForRequired(b, cur)

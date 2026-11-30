@@ -7,7 +7,7 @@ import (
 	"github.com/nanolathe-gg/nanolathe/internal/content"
 )
 
-const validSelectorList = "modern-ai, gamedata/modern_ai, units, units/<id>, weapons, weapons/<group>, features, features/<subpath>, gamedata, gamedata/<name> (sidedata, moveinfo, sound, allsound, modern_ai), download, download/<name>, ai, ai/<name>, scripts, scripts/headers, scripts/<unit>, factions, factions/<id>, assets, assets/<dir>, mod-manifest"
+const validSelectorList = "modern-ai, gamedata/modern_ai, units, units/<id>, weapons, weapons/<group>, features, features/<subpath>, gamedata, gamedata/<name> (sidedata, moveinfo, sound, allsound, modern_ai), download, download/<name>, guis, guis/<name>, ai, ai/<name>, scripts, scripts/headers, scripts/<unit>, factions, factions/<id>, assets, assets/<dir>, mod-manifest"
 
 type selectorSet struct {
 	raw        string
@@ -26,6 +26,8 @@ type selectorSet struct {
 	allsound   bool
 	allDown    bool
 	downNames  map[string]bool
+	allGUIs    bool
+	guiNames   map[string]bool
 	allAI      bool
 	aiNames    map[string]bool
 	allScripts bool
@@ -45,6 +47,7 @@ func parseSelectors(raw string) (*selectorSet, error) {
 		weaponGrps: make(map[string]bool),
 		featPaths:  make(map[string]bool),
 		downNames:  make(map[string]bool),
+		guiNames:   make(map[string]bool),
 		aiNames:    make(map[string]bool),
 		scriptIDs:  make(map[string]bool),
 		factionIDs: make(map[string]bool),
@@ -122,6 +125,14 @@ func parseSelectors(raw string) (*selectorSet, error) {
 				return nil, fmt.Errorf("nanolathe: invalid selector %q: expected download/<name>; valid selectors: %s", tok, validSelectorList)
 			}
 			s.downNames[content.CanonicalKey(stem)] = true
+		case norm == "guis":
+			s.allGUIs = true
+		case strings.HasPrefix(norm, "guis/"):
+			stem := stripExt(strings.TrimPrefix(norm, "guis/"), ".gui", ".lua")
+			if stem == "" || strings.Contains(stem, "/") {
+				return nil, fmt.Errorf("nanolathe: invalid selector %q: expected guis/<name>; valid selectors: %s", tok, validSelectorList)
+			}
+			s.guiNames[content.CanonicalKey(stem)] = true
 		case norm == "ai":
 			s.allAI = true
 		case strings.HasPrefix(norm, "ai/"):
@@ -164,7 +175,7 @@ func parseSelectors(raw string) (*selectorSet, error) {
 	if !s.modernAI && !s.modManif && !s.allUnits && len(s.unitIDs) == 0 &&
 		!s.allWeapons && len(s.weaponGrps) == 0 && !s.allFeats && len(s.featPaths) == 0 &&
 		!s.sidedata && !s.moveinfo && !s.sound && !s.allsound &&
-		!s.allDown && len(s.downNames) == 0 && !s.allAI && len(s.aiNames) == 0 &&
+		!s.allDown && len(s.downNames) == 0 && !s.allGUIs && len(s.guiNames) == 0 && !s.allAI && len(s.aiNames) == 0 &&
 		!s.allScripts && !s.headers && len(s.scriptIDs) == 0 && !s.allFact && len(s.factionIDs) == 0 &&
 		!s.allAssets && len(s.assetDirs) == 0 {
 		return nil, fmt.Errorf("nanolathe: --only must name at least one selector; valid selectors: %s", validSelectorList)
@@ -199,6 +210,9 @@ func (s *selectorSet) wantsAnyFeatures() bool {
 }
 func (s *selectorSet) wantsAnyDownloads() bool {
 	return s.isFull() || s.allDown || len(s.downNames) > 0
+}
+func (s *selectorSet) wantsAnyGUIs() bool {
+	return s.isFull() || s.allGUIs || len(s.guiNames) > 0
 }
 func (s *selectorSet) wantsAnyAI() bool { return s.isFull() || s.allAI || len(s.aiNames) > 0 }
 func (s *selectorSet) wantsAnyScripts() bool {
@@ -287,6 +301,18 @@ func (s *selectorSet) matchDownload(stem string) bool {
 	return false
 }
 
+func (s *selectorSet) matchGUI(stem string) bool {
+	if s.isFull() || s.allGUIs {
+		return true
+	}
+	k := content.CanonicalKey(stem)
+	if s.guiNames[k] {
+		s.matched["guis/"+k] = true
+		return true
+	}
+	return false
+}
+
 func (s *selectorSet) matchAI(stem string) bool {
 	if s.isFull() || s.allAI {
 		return true
@@ -346,6 +372,9 @@ func (s *selectorSet) verifyMatched(providers []string) error {
 		return err
 	}
 	if err := check("download/", s.downNames, "matching download menu file"); err != nil {
+		return err
+	}
+	if err := check("guis/", s.guiNames, "matching GUI panel file"); err != nil {
 		return err
 	}
 	if err := check("ai/", s.aiNames, "matching AI profile"); err != nil {

@@ -563,7 +563,8 @@ func TestRealGUIsAssetGuarded(t *testing.T) {
 		if e.IsDir {
 			continue
 		}
-		if !strings.HasSuffix(strings.ToLower(e.Name), ".gui") {
+		lower := strings.ToLower(e.Name)
+		if !strings.HasSuffix(lower, ".gui") && !strings.HasSuffix(lower, ".lua") {
 			continue
 		}
 		logical := "guis/" + e.Name

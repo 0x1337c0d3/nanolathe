@@ -1113,6 +1113,53 @@ func exportDownloads(fs vfs.FSOps, opts exportOptions, rep *exportReport) error 
 	return nil
 }
 
+func exportGUIs(fs vfs.FSOps, opts exportOptions, rep *exportReport) error {
+	entries, err := fs.ReadDir("guis")
+	if err != nil {
+		if errors.Is(err, vfs.ErrNotFound) {
+			return nil
+		}
+		return fmt.Errorf("nanolathe: listing guis/: %w", err)
+	}
+	selected := selectDualEntries(entries, ".gui")
+	sel := opts.Selectors
+	for _, e := range selected {
+		stem := stripExt(path.Base(e.Path), ".gui", ".lua")
+		if !sel.matchGUI(stem) {
+			continue
+		}
+		if isLuaLogicalPath(e.Path) {
+			if err := copyLuaWithDeps(fs, opts.OutDir, e.Path, luadata.EvalOptions{Limits: luadata.DefaultLimits()}, rep); err != nil {
+				return err
+			}
+			continue
+		}
+		data, err := fs.ReadFileLimit(e.Path, 1<<20)
+		if err != nil {
+			return fmt.Errorf("nanolathe: reading %s: %w", e.Path, err)
+		}
+		if len(data) == 0 {
+			// Preserve 0-byte .gui page-suppression overrides (e.g. Beta 98).
+			outLogical := "guis/" + strings.ToLower(stem) + ".gui"
+			if err := writeExportFile(opts.OutDir, outLogical, nil); err != nil {
+				return err
+			}
+			rep.record(outLogical)
+			continue
+		}
+		parsed, err := formats.LoadGUI(data)
+		if err != nil {
+			return fmt.Errorf("nanolathe: parsing GUI %s: %w", e.Path, err)
+		}
+		outLogical := "guis/" + strings.ToLower(stem) + ".lua"
+		if err := writeExportFile(opts.OutDir, outLogical, formats.FormatGUILua(parsed)); err != nil {
+			return err
+		}
+		rep.record(outLogical)
+	}
+	return nil
+}
+
 func formatAIProfileLua(directives []content.AIDirective) []byte {
 	// Check if clean { any/easy/medium/hard = { weights = ..., limits = ... } } form is 100% lossless:
 	// - every plan directive has exactly 1 valid plan arg ("any"/"easy"/"medium"/"hard")

@@ -27,8 +27,8 @@ func TestRetailMainMenuResources(t *testing.T) {
 		path string
 		ok   func() error
 	}{
-		{"guis/MAINMENU.GUI", func() error {
-			gui, err := LoadGUI(readMountedFile(t, fs, "guis/mainmenu.gui"))
+		{"guis/mainmenu", func() error {
+			gui, err := LoadGUIFile(fs, "guis/mainmenu.gui")
 			if err != nil {
 				return err
 			}
@@ -103,7 +103,7 @@ func TestRetailMainMenuResources(t *testing.T) {
 		}},
 	}
 	for _, check := range checks {
-		if check.path != "units/armflash" && check.path != "unitpics/armflash" {
+		if check.path != "units/armflash" && check.path != "unitpics/armflash" && check.path != "guis/mainmenu" {
 			if _, err := fs.Stat(check.path); err != nil {
 				t.Fatalf("missing %s: %v", check.path, err)
 			}

@@ -151,6 +151,11 @@ func TestFormatCoverage(t *testing.T) {
 		case ".tdf", ".fbi", ".ota", ".gui", ".pal", ".tnt", ".3do", ".gaf", ".pcx", ".png", ".fnt", ".wav":
 			// .cob joins this walk when formats gains a COB loader (phase 6
 			// owns it); there is nothing to exercise today.
+		case ".lua":
+			if !strings.HasPrefix(record.LogicalPath, "guis/") {
+				continue
+			}
+			ext = "guis/.lua"
 		default:
 			continue
 		}
@@ -175,6 +180,11 @@ func TestFormatCoverage(t *testing.T) {
 				j := jobsList[idx]
 				// The host's terrain read cap, the largest it has: community
 				// map packs carry terrain files of about 65 MiB.
+				if j.ext == "guis/.lua" {
+					_, err := formats.LoadGUILuaFS(fileSystem, j.path)
+					results[idx] = corpusFile{ext: j.ext, path: j.path, err: err}
+					continue
+				}
 				data, err := fileSystem.ReadFileLimit(j.path, content.RetailTNTBytes)
 				if err != nil {
 					results[idx] = corpusFile{ext: j.ext, path: j.path, err: err}

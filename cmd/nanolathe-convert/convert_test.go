@@ -881,6 +881,8 @@ func TestIncludeAssetsAndStandaloneVerify(t *testing.T) {
 		"music/track01.mp3":     "fake-mp3-bytes",
 		"Data/intro.zrb":        "fake-zrb-bytes",
 		"unitpics/ARMCOM.PCX":   miniPCX.String(),
+		"guis/MAINMENU.GUI":     "[GADGET0]{[COMMON]{id=0;name=HEADER;width=640;height=480;active=1;}panel=MAIN;}[GADGET1]{[COMMON]{id=1;name=SINGLE;xpos=10;ypos=20;width=96;height=20;active=1;}text=SINGLE;quickkey=83;}",
+		"guis/ARMBUTT.FNT":      "fake-fnt-bytes",
 		"gamedata/version.tdf":  "[VERSION]{version=3.1;}",
 		"units/.DS_Store":       "junk",
 		"maps/stray_ignore.tdf": "[STRAY]{}",
@@ -913,6 +915,8 @@ func TestIncludeAssetsAndStandaloneVerify(t *testing.T) {
 		"music/track01.mp3",
 		"data/intro.zrb",
 		"unitpics/armcom.png",
+		"guis/mainmenu.lua",
+		"guis/ARMBUTT.FNT",
 	} {
 		if _, err := os.Stat(filepath.Join(outFull, filepath.FromSlash(rel))); err != nil {
 			t.Fatalf("missing expected standalone file %s: %v", rel, err)
@@ -925,6 +929,8 @@ func TestIncludeAssetsAndStandaloneVerify(t *testing.T) {
 		"units/armcom.fbi",
 		"unitpics/ARMCOM.PCX",
 		"unitpics/armcom.pcx",
+		"guis/MAINMENU.GUI",
+		"guis/mainmenu.gui",
 	} {
 		if _, err := os.Stat(filepath.Join(outFull, filepath.FromSlash(excluded))); err == nil {
 			t.Fatalf("unexpected excluded file %s was exported", excluded)

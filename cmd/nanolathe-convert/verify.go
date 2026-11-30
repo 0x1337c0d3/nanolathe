@@ -4,12 +4,15 @@ import (
 	"errors"
 	"fmt"
 	"path"
+	"reflect"
 	"slices"
 	"sort"
 	"strings"
 
+	"github.com/nanolathe-gg/nanolathe/formats"
 	"github.com/nanolathe-gg/nanolathe/internal/cob"
 	"github.com/nanolathe-gg/nanolathe/internal/content"
+	"github.com/nanolathe-gg/nanolathe/internal/gui"
 	"github.com/nanolathe-gg/nanolathe/internal/mission"
 	"github.com/nanolathe-gg/nanolathe/vfs"
 )
@@ -46,6 +49,8 @@ func isConvertiblePath(name string, extraDeps map[string]bool) bool {
 	case strings.HasPrefix(p, "ai/") && (strings.HasSuffix(p, ".txt") || strings.HasSuffix(p, ".lua")):
 		return true
 	case strings.HasPrefix(p, "download/") && (strings.HasSuffix(p, ".tdf") || strings.HasSuffix(p, ".lua")):
+		return true
+	case strings.HasPrefix(p, "guis/") && (strings.HasSuffix(p, ".gui") || strings.HasSuffix(p, ".lua")):
 		return true
 	case strings.HasPrefix(p, "scripts/") && (strings.HasSuffix(p, ".cob") || strings.HasSuffix(p, ".bos") || strings.HasSuffix(p, ".h")):
 		return true
@@ -522,17 +527,24 @@ func runVerify(srcView vfs.FSOps, outDir string, limits content.Limits, lang str
 		return fmt.Errorf("nanolathe: verify: compiling exported overlay catalog failed: %w", err)
 	}
 
+	var srcTr, dstTr gui.CaptionTranslator
 	if lang != "" {
-		srcTr, err := content.LoadTranslationTable(srcView, lang)
+		st, err := content.LoadTranslationTable(srcView, lang)
 		if err != nil {
 			return fmt.Errorf("nanolathe: verify: loading source translation %q: %w", lang, err)
 		}
-		dstTr, err := content.LoadTranslationTable(dstView, lang)
+		dt, err := content.LoadTranslationTable(dstView, lang)
 		if err != nil {
 			return fmt.Errorf("nanolathe: verify: loading exported translation %q: %w", lang, err)
 		}
-		if (srcTr == nil) != (dstTr == nil) {
-			return fmt.Errorf("nanolathe: verify: translation table %q presence mismatch (%v vs %v)", lang, srcTr != nil, dstTr != nil)
+		if (st == nil) != (dt == nil) {
+			return fmt.Errorf("nanolathe: verify: translation table %q presence mismatch (%v vs %v)", lang, st != nil, dt != nil)
+		}
+		if st != nil {
+			srcTr = st
+		}
+		if dt != nil {
+			dstTr = dt
 		}
 	}
 
@@ -597,6 +609,44 @@ func runVerify(srcView vfs.FSOps, outDir string, limits content.Limits, lang str
 	if err := compareModernAI(srcCat, dstCat); err != nil {
 		return err
 	}
+	if err := compareGUIs(srcView, dstView, srcTr, dstTr); err != nil {
+		return err
+	}
+	return nil
+}
+
+func compareGUIs(srcView, dstView vfs.FSOps, srcTr, dstTr gui.CaptionTranslator) error {
+	entries, err := srcView.ReadDir("guis")
+	if err != nil {
+		if errors.Is(err, vfs.ErrNotFound) {
+			return nil
+		}
+		return fmt.Errorf("nanolathe: verify: listing source guis/: %w", err)
+	}
+	selected := selectDualEntries(entries, ".gui")
+	for _, e := range selected {
+		stem := stripExt(path.Base(e.Path), ".gui", ".lua")
+		logical := "guis/" + strings.ToLower(stem) + ".gui"
+		sHas := formats.HasNonEmptyGUIFile(srcView, logical)
+		dHas := formats.HasNonEmptyGUIFile(dstView, logical)
+		if sHas != dHas {
+			return fmt.Errorf("nanolathe: verify GUI %s: non-empty presence mismatch (%v vs %v)", logical, sHas, dHas)
+		}
+		if !sHas {
+			continue
+		}
+		sWin, sErr := gui.LoadWithTranslation(srcView, logical, srcTr)
+		dWin, dErr := gui.LoadWithTranslation(dstView, logical, dstTr)
+		if (sErr == nil) != (dErr == nil) {
+			return fmt.Errorf("nanolathe: verify GUI %s: load error mismatch (src=%v dst=%v)", logical, sErr, dErr)
+		}
+		if sErr != nil {
+			continue
+		}
+		if !reflect.DeepEqual(sWin, dWin) {
+			return fmt.Errorf("nanolathe: verify GUI %s: compiled Window mismatch between source and Lua export", logical)
+		}
+	}
 	return nil
 }
 
@@ -644,6 +694,9 @@ func verifyStandaloneBase(srcView vfs.FSOps, outDir string, limits content.Limit
 		return err
 	}
 	if err := compareModernAI(srcCat, dstCat); err != nil {
+		return err
+	}
+	if err := compareGUIs(srcView, standaloneFS, nil, nil); err != nil {
 		return err
 	}
 	if len(srcCat.Maps) != len(dstCat.Maps) {

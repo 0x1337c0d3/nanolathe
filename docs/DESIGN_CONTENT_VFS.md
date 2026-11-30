@@ -112,7 +112,7 @@ allocating presentation geometry or sorting a second time.
 | `LoadGAF`, `GAF`, `GAFEntry`, `GAFFrame` | The animation archive: entries, frame references, sub-frames, the transparent index | `[fmt gaf]` `[02 §6]` |
 | `LoadTNT`, `TNT`, `TNTAttribute`, `TNTFeatureRecord` | The map terrain file: version word, tile index, per-cell attributes, feature records | `[fmt tnt]` `[02 §6]` |
 | `LoadThreeDO`, `ThreeDO`, `ThreeDOObject`, `ThreeDOPrimitive` | The lossless model archive: the object tree with pointer relocation, authored selection word, vertices, primitives in authored order, texture names, source offsets and raw bytes | `[fmt 3do]` `[02 "Model archive (3DO)"]` |
-| `LoadGUI`, `GUI`, `Gadget`, `CommonGadget` | Interface panel files, text and binary form | `[fmt gui]` `[02 §6]` |
+| `LoadGUI`, `LoadGUIFile`, `LoadGUILuaFS`, `FormatGUILua`, `GUI`, `Gadget`, `CommonGadget` | Interface panel files in Lua (`guis/*.lua`), text `.gui` and legacy binary form, preferring `.lua` over `.gui` at equal or higher mount precedence | `[fmt gui]` `[02 §6]` |
 | `LoadOTA`, `OTA`, `OTASchema` | Map metadata over a TDF document: the global header, the schema probe, the language-prefixed strings | `[fmt ota]` `[02 §6]` |
 | `LoadPAL`, `LoadPaletteTable`, `Palette`, `PaletteTable` | The 768/1024-byte palette and the rectangular lookup tables built on it | `[fmt pal]` `[02 §7]` |
 | `LoadFNT`, `FNT`, `FNTGlyph` | The bitmap font: byte height, ignored byte, signed baseline, first code, per-glyph rasters | `[fmt fnt]` `[02 §7]` |

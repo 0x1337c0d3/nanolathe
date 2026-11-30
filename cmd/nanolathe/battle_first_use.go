@@ -3,6 +3,7 @@ package main
 import (
 	"strings"
 
+	"github.com/nanolathe-gg/nanolathe/formats"
 	"github.com/nanolathe-gg/nanolathe/internal/content"
 )
 
@@ -39,7 +40,7 @@ func (h *retailBattleHUD) preloadBuildPages(cat *content.Catalog) {
 		}
 		for page := 1; page < int(u.BuildPageCount); page++ {
 			name := commandWindowName(h.side.NamePrefix, u.UnitName, true, page)
-			if _, err := h.fs.Stat("guis/" + name + ".gui"); err != nil {
+			if !formats.HasNonEmptyGUIFile(h.fs, "guis/"+name+".gui") {
 				continue
 			}
 			h.loadWindow(name)

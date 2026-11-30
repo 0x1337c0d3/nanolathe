@@ -63,11 +63,7 @@ func LoadWithTranslation(fs vfs.FSOps, name string, captions CaptionTranslator) 
 	if fs == nil {
 		return nil, fmt.Errorf("gui: nil VFS")
 	}
-	data, err := fs.ReadFileLimit(name, 1<<20)
-	if err != nil {
-		return nil, fmt.Errorf("gui: %s: %w", name, err)
-	}
-	fGui, err := formats.LoadGUI(data)
+	fGui, err := formats.LoadGUIFile(fs, name)
 	if err != nil {
 		return nil, fmt.Errorf("gui: %s: %w", name, err)
 	}

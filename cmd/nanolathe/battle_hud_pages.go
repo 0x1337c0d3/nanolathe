@@ -142,7 +142,7 @@ func (h *retailBattleHUD) numberedPage(name string, pageNumber int, placements [
 	physical := h.windows[name] != nil
 	if !physical {
 		logical := "guis/" + name + ".gui"
-		if info, err := h.fs.Stat(logical); err == nil {
+		if info, err := formats.StatGUIFile(h.fs, logical); err == nil {
 			physical = info.Size > 0
 		} else {
 			if !errors.Is(err, vfs.ErrNotFound) {

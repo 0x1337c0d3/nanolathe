@@ -310,14 +310,10 @@ func fillInstalledProducts(fs vfs.FSOps, units map[string]*UnitDef, menus map[st
 		}
 		for page := 1; ; page++ {
 			path := "guis/" + name + strconv.Itoa(page) + ".gui"
-			if info, err := fs.Stat(path); err != nil || info.Size <= 0 {
+			if !formats.HasNonEmptyGUIFile(fs, path) {
 				break
 			}
-			data, err := fs.ReadFileLimit(path, 1<<20)
-			if err != nil {
-				continue
-			}
-			gui, err := formats.LoadGUI(data)
+			gui, err := formats.LoadGUIFile(fs, path)
 			if err != nil {
 				continue
 			}

@@ -1618,8 +1618,7 @@ func fillUnitRecordBuildPages(fs vfs.FSOps, records []*UnitDef) {
 		return
 	}
 	exists := func(name string) bool {
-		info, err := fs.Stat("guis/" + name + ".gui")
-		return err == nil && info.Size > 0
+		return formats.HasNonEmptyGUIFile(fs, "guis/"+name+".gui")
 	}
 	for _, u := range records {
 		name := CanonicalKey(u.UnitName)

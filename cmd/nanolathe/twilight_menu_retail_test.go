@@ -9,6 +9,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/nanolathe-gg/nanolathe/formats"
 	"github.com/nanolathe-gg/nanolathe/internal/frame"
 	"github.com/nanolathe-gg/nanolathe/internal/session"
 	"github.com/nanolathe-gg/nanolathe/internal/testsupport"
@@ -28,7 +29,7 @@ func TestRetailTwilightBuilderMenuSources(t *testing.T) {
 	}
 	defer cs.Close()
 	for _, logical := range []string{"guis/armlab2.gui", "guis/corcom4.gui"} {
-		info, err := cs.fs.Stat(logical)
+		info, err := formats.StatGUIFile(cs.fs, logical)
 		if err != nil || info.Size != 0 {
 			t.Fatalf("Beta 98 empty page %s: size=%d error=%v", logical, info.Size, err)
 		}
