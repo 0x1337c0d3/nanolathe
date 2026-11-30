@@ -45,8 +45,8 @@ type nlFrontend struct {
 	homePointerX    float64
 	homePointerY    float64
 	campaign        nlCampaignState
-	briefing  nlBriefingState
-	skirmish  nlSkirmishState
+	briefing        nlBriefingState
+	skirmish        nlSkirmishState
 
 	results     frame.ResultView
 	resultsOpen bool
