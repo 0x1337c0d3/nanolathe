@@ -174,7 +174,7 @@ executable's own `[02 R-CAT-01 §5]`:
 5. sides (`gamedata/sidedata.lua` / `gamedata/sidedata.tdf`), sounds (`gamedata/sound.lua` / `gamedata/sound.tdf` and the
    aliases in `gamedata/allsound.lua` / `gamedata/allsound.tdf`), map headers (`maps/*.ota` paired with
    `maps/*.tnt`), AI profiles (`ai/*.lua` / `ai/*.txt`), and `gamedata/modern_ai.lua` overlay onto embedded defaults;
-6. battle tables (`gamedata/los.tdf`, `gamedata/meteor.tdf`) and the authored
+6. battle tables (`gamedata/los.lua` / `gamedata/los.tdf`, `gamedata/meteor.lua` / `gamedata/meteor.tdf`), translations (`gamedata/translate.lua` / `gamedata/translate.tdf`), keyboard help (`gamedata/help.lua` / `gamedata/help.tdf`), optional Survival rosters (`gamedata/survival_roster.lua` / `gamedata/survival_roster.tdf`), campaigns and mission unit allow-lists (`camps/*.lua` / `camps/*.tdf`, `camps/useonly/*.lua` / `camps/useonly/*.tdf`), and the authored
    sight shapes `[03 §3.2]`;
 7. link: unit weapon slots resolve against the finished weapon table; build
    menus compile from the side data and unit `canbuild` lists; the model catalog is sorted and per-unit

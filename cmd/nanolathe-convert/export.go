@@ -106,6 +106,31 @@ func runExport(fs vfs.FSOps, providers []string, opts exportOptions) (*exportRep
 			return nil, err
 		}
 	}
+	if sel.wantsLOS() {
+		if err := exportLOS(fs, opts, rep); err != nil {
+			return nil, err
+		}
+	}
+	if sel.wantsMeteor() {
+		if err := exportMeteor(fs, opts, rep); err != nil {
+			return nil, err
+		}
+	}
+	if sel.wantsTranslate() {
+		if err := exportTranslate(fs, opts.OutDir, rep); err != nil {
+			return nil, err
+		}
+	}
+	if sel.wantsHelp() {
+		if err := exportHelp(fs, opts.OutDir, rep); err != nil {
+			return nil, err
+		}
+	}
+	if sel.wantsSurvivalRoster() {
+		if err := exportSurvivalRoster(fs, opts.OutDir, rep); err != nil {
+			return nil, err
+		}
+	}
 	if sel.wantsAnyUnits() || sel.wantsAnyScripts() {
 		if err := exportUnitsAndScripts(fs, opts, rep); err != nil {
 			return nil, err
@@ -128,6 +153,16 @@ func runExport(fs vfs.FSOps, providers []string, opts exportOptions) (*exportRep
 	}
 	if sel.wantsAnyGUIs() {
 		if err := exportGUIs(fs, opts, rep); err != nil {
+			return nil, err
+		}
+	}
+	if sel.wantsAnyCamps() {
+		if err := exportCampaigns(fs, opts, rep); err != nil {
+			return nil, err
+		}
+	}
+	if sel.wantsAnyUseOnly() {
+		if err := exportUseOnly(fs, opts, rep); err != nil {
 			return nil, err
 		}
 	}

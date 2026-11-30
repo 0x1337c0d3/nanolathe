@@ -7,52 +7,63 @@ import (
 	"github.com/nanolathe-gg/nanolathe/internal/content"
 )
 
-const validSelectorList = "modern-ai, gamedata/modern_ai, units, units/<id>, weapons, weapons/<group>, features, features/<subpath>, gamedata, gamedata/<name> (sidedata, moveinfo, sound, allsound, modern_ai), download, download/<name>, guis, guis/<name>, ai, ai/<name>, scripts, scripts/headers, scripts/<unit>, factions, factions/<id>, assets, assets/<dir>, mod-manifest"
+const validSelectorList = "modern-ai, gamedata/modern_ai, units, units/<id>, weapons, weapons/<group>, features, features/<subpath>, gamedata, gamedata/<name> (sidedata, moveinfo, sound, allsound, los, meteor, translate, help, survival_roster, modern_ai), download, download/<name>, guis, guis/<name>, camps, camps/<name>, camps/useonly, camps/useonly/<name>, ai, ai/<name>, scripts, scripts/headers, scripts/<unit>, factions, factions/<id>, assets, assets/<dir>, mod-manifest"
 
 type selectorSet struct {
-	raw        string
-	selective  bool
-	modernAI   bool
-	modManif   bool
-	allUnits   bool
-	unitIDs    map[string]bool
-	allWeapons bool
-	weaponGrps map[string]bool
-	allFeats   bool
-	featPaths  map[string]bool
-	sidedata   bool
-	moveinfo   bool
-	sound      bool
-	allsound   bool
-	allDown    bool
-	downNames  map[string]bool
-	allGUIs    bool
-	guiNames   map[string]bool
-	allAI      bool
-	aiNames    map[string]bool
-	allScripts bool
-	headers    bool
-	scriptIDs  map[string]bool
-	allFact    bool
-	factionIDs map[string]bool
-	allAssets  bool
-	assetDirs  map[string]bool
-	matched    map[string]bool
+	raw            string
+	selective      bool
+	modernAI       bool
+	modManif       bool
+	allUnits       bool
+	unitIDs        map[string]bool
+	allWeapons     bool
+	weaponGrps     map[string]bool
+	allFeats       bool
+	featPaths      map[string]bool
+	sidedata       bool
+	moveinfo       bool
+	sound          bool
+	allsound       bool
+	los            bool
+	meteor         bool
+	translate      bool
+	help           bool
+	survivalRoster bool
+	allDown        bool
+	downNames      map[string]bool
+	allGUIs        bool
+	guiNames       map[string]bool
+	allCamps       bool
+	campNames      map[string]bool
+	allUseOnly     bool
+	useOnlyNames   map[string]bool
+	allAI          bool
+	aiNames        map[string]bool
+	allScripts     bool
+	headers        bool
+	scriptIDs      map[string]bool
+	allFact        bool
+	factionIDs     map[string]bool
+	allAssets      bool
+	assetDirs      map[string]bool
+	matched        map[string]bool
 }
 
 func parseSelectors(raw string) (*selectorSet, error) {
 	s := &selectorSet{
-		raw:        raw,
-		unitIDs:    make(map[string]bool),
-		weaponGrps: make(map[string]bool),
-		featPaths:  make(map[string]bool),
-		downNames:  make(map[string]bool),
-		guiNames:   make(map[string]bool),
-		aiNames:    make(map[string]bool),
-		scriptIDs:  make(map[string]bool),
-		factionIDs: make(map[string]bool),
-		assetDirs:  make(map[string]bool),
-		matched:    make(map[string]bool),
+		raw:          raw,
+		unitIDs:      make(map[string]bool),
+		weaponGrps:   make(map[string]bool),
+		featPaths:    make(map[string]bool),
+		downNames:    make(map[string]bool),
+		guiNames:     make(map[string]bool),
+		campNames:    make(map[string]bool),
+		useOnlyNames: make(map[string]bool),
+		aiNames:      make(map[string]bool),
+		scriptIDs:    make(map[string]bool),
+		factionIDs:   make(map[string]bool),
+		assetDirs:    make(map[string]bool),
+		matched:      make(map[string]bool),
 	}
 	trimmed := strings.TrimSpace(raw)
 	if trimmed == "" {
@@ -101,6 +112,11 @@ func parseSelectors(raw string) (*selectorSet, error) {
 			s.moveinfo = true
 			s.sound = true
 			s.allsound = true
+			s.los = true
+			s.meteor = true
+			s.translate = true
+			s.help = true
+			s.survivalRoster = true
 		case strings.HasPrefix(norm, "gamedata/"):
 			name := stripExt(strings.TrimPrefix(norm, "gamedata/"), ".tdf", ".lua")
 			switch name {
@@ -112,6 +128,16 @@ func parseSelectors(raw string) (*selectorSet, error) {
 				s.sound = true
 			case "allsound":
 				s.allsound = true
+			case "los":
+				s.los = true
+			case "meteor":
+				s.meteor = true
+			case "translate":
+				s.translate = true
+			case "help":
+				s.help = true
+			case "survival_roster":
+				s.survivalRoster = true
 			case "modern_ai":
 				s.modernAI = true
 			default:
@@ -133,6 +159,23 @@ func parseSelectors(raw string) (*selectorSet, error) {
 				return nil, fmt.Errorf("nanolathe: invalid selector %q: expected guis/<name>; valid selectors: %s", tok, validSelectorList)
 			}
 			s.guiNames[content.CanonicalKey(stem)] = true
+		case norm == "camps":
+			s.allCamps = true
+			s.allUseOnly = true
+		case norm == "camps/useonly":
+			s.allUseOnly = true
+		case strings.HasPrefix(norm, "camps/useonly/"):
+			stem := stripExt(strings.TrimPrefix(norm, "camps/useonly/"), ".tdf", ".lua")
+			if stem == "" || strings.Contains(stem, "/") {
+				return nil, fmt.Errorf("nanolathe: invalid selector %q: expected camps/useonly/<name>; valid selectors: %s", tok, validSelectorList)
+			}
+			s.useOnlyNames[content.CanonicalKey(stem)] = true
+		case strings.HasPrefix(norm, "camps/"):
+			stem := stripExt(strings.TrimPrefix(norm, "camps/"), ".tdf", ".lua")
+			if stem == "" || strings.Contains(stem, "/") {
+				return nil, fmt.Errorf("nanolathe: invalid selector %q: expected camps/<name>; valid selectors: %s", tok, validSelectorList)
+			}
+			s.campNames[content.CanonicalKey(stem)] = true
 		case norm == "ai":
 			s.allAI = true
 		case strings.HasPrefix(norm, "ai/"):
@@ -175,7 +218,10 @@ func parseSelectors(raw string) (*selectorSet, error) {
 	if !s.modernAI && !s.modManif && !s.allUnits && len(s.unitIDs) == 0 &&
 		!s.allWeapons && len(s.weaponGrps) == 0 && !s.allFeats && len(s.featPaths) == 0 &&
 		!s.sidedata && !s.moveinfo && !s.sound && !s.allsound &&
-		!s.allDown && len(s.downNames) == 0 && !s.allGUIs && len(s.guiNames) == 0 && !s.allAI && len(s.aiNames) == 0 &&
+		!s.los && !s.meteor && !s.translate && !s.help && !s.survivalRoster &&
+		!s.allDown && len(s.downNames) == 0 && !s.allGUIs && len(s.guiNames) == 0 &&
+		!s.allCamps && len(s.campNames) == 0 && !s.allUseOnly && len(s.useOnlyNames) == 0 &&
+		!s.allAI && len(s.aiNames) == 0 &&
 		!s.allScripts && !s.headers && len(s.scriptIDs) == 0 && !s.allFact && len(s.factionIDs) == 0 &&
 		!s.allAssets && len(s.assetDirs) == 0 {
 		return nil, fmt.Errorf("nanolathe: --only must name at least one selector; valid selectors: %s", validSelectorList)
@@ -195,13 +241,18 @@ func stripExt(s string, exts ...string) string {
 
 func (s *selectorSet) isFull() bool { return !s.selective }
 
-func (s *selectorSet) wantsModernAI() bool { return s.isFull() || s.modernAI }
-func (s *selectorSet) wantsSidedata() bool { return s.isFull() || s.sidedata }
-func (s *selectorSet) wantsMoveinfo() bool { return s.isFull() || s.moveinfo }
-func (s *selectorSet) wantsSound() bool    { return s.isFull() || s.sound }
-func (s *selectorSet) wantsAllSound() bool { return s.isFull() || s.allsound }
-func (s *selectorSet) wantsHeaders() bool  { return s.isFull() || s.headers }
-func (s *selectorSet) wantsAnyUnits() bool { return s.isFull() || s.allUnits || len(s.unitIDs) > 0 }
+func (s *selectorSet) wantsModernAI() bool       { return s.isFull() || s.modernAI }
+func (s *selectorSet) wantsSidedata() bool       { return s.isFull() || s.sidedata }
+func (s *selectorSet) wantsMoveinfo() bool       { return s.isFull() || s.moveinfo }
+func (s *selectorSet) wantsSound() bool          { return s.isFull() || s.sound }
+func (s *selectorSet) wantsAllSound() bool       { return s.isFull() || s.allsound }
+func (s *selectorSet) wantsLOS() bool            { return s.isFull() || s.los }
+func (s *selectorSet) wantsMeteor() bool         { return s.isFull() || s.meteor }
+func (s *selectorSet) wantsTranslate() bool      { return s.isFull() || s.translate }
+func (s *selectorSet) wantsHelp() bool           { return s.isFull() || s.help }
+func (s *selectorSet) wantsSurvivalRoster() bool { return s.isFull() || s.survivalRoster }
+func (s *selectorSet) wantsHeaders() bool        { return s.isFull() || s.headers }
+func (s *selectorSet) wantsAnyUnits() bool       { return s.isFull() || s.allUnits || len(s.unitIDs) > 0 }
 func (s *selectorSet) wantsAnyWeapons() bool {
 	return s.isFull() || s.allWeapons || len(s.weaponGrps) > 0
 }
@@ -213,6 +264,12 @@ func (s *selectorSet) wantsAnyDownloads() bool {
 }
 func (s *selectorSet) wantsAnyGUIs() bool {
 	return s.isFull() || s.allGUIs || len(s.guiNames) > 0
+}
+func (s *selectorSet) wantsAnyCamps() bool {
+	return s.isFull() || s.allCamps || len(s.campNames) > 0
+}
+func (s *selectorSet) wantsAnyUseOnly() bool {
+	return s.isFull() || s.allUseOnly || len(s.useOnlyNames) > 0
 }
 func (s *selectorSet) wantsAnyAI() bool { return s.isFull() || s.allAI || len(s.aiNames) > 0 }
 func (s *selectorSet) wantsAnyScripts() bool {
@@ -313,6 +370,30 @@ func (s *selectorSet) matchGUI(stem string) bool {
 	return false
 }
 
+func (s *selectorSet) matchCampaign(stem string) bool {
+	if s.isFull() || s.allCamps {
+		return true
+	}
+	k := content.CanonicalKey(stem)
+	if s.campNames[k] {
+		s.matched["camps/"+k] = true
+		return true
+	}
+	return false
+}
+
+func (s *selectorSet) matchUseOnly(stem string) bool {
+	if s.isFull() || s.allUseOnly {
+		return true
+	}
+	k := content.CanonicalKey(stem)
+	if s.useOnlyNames[k] {
+		s.matched["camps/useonly/"+k] = true
+		return true
+	}
+	return false
+}
+
 func (s *selectorSet) matchAI(stem string) bool {
 	if s.isFull() || s.allAI {
 		return true
@@ -375,6 +456,12 @@ func (s *selectorSet) verifyMatched(providers []string) error {
 		return err
 	}
 	if err := check("guis/", s.guiNames, "matching GUI panel file"); err != nil {
+		return err
+	}
+	if err := check("camps/", s.campNames, "matching campaign file"); err != nil {
+		return err
+	}
+	if err := check("camps/useonly/", s.useOnlyNames, "matching campaign UseOnlyUnits file"); err != nil {
 		return err
 	}
 	if err := check("ai/", s.aiNames, "matching AI profile"); err != nil {

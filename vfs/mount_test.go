@@ -39,14 +39,12 @@ func TestMountRetailInstall(t *testing.T) {
 		t.Fatalf("mounted %d providers, want %d (no archive may be dropped)", fileSystem.MountCount(), want)
 	}
 
-	for _, required := range []string{"gamedata/los.tdf", "palettes/palette.pal"} {
-		if _, err := fileSystem.Stat(required); err != nil {
-			t.Errorf("%s: %v", required, err)
-		}
+	if _, err := fileSystem.Stat("palettes/palette.pal"); err != nil {
+		t.Errorf("palettes/palette.pal: %v", err)
 	}
 	if archives == 0 {
 		for _, required := range []string{
-			"gamedata/moveinfo.lua", "gamedata/sidedata.lua",
+			"gamedata/los.lua", "gamedata/moveinfo.lua", "gamedata/sidedata.lua",
 			"units/armcom.lua", "ai/default.lua",
 		} {
 			if _, err := fileSystem.Stat(required); err != nil {
@@ -56,7 +54,7 @@ func TestMountRetailInstall(t *testing.T) {
 		return
 	}
 	for _, required := range []string{
-		"gamedata/moveinfo.tdf", "gamedata/sidedata.tdf",
+		"gamedata/los.tdf", "gamedata/moveinfo.tdf", "gamedata/sidedata.tdf",
 		"units/armcom.fbi", "ai/default.txt",
 	} {
 		if _, err := fileSystem.Stat(required); err != nil {
@@ -79,25 +77,30 @@ func TestMountRetailInstall(t *testing.T) {
 // intra-tier ordering divergence auditable.
 func TestLooseShadowsArchive(t *testing.T) {
 	root := testsupport.RetailRoot(t)
-	overlay := t.TempDir()
-	if err := os.MkdirAll(filepath.Join(overlay, "gamedata"), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	marker := []byte("[LOS] { marker=1; }\n")
-	if err := os.WriteFile(filepath.Join(overlay, "gamedata", "los.tdf"), marker, 0o644); err != nil {
-		t.Fatal(err)
-	}
-
 	fileSystem := vfs.New()
 	if err := fileSystem.MountGameDirectory(root); err != nil {
 		t.Fatal(err)
 	}
 	defer fileSystem.Close()
+
+	shadowLogical := "gamedata/los.tdf"
+	if _, err := fileSystem.Stat(shadowLogical); err != nil {
+		shadowLogical = "gamedata/los.lua"
+	}
+
+	overlay := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(overlay, "gamedata"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	marker := []byte("return { marker = 1 }\n")
+	if err := os.WriteFile(filepath.Join(overlay, filepath.FromSlash(shadowLogical)), marker, 0o644); err != nil {
+		t.Fatal(err)
+	}
 	if err := fileSystem.MountDirectory(overlay, 200); err != nil {
 		t.Fatal(err)
 	}
 
-	data, err := fileSystem.ReadFile("gamedata/los.tdf")
+	data, err := fileSystem.ReadFile(shadowLogical)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -110,7 +113,7 @@ func TestLooseShadowsArchive(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, record := range records {
-		if record.LogicalPath != "gamedata/los.tdf" {
+		if record.LogicalPath != shadowLogical {
 			continue
 		}
 		if len(record.Shadowed) == 0 {

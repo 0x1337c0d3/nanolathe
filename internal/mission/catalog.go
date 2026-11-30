@@ -72,38 +72,14 @@ func Discover(fs vfs.FSOps) ([]Campaign, error) {
 		}
 		return nil, fmt.Errorf("mission: camps: %w", err)
 	}
-	// Filter to .tdf files only, non-directories. Retail's concrete VFS uses
-	// provider/enumeration order; synthetic FSOps retain the canonical sorted
-	// behavior used by the library tests. [08 "Campaign discovery"]
-	var tdfEntries []vfs.EntryInfo
-	for _, e := range entries {
-		if e.IsDir {
-			continue
-		}
-		// Extension check on logical Path (folded lower) and also Name for
-		// completeness; the logical Path is authoritative.
-		if !isTDF(e.Path) && !isTDF(e.Name) {
-			continue
-		}
-		tdfEntries = append(tdfEntries, e)
-	}
-	if !retailOrder {
-		sort.Slice(tdfEntries, func(i, j int) bool {
-			if tdfEntries[i].Path != tdfEntries[j].Path {
-				return tdfEntries[i].Path < tdfEntries[j].Path
-			}
-			return tdfEntries[i].OriginalPath < tdfEntries[j].OriginalPath
-		})
-	}
+	// Filter to .lua/.tdf campaign files, preferring .lua over .tdf at equal
+	// mount precedence. Retail's concrete VFS uses provider/enumeration order;
+	// synthetic FSOps retain the canonical sorted behavior used by library tests.
+	tdfEntries := formats.SelectCampaignEntries(entries, retailOrder)
 
 	var out []Campaign
-	limit := int64(formats.DefaultTDFLimits().MaxBytes)
 	for _, e := range tdfEntries {
-		data, err := fs.ReadFileLimit(e.Path, limit)
-		if err != nil {
-			return nil, fmt.Errorf("mission: campaign %q: %w", e.OriginalPath, err)
-		}
-		doc, err := formats.ParseTDF(data)
+		doc, _, err := formats.LoadCampaignFile(fs, e.Path)
 		if err != nil {
 			return nil, fmt.Errorf("mission: campaign %q: parse: %w", e.OriginalPath, err)
 		}
@@ -125,43 +101,17 @@ func Discover(fs vfs.FSOps) ([]Campaign, error) {
 	return out, nil
 }
 
-// DiscoverCampaign loads a single campaign TDF by logical VFS path and
-// discovers its contiguous MISSION0..N run. Use this when the caller already
+// DiscoverCampaign loads a single campaign (.lua or .tdf) by logical VFS path
+// and discovers its contiguous MISSION0..N run. Use this when the caller already
 // knows the campaign path (e.g., "camps/Arm Campaign.tdf") rather than
 // enumerating the whole directory. [08 "Campaign discovery"] C1.
 func DiscoverCampaign(fs vfs.FSOps, logicalPath string) (*Campaign, error) {
 	if fs == nil {
 		return nil, fmt.Errorf("mission: nil filesystem")
 	}
-	// Normalise logical path via VFS Stat to obtain canonical EntryInfo (case
-	// folding, backslash handling). Fall back to the supplied path if Stat fails
-	// for a synthetic test FS.
-	var info vfs.EntryInfo
-	if st, err := fs.Stat(logicalPath); err == nil {
-		info = st
-	} else {
-		info = vfs.EntryInfo{Path: strings.ToLower(logicalPath), OriginalPath: logicalPath, Name: logicalPath}
-		// Extract base name for Name field.
-		if idx := strings.LastIndex(logicalPath, "/"); idx >= 0 {
-			info.Name = logicalPath[idx+1:]
-		} else if idx := strings.LastIndex(logicalPath, "\\"); idx >= 0 {
-			info.Name = logicalPath[idx+1:]
-		}
-		if info.Path == "" {
-			info.Path = strings.ToLower(logicalPath)
-		}
-		if info.OriginalPath == "" {
-			info.OriginalPath = logicalPath
-		}
-	}
-	limit := int64(formats.DefaultTDFLimits().MaxBytes)
-	data, err := fs.ReadFileLimit(info.Path, limit)
+	doc, info, err := formats.LoadCampaignFile(fs, logicalPath)
 	if err != nil {
 		return nil, fmt.Errorf("mission: campaign %q: %w", info.OriginalPath, err)
-	}
-	doc, err := formats.ParseTDF(data)
-	if err != nil {
-		return nil, fmt.Errorf("mission: campaign %q: parse: %w", info.OriginalPath, err)
 	}
 	missions := discoverMissions(doc)
 	name := campaignBaseName(info)
@@ -229,15 +179,12 @@ func campaignBaseName(e vfs.EntryInfo) string {
 			}
 		}
 	}
-	// Strip .tdf extension case-insensitively.
-	if isTDF(base) {
+	// Strip .tdf or .lua extension case-insensitively.
+	lowerBase := strings.ToLower(base)
+	if strings.HasSuffix(lowerBase, ".tdf") || strings.HasSuffix(lowerBase, ".lua") {
 		base = base[:len(base)-4]
 	}
 	return base
-}
-
-func isTDF(name string) bool {
-	return strings.HasSuffix(strings.ToLower(name), ".tdf")
 }
 
 func isNotFound(err error) bool {

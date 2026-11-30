@@ -233,7 +233,7 @@ func (g *gameShell) resolveCampaignSelection(path string, index, side, difficult
 		options = candidate.retailCampaignOptions()
 	}
 	for i := range options {
-		if !strings.EqualFold(options[i].Path, path) {
+		if !strings.EqualFold(options[i].Path, path) && !formats.SameCampaignPath(options[i].Path, path) {
 			continue
 		}
 		row, ok := campaignMissionUIIndex(options, i, index)

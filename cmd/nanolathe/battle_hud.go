@@ -818,13 +818,9 @@ func campaignSideName(fs vfs.FSOps, logical string) (string, error) {
 	if fs == nil || strings.TrimSpace(logical) == "" {
 		return "", fmt.Errorf("nanolathe: campaign side lookup failed: the mission carries no campaign file path [08 \"Enumeration of campaigns\"]")
 	}
-	data, err := fs.ReadFileLimit(logical, int64(formats.DefaultTDFLimits().MaxBytes))
+	doc, _, err := formats.LoadCampaignFile(fs, logical)
 	if err != nil {
-		return "", hudAssetError(fs, logical, "the campaign file naming the mission's side", err)
-	}
-	doc, err := formats.ParseTDF(data)
-	if err != nil {
-		return "", hudAssetError(fs, logical, "a parsable campaign TDF", err)
+		return "", hudAssetError(fs, logical, "a parsable campaign definition", err)
 	}
 	if doc == nil || doc.Root == nil {
 		return "", nil

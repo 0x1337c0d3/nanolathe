@@ -1,7 +1,6 @@
 package mission
 
 import (
-	"fmt"
 	"strings"
 
 	"github.com/nanolathe-gg/nanolathe/formats"
@@ -176,44 +175,7 @@ func DecodeUseOnlyUnits(global *formats.Section) string {
 // names so the caller reproduces the clear-everything arm instead of silently
 // ignoring the file.
 func LoadUseOnlyNames(fs vfs.FSOps, path string) ([]string, bool, error) {
-	path = strings.TrimSpace(path)
-	if path == "" || fs == nil {
-		return nil, false, nil
-	}
-	data, err := fs.ReadFileLimit(path, int64(formats.DefaultTDFLimits().MaxBytes))
-	if err != nil {
-		// Absent (or unreadable) restriction file: every definition stays
-		// creatable [08 R-ENTRY-01 §2 step 4].
-		return nil, false, nil
-	}
-	// Retail's TDF reader returns no tree for a zero-byte file, so battle
-	// entry does not clear the catalog's available bits [08 R-ENTRY-01 §2].
-	if len(data) == 0 {
-		return nil, false, nil
-	}
-	doc, err := formats.ParseTDF(data)
-	if err != nil {
-		return nil, false, fmt.Errorf("nanolathe: unit-restriction file parse failed: logical path %s, providers searched [vfs], expected TDF sections naming allowed units: %w", path, err)
-	}
-	if doc == nil || doc.Root == nil {
-		return nil, true, nil
-	}
-	sections := doc.Root.Sections()
-	names := make([]string, 0, len(sections))
-	for _, sec := range sections {
-		if sec == nil {
-			continue
-		}
-		name := strings.TrimSpace(sec.OriginalName)
-		if name == "" {
-			name = strings.TrimSpace(sec.Name)
-		}
-		if name == "" {
-			continue
-		}
-		names = append(names, name)
-	}
-	return names, true, nil
+	return formats.LoadUseOnlyFile(fs, path)
 }
 
 // DecodeUnitPlacements decodes unit placements from the selected schema's

@@ -878,14 +878,18 @@ func TestIncludeAssetsAndStandaloneVerify(t *testing.T) {
 	pcxPal[9*3+0], pcxPal[9*3+1], pcxPal[9*3+2] = 44, 55, 66
 	miniPCX.Write(pcxPal)
 	for rel, body := range map[string]string{
-		"music/track01.mp3":     "fake-mp3-bytes",
-		"Data/intro.zrb":        "fake-zrb-bytes",
-		"unitpics/ARMCOM.PCX":   miniPCX.String(),
-		"guis/MAINMENU.GUI":     "[GADGET0]{[COMMON]{id=0;name=HEADER;width=640;height=480;active=1;}panel=MAIN;}[GADGET1]{[COMMON]{id=1;name=SINGLE;xpos=10;ypos=20;width=96;height=20;active=1;}text=SINGLE;quickkey=83;}",
-		"guis/ARMBUTT.FNT":      "fake-fnt-bytes",
-		"gamedata/version.tdf":  "[VERSION]{version=3.1;}",
-		"units/.DS_Store":       "junk",
-		"maps/stray_ignore.tdf": "[STRAY]{}",
+		"music/track01.mp3":      "fake-mp3-bytes",
+		"Data/intro.zrb":         "fake-zrb-bytes",
+		"unitpics/ARMCOM.PCX":    miniPCX.String(),
+		"guis/MAINMENU.GUI":      "[GADGET0]{[COMMON]{id=0;name=HEADER;width=640;height=480;active=1;}panel=MAIN;}[GADGET1]{[COMMON]{id=1;name=SINGLE;xpos=10;ypos=20;width=96;height=20;active=1;}text=SINGLE;quickkey=83;}",
+		"guis/ARMBUTT.FNT":       "fake-fnt-bytes",
+		"gamedata/help.tdf":      "[Help]{Line0=A|Attack;}",
+		"camps/Arm Campaign.tdf": "[HEADER]{campaignside=ARM;}[MISSION0]{missionfile=test.ota;missionname=First;}",
+		"camps/useonly/ac01.tdf": "[ARMCOM]{}[ARMFLASH]{}",
+		"camps/useonly/zero.tdf": "",
+		"gamedata/version.tdf":   "[VERSION]{version=3.1;}",
+		"units/.DS_Store":        "junk",
+		"maps/stray_ignore.tdf":  "[STRAY]{}",
 	} {
 		full := filepath.Join(root, filepath.FromSlash(rel))
 		if err := os.MkdirAll(filepath.Dir(full), 0o755); err != nil {
@@ -911,7 +915,13 @@ func TestIncludeAssetsAndStandaloneVerify(t *testing.T) {
 		"anims/vismasks.gaf",
 		"maps/test.tnt",
 		"maps/test.ota",
-		"gamedata/los.tdf",
+		"gamedata/los.lua",
+		"gamedata/meteor.lua",
+		"gamedata/translate.lua",
+		"gamedata/help.lua",
+		"camps/Arm Campaign.lua",
+		"camps/useonly/ac01.lua",
+		"camps/useonly/zero.lua",
 		"music/track01.mp3",
 		"data/intro.zrb",
 		"unitpics/armcom.png",
@@ -931,6 +941,12 @@ func TestIncludeAssetsAndStandaloneVerify(t *testing.T) {
 		"unitpics/armcom.pcx",
 		"guis/MAINMENU.GUI",
 		"guis/mainmenu.gui",
+		"gamedata/los.tdf",
+		"gamedata/meteor.tdf",
+		"gamedata/translate.tdf",
+		"gamedata/help.tdf",
+		"camps/Arm Campaign.tdf",
+		"camps/useonly/ac01.tdf",
 	} {
 		if _, err := os.Stat(filepath.Join(outFull, filepath.FromSlash(excluded))); err == nil {
 			t.Fatalf("unexpected excluded file %s was exported", excluded)

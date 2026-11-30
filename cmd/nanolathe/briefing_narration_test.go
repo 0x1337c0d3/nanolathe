@@ -304,7 +304,7 @@ func TestRetailBriefingNarrationReopenDelay(t *testing.T) {
 	g.openMenu(modeMenuMission)
 	found := false
 	for i, campaign := range g.campaignOptions {
-		if campaign.Path == "camps/arm campaign.tdf" {
+		if formats.SameCampaignPath(campaign.Path, "camps/arm campaign.tdf") {
 			g.campaignIdx, found = i, true
 			break
 		}

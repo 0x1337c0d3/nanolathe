@@ -12,10 +12,9 @@ package main
 // with `|` prints a single space in the key column [fmt tdf "HELP.TDF"].
 
 import (
-	"strconv"
 	"strings"
 
-	"github.com/nanolathe-gg/nanolathe/formats"
+	"github.com/nanolathe-gg/nanolathe/internal/content"
 	"github.com/nanolathe-gg/nanolathe/internal/ui"
 	"github.com/nanolathe-gg/nanolathe/vfs"
 )
@@ -46,17 +45,13 @@ func battleHelpPage(fs vfs.FSOps, page int) []battleHelpLine {
 	if fs == nil || page < 0 {
 		return nil
 	}
-	doc, err := formats.LoadTDF(fs, "gamedata/help.tdf")
-	if err != nil || doc == nil || doc.Root == nil {
-		return nil
-	}
-	section := doc.Root.Section("Help")
-	if section == nil {
+	lineMap, present, err := content.LoadHelpLines(fs)
+	if err != nil || !present {
 		return nil
 	}
 	lines := make([]battleHelpLine, 0, helpLinesPerPage)
 	for n := page * helpLinesPerPage; n < page*helpLinesPerPage+helpLinesPerPage; n++ {
-		value, ok := section.FirstValue("Line" + strconv.Itoa(n))
+		value, ok := lineMap[n]
 		if !ok {
 			continue
 		}

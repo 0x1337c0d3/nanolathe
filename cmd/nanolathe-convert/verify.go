@@ -3,6 +3,7 @@ package main
 import (
 	"errors"
 	"fmt"
+	"maps"
 	"path"
 	"reflect"
 	"slices"
@@ -44,7 +45,21 @@ func isConvertiblePath(name string, extraDeps map[string]bool) bool {
 		return true
 	case p == "gamedata/allsound.tdf" || p == "gamedata/allsound.lua":
 		return true
+	case p == "gamedata/los.tdf" || p == "gamedata/los.lua":
+		return true
+	case p == "gamedata/meteor.tdf" || p == "gamedata/meteor.lua":
+		return true
+	case p == "gamedata/translate.tdf" || p == "gamedata/translate.lua":
+		return true
+	case p == "gamedata/help.tdf" || p == "gamedata/help.lua":
+		return true
+	case p == "gamedata/survival_roster.tdf" || p == "gamedata/survival_roster.lua":
+		return true
 	case p == "gamedata/modern_ai.lua":
+		return true
+	case strings.HasPrefix(p, "camps/useonly/") && !strings.Contains(strings.TrimPrefix(p, "camps/useonly/"), "/") && (strings.HasSuffix(p, ".tdf") || strings.HasSuffix(p, ".lua")):
+		return true
+	case strings.HasPrefix(p, "camps/") && !strings.Contains(strings.TrimPrefix(p, "camps/"), "/") && (strings.HasSuffix(p, ".tdf") || strings.HasSuffix(p, ".lua")):
 		return true
 	case strings.HasPrefix(p, "ai/") && (strings.HasSuffix(p, ".txt") || strings.HasSuffix(p, ".lua")):
 		return true
@@ -609,6 +624,15 @@ func runVerify(srcView vfs.FSOps, outDir string, limits content.Limits, lang str
 	if err := compareModernAI(srcCat, dstCat); err != nil {
 		return err
 	}
+	if err := compareBattleTablesAndRoster(srcCat, dstCat); err != nil {
+		return err
+	}
+	if err := compareTranslationsAndHelp(srcView, dstView); err != nil {
+		return err
+	}
+	if err := compareCampaignsAndUseOnly(srcView, dstView); err != nil {
+		return err
+	}
 	if err := compareGUIs(srcView, dstView, srcTr, dstTr); err != nil {
 		return err
 	}
@@ -645,6 +669,122 @@ func compareGUIs(srcView, dstView vfs.FSOps, srcTr, dstTr gui.CaptionTranslator)
 		}
 		if !reflect.DeepEqual(sWin, dWin) {
 			return fmt.Errorf("nanolathe: verify GUI %s: compiled Window mismatch between source and Lua export", logical)
+		}
+	}
+	return nil
+}
+
+func compareBattleTablesAndRoster(srcCat, dstCat *content.Catalog) error {
+	if (srcCat.LOS == nil) != (dstCat.LOS == nil) {
+		return fmt.Errorf("nanolathe: verify LOS presence mismatch (%v vs %v)", srcCat.LOS != nil, dstCat.LOS != nil)
+	}
+	if srcCat.LOS != nil && srcCat.LOS.Hash != dstCat.LOS.Hash {
+		return fmt.Errorf("nanolathe: verify LOS hash mismatch (%s vs %s)", srcCat.LOS.Hash, dstCat.LOS.Hash)
+	}
+	if (srcCat.Meteor == nil) != (dstCat.Meteor == nil) {
+		return fmt.Errorf("nanolathe: verify Meteor presence mismatch (%v vs %v)", srcCat.Meteor != nil, dstCat.Meteor != nil)
+	}
+	if srcCat.Meteor != nil && srcCat.Meteor.Hash != dstCat.Meteor.Hash {
+		return fmt.Errorf("nanolathe: verify Meteor hash mismatch (%s vs %s)", srcCat.Meteor.Hash, dstCat.Meteor.Hash)
+	}
+	if !reflect.DeepEqual(srcCat.SurvivalRoster, dstCat.SurvivalRoster) {
+		return fmt.Errorf("nanolathe: verify SurvivalRoster mismatch (%+v vs %+v)", srcCat.SurvivalRoster, dstCat.SurvivalRoster)
+	}
+	return nil
+}
+
+func compareTranslationsAndHelp(srcView, dstView vfs.FSOps) error {
+	for _, lang := range []string{"english", "german", "french", "italian", "spanish", "piglatin"} {
+		st, err := content.LoadTranslationTable(srcView, lang)
+		if err != nil {
+			return fmt.Errorf("nanolathe: verify source translation %q: %w", lang, err)
+		}
+		dt, err := content.LoadTranslationTable(dstView, lang)
+		if err != nil {
+			return fmt.Errorf("nanolathe: verify exported translation %q: %w", lang, err)
+		}
+		if !reflect.DeepEqual(st, dt) {
+			return fmt.Errorf("nanolathe: verify translation table %q mismatch", lang)
+		}
+	}
+	sHelp, sPres, err := content.LoadHelpLines(srcView)
+	if err != nil {
+		return fmt.Errorf("nanolathe: verify source help lines: %w", err)
+	}
+	dHelp, dPres, err := content.LoadHelpLines(dstView)
+	if err != nil {
+		return fmt.Errorf("nanolathe: verify exported help lines: %w", err)
+	}
+	if sPres != dPres || !maps.Equal(sHelp, dHelp) {
+		return fmt.Errorf("nanolathe: verify help lines mismatch (present %v vs %v)", sPres, dPres)
+	}
+	return nil
+}
+
+func compareCampaignsAndUseOnly(srcView, dstView vfs.FSOps) error {
+	sCamps, err := mission.Discover(srcView)
+	if err != nil {
+		return fmt.Errorf("nanolathe: verify source campaigns: %w", err)
+	}
+	dCamps, err := mission.Discover(dstView)
+	if err != nil {
+		return fmt.Errorf("nanolathe: verify exported campaigns: %w", err)
+	}
+	if len(sCamps) != len(dCamps) {
+		return fmt.Errorf("nanolathe: verify campaign count mismatch (%d vs %d)", len(sCamps), len(dCamps))
+	}
+	dByStem := make(map[string]mission.Campaign, len(dCamps))
+	for _, dc := range dCamps {
+		dByStem[content.CanonicalKey(dc.Name)] = dc
+	}
+	for _, sc := range sCamps {
+		dc, ok := dByStem[content.CanonicalKey(sc.Name)]
+		if !ok {
+			return fmt.Errorf("nanolathe: verify missing exported campaign %q", sc.Name)
+		}
+		if sc.Name != dc.Name || len(sc.Missions) != len(dc.Missions) {
+			return fmt.Errorf("nanolathe: verify campaign %q metadata/mission count mismatch (%q/%d vs %q/%d)",
+				sc.Name, sc.Name, len(sc.Missions), dc.Name, len(dc.Missions))
+		}
+		var sSide, dSide string
+		if sc.Document != nil && sc.Document.Root != nil {
+			if h := sc.Document.Root.Section("HEADER"); h != nil {
+				sSide, _ = h.StringValue("campaignside", "")
+			}
+		}
+		if dc.Document != nil && dc.Document.Root != nil {
+			if h := dc.Document.Root.Section("HEADER"); h != nil {
+				dSide, _ = h.StringValue("campaignside", "")
+			}
+		}
+		if sSide != dSide {
+			return fmt.Errorf("nanolathe: verify campaign %q side mismatch (%q vs %q)", sc.Name, sSide, dSide)
+		}
+		for i := range sc.Missions {
+			sm, dm := sc.Missions[i], dc.Missions[i]
+			if sm.Index != dm.Index || sm.Name != dm.Name || sm.MissionFile != dm.MissionFile {
+				return fmt.Errorf("nanolathe: verify campaign %q mission %d mismatch (%+v vs %+v)", sc.Name, i, sm, dm)
+			}
+		}
+	}
+
+	uEntries, err := srcView.ReadDir("camps/useonly")
+	if err != nil && !errors.Is(err, vfs.ErrNotFound) {
+		return fmt.Errorf("nanolathe: verify listing source camps/useonly: %w", err)
+	}
+	for _, e := range selectDualEntries(uEntries, ".tdf") {
+		stem := stripExt(path.Base(e.Path), ".tdf", ".lua")
+		probe := "camps/useonly/" + stem + ".tdf"
+		sNames, sPres, sErr := mission.LoadUseOnlyNames(srcView, probe)
+		if sErr != nil {
+			return sErr
+		}
+		dNames, dPres, dErr := mission.LoadUseOnlyNames(dstView, probe)
+		if dErr != nil {
+			return dErr
+		}
+		if sPres != dPres || !slices.Equal(sNames, dNames) {
+			return fmt.Errorf("nanolathe: verify useonly %s mismatch (present %v vs %v, len %d vs %d)", probe, sPres, dPres, len(sNames), len(dNames))
 		}
 	}
 	return nil
@@ -694,6 +834,15 @@ func verifyStandaloneBase(srcView vfs.FSOps, outDir string, limits content.Limit
 		return err
 	}
 	if err := compareModernAI(srcCat, dstCat); err != nil {
+		return err
+	}
+	if err := compareBattleTablesAndRoster(srcCat, dstCat); err != nil {
+		return err
+	}
+	if err := compareTranslationsAndHelp(srcView, standaloneFS); err != nil {
+		return err
+	}
+	if err := compareCampaignsAndUseOnly(srcView, standaloneFS); err != nil {
 		return err
 	}
 	if err := compareGUIs(srcView, standaloneFS, nil, nil); err != nil {

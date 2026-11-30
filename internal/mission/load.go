@@ -167,19 +167,11 @@ func LoadCampaignWithSink(fs vfs.FSOps, campaignPath string, missionIndex int, d
 		}
 		return nil, err
 	}
-	// Any failure to open or parse camps/<name>.tdf raises the campaign
+	// Any failure to open or parse camps/<name>.lua/.tdf raises the campaign
 	// does-not-exist box, not a distinct "corrupt" message
 	// [08 "Opening a campaign"].
-	data, err := fs.ReadFileLimit(campaignPath, int64(formats.DefaultTDFLimits().MaxBytes))
-	if err != nil {
-		e := errCampaignDoesNotExist(campaignPath)
-		if sink != nil {
-			sink.Report(e.Error())
-		}
-		return nil, e
-	}
-	doc, err := formats.ParseTDF(data)
-	if err != nil || doc.Root == nil || len(doc.Root.Sections()) == 0 {
+	doc, _, err := formats.LoadCampaignFile(fs, campaignPath)
+	if err != nil || doc == nil || doc.Root == nil || len(doc.Root.Sections()) == 0 {
 		e := errCampaignDoesNotExist(campaignPath)
 		if sink != nil {
 			sink.Report(e.Error())

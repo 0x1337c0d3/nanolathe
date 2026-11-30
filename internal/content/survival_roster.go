@@ -9,11 +9,13 @@ import (
 	"strings"
 
 	"github.com/nanolathe-gg/nanolathe/formats"
+	"github.com/nanolathe-gg/nanolathe/formats/luadata"
 	"github.com/nanolathe-gg/nanolathe/vfs"
 )
 
 // SurvivalRosterPath is the optional scenario content file (DESIGN_SURVIVAL §5.1).
 const SurvivalRosterPath = "gamedata/survival_roster.tdf"
+const SurvivalRosterLuaPath = "gamedata/survival_roster.lua"
 
 // SurvivalMaxTier is the existing Survival build-tree depth bound.
 const SurvivalMaxTier = 16
@@ -115,9 +117,13 @@ func CompileSurvivalRoster(fs vfs.FSOps) (*SurvivalRoster, error) {
 	if err != nil {
 		return nil, survivalRosterError("discovery failed: " + err.Error())
 	}
+	selected := selectDualEntries(entries, ".tdf")
+	var chosen vfs.EntryInfo
 	found := false
-	for _, e := range entries {
-		if !e.IsDir && CanonicalKey(e.Path) == SurvivalRosterPath {
+	for _, e := range selected {
+		cp := CanonicalKey(e.Path)
+		if cp == SurvivalRosterPath || cp == SurvivalRosterLuaPath {
+			chosen = e
 			found = true
 			break
 		}
@@ -125,7 +131,10 @@ func CompileSurvivalRoster(fs vfs.FSOps) (*SurvivalRoster, error) {
 	if !found {
 		return nil, nil
 	}
-	data, err := fs.ReadFileLimit(SurvivalRosterPath, 1<<20)
+	if isLuaPath(chosen.Path) {
+		return compileLuaSurvivalRoster(fs, chosen.Path)
+	}
+	data, err := fs.ReadFileLimit(chosen.Path, 1<<20)
 	if err != nil {
 		return nil, survivalRosterError("read failed: " + err.Error())
 	}
@@ -180,6 +189,101 @@ func CompileSurvivalRoster(fs vfs.FSOps) (*SurvivalRoster, error) {
 		raw := strings.TrimSpace(item.Value)
 		tier, err := strconv.Atoi(raw)
 		if err != nil || tier < 1 || tier > SurvivalMaxTier || strconv.Itoa(tier) != raw {
+			return nil, survivalRosterError("invalid tier for " + key)
+		}
+		r.Units = append(r.Units, SurvivalRosterEntry{Unit: key, Tier: tier})
+	}
+	sort.Slice(r.Units, func(i, j int) bool { return r.Units[i].Unit < r.Units[j].Unit })
+	return r, nil
+}
+
+func compileLuaSurvivalRoster(fs vfs.FSOps, logicalPath string) (*SurvivalRoster, error) {
+	root, err := evalLuaTable(fs, logicalPath, defaultLuaEvalOptions())
+	if err != nil {
+		return nil, err
+	}
+	sec := root
+	if sEntry, ok := lookupLuaField(root, "survival"); ok && !sEntry.Value.IsNil() {
+		sub, isTbl := sEntry.Value.AsTable()
+		if !isTbl {
+			return nil, survivalRosterError("SURVIVAL must be a table")
+		}
+		sec = sub
+	}
+	r := &SurvivalRoster{}
+	var unitSection *luadata.Table
+	skinSeen, treeSeen := false, false
+	for _, e := range sec.Entries() {
+		if e.Key.Kind() != luadata.KindString || e.Value.IsNil() {
+			return nil, survivalRosterError("unknown property")
+		}
+		k := CanonicalKey(e.Key.String())
+		switch k {
+		case "units":
+			if unitSection != nil {
+				return nil, survivalRosterError("unknown or repeated section")
+			}
+			ut, isTbl := e.Value.AsTable()
+			if !isTbl {
+				return nil, survivalRosterError("UNITS must be a table")
+			}
+			unitSection = ut
+		case "includebuildtree":
+			if treeSeen {
+				return nil, survivalRosterError("invalid or repeated IncludeBuildTree; expected boolean or 0/1")
+			}
+			treeSeen = true
+			switch e.Value.Kind() {
+			case luadata.KindBool:
+				r.IncludeBuildTree, _ = e.Value.AsBool()
+			case luadata.KindInt:
+				n, _ := e.Value.AsInt64()
+				if n != 0 && n != 1 {
+					return nil, survivalRosterError("invalid or repeated IncludeBuildTree; expected 0 or 1")
+				}
+				r.IncludeBuildTree = n == 1
+			default:
+				return nil, survivalRosterError("invalid or repeated IncludeBuildTree; expected boolean or 0/1")
+			}
+		case "attackerskin":
+			if skinSeen {
+				return nil, survivalRosterError("unknown or repeated property")
+			}
+			skinSeen = true
+			s, isStr := e.Value.AsString()
+			if !isStr {
+				return nil, survivalRosterError("invalid AttackerSkin logical GAF path")
+			}
+			skin := CanonicalKey(strings.ReplaceAll(strings.TrimSpace(s), "\\", "/"))
+			if skin != "" {
+				if strings.HasPrefix(skin, "/") || strings.Contains(skin, ":") || path.Clean(skin) != skin || path.Ext(skin) != ".gaf" || strings.HasPrefix(skin, "../") {
+					return nil, survivalRosterError("invalid AttackerSkin logical GAF path")
+				}
+			}
+			r.AttackerSkin = skin
+		default:
+			return nil, survivalRosterError("unknown or repeated property")
+		}
+	}
+	if unitSection == nil {
+		return nil, survivalRosterError("missing UNITS section")
+	}
+	seen := make(map[string]bool)
+	for _, ue := range unitSection.Entries() {
+		if ue.Key.Kind() != luadata.KindString || ue.Value.IsNil() {
+			return nil, survivalRosterError("invalid unit entry")
+		}
+		key := CanonicalKey(ue.Key.String())
+		if !survivalUnitKey(key) || seen[key] {
+			return nil, survivalRosterError("invalid or repeated unit key " + key)
+		}
+		seen[key] = true
+		if ue.Value.Kind() != luadata.KindInt {
+			return nil, survivalRosterError("invalid tier for " + key)
+		}
+		n, _ := ue.Value.AsInt64()
+		tier := int(n)
+		if tier < 1 || tier > SurvivalMaxTier {
 			return nil, survivalRosterError("invalid tier for " + key)
 		}
 		r.Units = append(r.Units, SurvivalRosterEntry{Unit: key, Tier: tier})

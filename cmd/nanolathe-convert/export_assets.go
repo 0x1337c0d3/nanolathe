@@ -38,17 +38,9 @@ var knownAssetDirs = map[string]bool{
 	"unitpics":        true,
 }
 
-// liveSupportingGamedata lists the non-Lua gamedata files that the engine
-// actively reads at runtime. Inert retail leftovers (weapons.tdf, category.tdf,
-// buildinfo.tdf, unitview.tdf, version.tdf) and files already exported as Lua
-// (sidedata, moveinfo, sound, allsound, modern_ai) are excluded.
-var liveSupportingGamedata = map[string]bool{
-	"los.tdf":             true,
-	"meteor.tdf":          true,
-	"translate.tdf":       true,
-	"help.tdf":            true,
-	"survival_roster.tdf": true,
-}
+// liveSupportingGamedata lists any remaining non-Lua gamedata files that are
+// copied verbatim; all runtime gamedata families now export directly to Lua.
+var liveSupportingGamedata = map[string]bool{}
 
 func isKnownAssetDir(dir string) bool {
 	return knownAssetDirs[strings.ToLower(strings.Trim(dir, "/"))]

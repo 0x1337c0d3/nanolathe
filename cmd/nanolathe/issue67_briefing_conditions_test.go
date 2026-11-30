@@ -51,7 +51,7 @@ func TestBriefingConditionsUseHiddenGadgetFontAndClip(t *testing.T) {
 			shell.openMenu(modeMenuMission)
 			found := false
 			for i, campaign := range shell.campaignOptions {
-				if strings.EqualFold(campaign.Path, campaignPath) {
+				if formats.SameCampaignPath(campaign.Path, campaignPath) {
 					shell.campaignIdx, found = i, true
 					break
 				}

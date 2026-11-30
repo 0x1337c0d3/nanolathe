@@ -2,9 +2,11 @@ package content
 
 import (
 	"errors"
+	"fmt"
 	"sort"
 
 	"github.com/nanolathe-gg/nanolathe/formats"
+	"github.com/nanolathe-gg/nanolathe/formats/luadata"
 	"github.com/nanolathe-gg/nanolathe/vfs"
 )
 
@@ -40,7 +42,15 @@ func LoadTranslationTable(fs vfs.FSOps, language string) (*TranslationTable, err
 	if fs == nil {
 		return nil, nil
 	}
-	data, err := fs.ReadFileLimit("gamedata/translate.tdf", 1<<20)
+	chosenPath, _, isLua, found := resolveDualFile(fs, "gamedata/translate.lua", "gamedata/translate.tdf")
+	if found && isLua {
+		return loadTranslationTableLua(fs, chosenPath, language)
+	}
+	target := "gamedata/translate.tdf"
+	if found {
+		target = chosenPath
+	}
+	data, err := fs.ReadFileLimit(target, 1<<20)
 	if err != nil {
 		if errors.Is(err, vfs.ErrNotFound) {
 			return nil, nil // optional file [02 §1][02 "Translation table"]
@@ -49,7 +59,7 @@ func LoadTranslationTable(fs vfs.FSOps, language string) (*TranslationTable, err
 	}
 	doc, err := formats.ParseTDF(data)
 	if err != nil {
-		return nil, formats.WithTDFContext(fs, err, "gamedata/translate.tdf")
+		return nil, formats.WithTDFContext(fs, err, target)
 	}
 	if doc.Root == nil {
 		return nil, nil
@@ -68,6 +78,67 @@ func LoadTranslationTable(fs vfs.FSOps, language string) (*TranslationTable, err
 		source := sec.OriginalName
 		if i, dup := index[source]; dup {
 			t.entries[i].translation = value // repeated section name keeps the last translation [02 "Translation table"]
+			continue
+		}
+		index[source] = len(t.entries)
+		t.entries = append(t.entries, translationEntry{source: source, translation: value})
+	}
+	if len(t.entries) == 0 {
+		return nil, nil
+	}
+	sort.Slice(t.entries, func(i, j int) bool { return t.entries[i].source < t.entries[j].source })
+	return t, nil
+}
+
+func loadTranslationTableLua(fs vfs.FSOps, logicalPath, language string) (*TranslationTable, error) {
+	root, err := evalLuaTable(fs, logicalPath, defaultLuaEvalOptions())
+	if err != nil {
+		return nil, err
+	}
+	index := make(map[string]int)
+	t := &TranslationTable{}
+	for _, e := range root.Entries() {
+		if e.Key.Kind() != luadata.KindString || e.Value.IsNil() {
+			continue
+		}
+		source := e.Key.String()
+		sub, isTbl := e.Value.AsTable()
+		if !isTbl {
+			return nil, luaTableContext(fs, root, &luadata.Error{
+				Kind:        luadata.ErrType,
+				LogicalPath: logicalPath,
+				Line:        e.Line,
+				Column:      e.Column,
+				Msg:         fmt.Sprintf("translation entry %q must be a table, got %s", source, e.Value.Kind()),
+			}, logicalPath)
+		}
+		var value string
+		hasLang := false
+		for _, le := range sub.Entries() {
+			if le.Key.Kind() != luadata.KindString || le.Value.IsNil() {
+				continue
+			}
+			if asciiEqualFold(le.Key.String(), language) {
+				s, ok := le.Value.AsString()
+				if !ok {
+					return nil, luaTableContext(fs, sub, &luadata.Error{
+						Kind:        luadata.ErrType,
+						LogicalPath: logicalPath,
+						Line:        le.Line,
+						Column:      le.Column,
+						Msg:         fmt.Sprintf("translation %q[%q] must be a string, got %s", source, le.Key.String(), le.Value.Kind()),
+					}, logicalPath)
+				}
+				value = trimTDFSemantic(s)
+				hasLang = true
+			}
+		}
+		if !hasLang || value == "" {
+			continue
+		}
+		value = boundedString(value, 254)
+		if i, dup := index[source]; dup {
+			t.entries[i].translation = value
 			continue
 		}
 		index[source] = len(t.entries)

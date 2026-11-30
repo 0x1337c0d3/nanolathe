@@ -1,13 +1,14 @@
 package main
 
 import (
+	"path/filepath"
+	"testing"
+
+	"github.com/nanolathe-gg/nanolathe/formats"
 	"github.com/nanolathe-gg/nanolathe/internal/frame"
 	"github.com/nanolathe-gg/nanolathe/internal/save"
 	"github.com/nanolathe-gg/nanolathe/internal/session"
 	"github.com/nanolathe-gg/nanolathe/internal/ui"
-	"path/filepath"
-	"strings"
-	"testing"
 )
 
 // Exercise the production shell loader: fixing only the session's side mirror
@@ -45,7 +46,7 @@ func TestCampaignRetailRestoreAndContinuationKeepSideAndSelection(t *testing.T) 
 			if err := g.loadRetailSavePath(saved); err != nil {
 				t.Fatal(err)
 			}
-			if g.missionSide != side || g.missionDifficulty() != 0 || g.missionIdx != 0 || !strings.EqualFold(g.campaignOptions[g.campaignIdx].Path, path) {
+			if g.missionSide != side || g.missionDifficulty() != 0 || g.missionIdx != 0 || !formats.SameCampaignPath(g.campaignOptions[g.campaignIdx].Path, path) {
 				t.Fatal("restore retained unrelated shell identity")
 			}
 			b := g.battle
