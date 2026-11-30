@@ -493,11 +493,15 @@ func (c *compiler) compileFunc(funcIdx, globalBase int) ([]uint32, error) {
 		fc.jumpTargets = append(fc.jumpTargets, target)
 	}
 
-	// Ensure function ends cleanly with a return if empty, non-returning, or jumped to end.
+	// Match Cavedog's compiler epilogue rule: emit implicit `push 0; return`
+	// when the function body is empty, does not end in an explicit return, or
+	// has a goto targeting a label at the end of the body. Conditional branches
+	// whose then-block ends in `return` do not append a second trailing return
+	// in retail COBs.
 	needTrailingReturn := len(fc.code) == 0 || !fc.endsWithReturn()
 	if !needTrailingReturn {
-		for _, tgt := range fc.jumpTargets {
-			if tgt == len(fc.code) {
+		for _, g := range fc.gotos {
+			if fc.labels[strings.ToLower(g.label)] == len(fc.code) {
 				needTrailingReturn = true
 				break
 			}

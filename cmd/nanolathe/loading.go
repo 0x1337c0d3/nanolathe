@@ -356,7 +356,7 @@ func (g *gameShell) loadRetailSavePath(path string) error {
 		for _, d := range origin.Difficulty {
 			deps.SeatDifficulties = append(deps.SeatDifficulties, session.SeatDifficulty{Player: d.Player, Difficulty: d.Difficulty})
 		}
-		if len(origin.Content) != 0 {
+		if len(origin.Content) != 0 || len(unpackedBaseRoots(g.cs)) != 0 {
 			mounted, view, err := mountRoomContent(g.cs, roomContentOf(origin), sidecar.GeneratedMap)
 			var missing *roomContentMissingError
 			if errors.As(err, &missing) {

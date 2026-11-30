@@ -280,10 +280,17 @@ func copyLuaWithDeps(fs vfs.FSOps, outDir, logicalPath string, evalOpts luadata.
 	if err != nil {
 		return luadata.WithContext(fs, err, logicalPath)
 	}
-	if err := writeExportFile(outDir, logicalPath, data); err != nil {
+	outLogical := logicalPath
+	if info, statErr := fs.Stat(logicalPath); statErr == nil && info.OriginalPath != "" {
+		orig := strings.TrimPrefix(strings.ReplaceAll(strings.TrimSpace(info.OriginalPath), "\\", "/"), "/")
+		if strings.EqualFold(orig, logicalPath) {
+			outLogical = orig
+		}
+	}
+	if err := writeExportFile(outDir, outLogical, data); err != nil {
 		return err
 	}
-	rep.record(logicalPath)
+	rep.record(outLogical)
 	for _, dep := range deps {
 		if dep == logicalPath || (rep != nil && rep.recorded[dep]) {
 			continue

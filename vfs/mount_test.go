@@ -39,9 +39,25 @@ func TestMountRetailInstall(t *testing.T) {
 		t.Fatalf("mounted %d providers, want %d (no archive may be dropped)", fileSystem.MountCount(), want)
 	}
 
+	for _, required := range []string{"gamedata/los.tdf", "palettes/palette.pal"} {
+		if _, err := fileSystem.Stat(required); err != nil {
+			t.Errorf("%s: %v", required, err)
+		}
+	}
+	if archives == 0 {
+		for _, required := range []string{
+			"gamedata/moveinfo.lua", "gamedata/sidedata.lua",
+			"units/armcom.lua", "ai/default.lua",
+		} {
+			if _, err := fileSystem.Stat(required); err != nil {
+				t.Errorf("%s: %v", required, err)
+			}
+		}
+		return
+	}
 	for _, required := range []string{
-		"gamedata/moveinfo.tdf", "gamedata/sidedata.tdf", "gamedata/los.tdf",
-		"palettes/palette.pal", "units/armcom.fbi", "ai/default.txt",
+		"gamedata/moveinfo.tdf", "gamedata/sidedata.tdf",
+		"units/armcom.fbi", "ai/default.txt",
 	} {
 		if _, err := fileSystem.Stat(required); err != nil {
 			t.Errorf("%s: %v", required, err)
@@ -67,8 +83,8 @@ func TestLooseShadowsArchive(t *testing.T) {
 	if err := os.MkdirAll(filepath.Join(overlay, "gamedata"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	marker := []byte("[MOVEINFO] { marker=1; }\n")
-	if err := os.WriteFile(filepath.Join(overlay, "gamedata", "moveinfo.tdf"), marker, 0o644); err != nil {
+	marker := []byte("[LOS] { marker=1; }\n")
+	if err := os.WriteFile(filepath.Join(overlay, "gamedata", "los.tdf"), marker, 0o644); err != nil {
 		t.Fatal(err)
 	}
 
@@ -81,7 +97,7 @@ func TestLooseShadowsArchive(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	data, err := fileSystem.ReadFile("gamedata/moveinfo.tdf")
+	data, err := fileSystem.ReadFile("gamedata/los.tdf")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -94,11 +110,11 @@ func TestLooseShadowsArchive(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, record := range records {
-		if record.LogicalPath != "gamedata/moveinfo.tdf" {
+		if record.LogicalPath != "gamedata/los.tdf" {
 			continue
 		}
 		if len(record.Shadowed) == 0 {
-			t.Fatal("manifest did not record the shadowed archive provider")
+			t.Fatal("manifest did not record the shadowed provider")
 		}
 		return
 	}

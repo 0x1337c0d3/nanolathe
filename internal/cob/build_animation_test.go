@@ -218,8 +218,14 @@ func TestStockStateRequestLoopIsABuildAnimation(t *testing.T) {
 	defer fs.Close()
 	for _, unit := range []string{"armck", "armcv", "corck", "corcv"} {
 		prog, found, err := LoadFromFS(fs, unit)
-		if err != nil || !found {
+		if err != nil {
 			t.Fatalf("%s: stock script %v, %v", unit, found, err)
+		}
+		if !found {
+			if _, bosErr := fs.Stat("scripts/" + unit + ".bos"); bosErr == nil {
+				t.Skip("unpacked BOS install; binary COB loader tested against archive installs")
+			}
+			t.Fatalf("%s: stock script missing", unit)
 		}
 		set := buildAnimationFunctions(prog)
 		if !slices.Contains(set, "RequestState") || !slices.Contains(set, "StartBuilding") {

@@ -810,3 +810,52 @@ func TestMissingIncludeDiagnosticIncludesProviderIDsFallback(t *testing.T) {
 		}
 	}
 }
+
+func TestCavedogFunctionEpilogueWordParity(t *testing.T) {
+	// Cavedog's COB compiler omits the trailing `push 0; return` when the
+	// final statement of a function is an `if (...) { ... return 0; }` block
+	// (as in FirePrimary of armpw, corssub, cormship, corkrog, etc.), keeping
+	// subsequent function entry PCs identical to retail COBs.
+	src := `piece base;
+static-var gun;
+FirePrimary()
+{
+	if (gun == 0)
+	{
+		gun = 1;
+		return (0);
+	}
+	if (gun == 1)
+	{
+		gun = 0;
+		return (0);
+	}
+}
+AimFromPrimary(piecenum)
+{
+	piecenum = base;
+}
+`
+	prog, raw, err := Compile([]byte(src), "scripts/epilogue.bos", nil)
+	if err != nil {
+		t.Fatalf("Compile: %v", err)
+	}
+	if prog.Scripts["AimFromPrimary"] != 28 {
+		t.Fatalf("AimFromPrimary PC = %d, want 28 (exact Cavedog FirePrimary word length)", prog.Scripts["AimFromPrimary"])
+	}
+	loaded, err := cob.Load(raw)
+	if err != nil {
+		t.Fatalf("cob.Load: %v", err)
+	}
+	bosSrc, err := Decompile(loaded)
+	if err != nil {
+		t.Fatalf("Decompile: %v", err)
+	}
+	recomp, _, err := Compile([]byte(bosSrc), "scripts/epilogue.bos", nil)
+	if err != nil {
+		t.Fatalf("Recompile: %v", err)
+	}
+	if !slices.Equal(recomp.Code, prog.Code) {
+		t.Fatalf("round-trip Code mismatch: got %x, want %x", recomp.Code, prog.Code)
+	}
+}

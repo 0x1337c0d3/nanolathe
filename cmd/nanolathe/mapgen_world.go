@@ -5,13 +5,16 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
+	"os"
 	"path"
+	"path/filepath"
 	"slices"
 	"strings"
 
 	"github.com/nanolathe-gg/nanolathe/formats"
 	"github.com/nanolathe-gg/nanolathe/internal/content"
 	"github.com/nanolathe-gg/nanolathe/internal/mapgen"
+	"github.com/nanolathe-gg/nanolathe/internal/modlibrary"
 	"github.com/nanolathe-gg/nanolathe/internal/palette"
 	"github.com/nanolathe-gg/nanolathe/vfs"
 )
@@ -58,6 +61,21 @@ func mapgenSourceArchive(provider string) bool {
 	return false
 }
 
+// mapgenUnpackedSource reports whether logicalTNT comes from an unpacked base
+// content directory or a directory mod (carrying nanolathe-mod.json), rather
+// than stray loose files in an archive-backed install or memory.
+func mapgenUnpackedSource(fs vfs.FSOps, logicalTNT string) bool {
+	info, err := fs.Stat(logicalTNT)
+	if err != nil || info.Source.ProviderType != "directory" || info.Source.MountRoot == "" {
+		return false
+	}
+	if isUnpackedBaseRoot(info.Source.MountRoot) {
+		return true
+	}
+	metaInfo, err := os.Stat(filepath.Join(info.Source.MountRoot, modlibrary.MetadataFile))
+	return err == nil && metaInfo.Mode().IsRegular()
+}
+
 // mapgenInMapLibrary reports whether a map's terrain comes from one of the
 // map library's packages, mapRoots: a downloaded map may be an archive too,
 // and what one machine has downloaded must not change what a code makes.
@@ -72,11 +90,10 @@ func mapgenInMapLibrary(fs vfs.FSOps, logicalTNT string, mapRoots []string) bool
 	return slices.ContainsFunc(mapRoots, func(root string) bool { return pathInsideMapPackage(root, info.Source.SourcePath) })
 }
 
-// mapgenWorlds lists the worlds with archive maps to take tiles from, most
-// maps first: the install's and the mod's archives, never a package of the
-// map library, mapRoots. A world's maps are in the order the generator
-// reads them: by the mount order of their archives, which retail's archive
-// precedence fixes from the archives' names, then by name.
+// mapgenWorlds lists the worlds with base or mod maps to take tiles from, most
+// maps first: the install's and the mod's archives or unpacked roots, never a
+// package of the map library, mapRoots. A world's maps are in the order the
+// generator reads them: by the mount order of their providers, then by name.
 func mapgenWorlds(fs vfs.FSOps, mapRoots []string) ([]mapgenWorldInfo, error) {
 	maps, err := content.CompileMaps(fs)
 	if err != nil {
@@ -85,7 +102,10 @@ func mapgenWorlds(fs vfs.FSOps, mapRoots []string) ([]mapgenWorldInfo, error) {
 	byPlanet := map[string]*mapgenWorldInfo{}
 	var order []string
 	for _, m := range maps {
-		if strings.TrimSpace(m.Planet) == "" || !mapgenSourceArchive(m.TNTProvenance.ProviderID) || m.TNTWidth%2 != 0 || m.TNTHeight%2 != 0 {
+		if strings.TrimSpace(m.Planet) == "" || m.TNTWidth%2 != 0 || m.TNTHeight%2 != 0 {
+			continue
+		}
+		if !mapgenSourceArchive(m.TNTProvenance.ProviderID) && !mapgenUnpackedSource(fs, m.LogicalTNT) {
 			continue
 		}
 		if mapgenInMapLibrary(fs, m.LogicalTNT, mapRoots) {
@@ -206,7 +226,8 @@ func mapgenWorld(ctx context.Context, fs vfs.FSOps, info mapgenWorldInfo, maxTNT
 			if i < 0 {
 				return w, nil, fmt.Errorf("nanolathe: map generator: source map %s from %s is not among the content's %s maps", id.Map, id.Archive, info.Planet)
 			}
-			if from := info.Maps[i].TNTProvenance.ProviderID; !strings.EqualFold(from, id.Archive) {
+			from := info.Maps[i].TNTProvenance.ProviderID
+			if mapgenSourceArchive(from) == mapgenSourceArchive(id.Archive) && !strings.EqualFold(from, id.Archive) {
 				return w, nil, fmt.Errorf("nanolathe: map generator: source map %s comes from %s, not from %s the recipe was made from", id.Map, from, id.Archive)
 			}
 			r, err := readMap(info.Maps[i])

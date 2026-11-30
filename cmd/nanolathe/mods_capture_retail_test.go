@@ -315,8 +315,10 @@ func TestFailedModSwitchChangesNothing(t *testing.T) {
 	if modsUI == nil || !strings.HasPrefix(modsUI.notice, "Mod switch failed") {
 		t.Fatal("the failure is not shown on the Mods & Mutators screen")
 	}
-	if _, err := shell.cs.fs.Stat("gamedata/sidedata.tdf"); err != nil {
-		t.Fatalf("the running content was closed: %v", err)
+	_, errTDF := shell.cs.fs.Stat("gamedata/sidedata.tdf")
+	_, errLua := shell.cs.fs.Stat("gamedata/sidedata.lua")
+	if errTDF != nil && errLua != nil {
+		t.Fatalf("the running content was closed: tdf=%v lua=%v", errTDF, errLua)
 	}
 	if cl.Cursors() == nil {
 		t.Fatal("the client's cursors were not restored")

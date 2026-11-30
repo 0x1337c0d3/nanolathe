@@ -3,6 +3,7 @@
 package content
 
 import (
+	"bytes"
 	"os"
 	"path/filepath"
 	"testing"
@@ -92,6 +93,16 @@ func TestFrozenIdentityIgnoresProvenanceRetail(t *testing.T) {
 	data, err := live.ReadFileLimit(modelPath, 1<<22)
 	if err != nil {
 		t.Fatal(err)
+	}
+	if info, statErr := live.Stat(modelPath); statErr == nil && info.Source.ProviderType != "hpi" {
+		var arch bytes.Buffer
+		if err := vfs.WriteArchive(&arch, []vfs.ArchiveFile{{Path: modelPath, Data: data}}, vfs.ArchiveWriteOptions{}); err != nil {
+			t.Fatal(err)
+		}
+		raw := arch.Bytes()
+		if _, err := live.MountArchiveReader("fixture_model.hpi", bytes.NewReader(raw), int64(len(raw)), 500, vfs.ArchiveOptions{}); err != nil {
+			t.Fatal(err)
+		}
 	}
 	overlay := t.TempDir()
 	for logical, bytes := range map[string][]byte{modelPath: data, "notes/unrelated.txt": []byte("not content")} {

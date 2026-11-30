@@ -16,6 +16,9 @@ func p28RetailARMLABVM(t *testing.T) *VM {
 	}
 	data, err := fs.ReadFileLimit("scripts/armlab.cob", 4<<20)
 	if err != nil {
+		if _, bosErr := fs.Stat("scripts/armlab.bos"); bosErr == nil {
+			t.Skip("unpacked BOS install has no binary scripts/armlab.cob")
+		}
 		t.Fatalf("read ARMLAB COB: %v", err)
 	}
 	prog, err := Load(data)

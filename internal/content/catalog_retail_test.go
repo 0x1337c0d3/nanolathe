@@ -165,8 +165,9 @@ func TestWeaponStockFamilyMatchesRCONTENT02(t *testing.T) {
 	if !ok || w36.CanonicalKey != "cormine2" {
 		t.Fatalf("ID 36 = (%v, %v), want cormine2", w36, ok)
 	}
-	if !strings.EqualFold(w36.Provenance.LogicalPath, "weapons/cormine2_weapon.tdf") {
-		t.Fatalf("cormine2 provenance = %q, want weapons/cormine2_weapon.tdf", w36.Provenance.LogicalPath)
+	if !strings.EqualFold(w36.Provenance.LogicalPath, "weapons/cormine2_weapon.tdf") &&
+		!strings.EqualFold(w36.Provenance.LogicalPath, "weapons/cormine2_weapon.lua") {
+		t.Fatalf("cormine2 provenance = %q, want weapons/cormine2_weapon.{tdf,lua}", w36.Provenance.LogicalPath)
 	}
 	// Exactly one record carries ID 36.
 	keys := make([]string, 0, len(cat.Weapons))
@@ -185,8 +186,9 @@ func TestWeaponStockFamilyMatchesRCONTENT02(t *testing.T) {
 	if !ok || eq.ID != 227 {
 		t.Fatalf("earthquake = (%v, %v), want the ID-227 record", eq, ok)
 	}
-	if !strings.EqualFold(eq.Provenance.LogicalPath, "weapons/earthquake.tdf") {
-		t.Fatalf("earthquake provenance = %q, want weapons/earthquake.tdf", eq.Provenance.LogicalPath)
+	if !strings.EqualFold(eq.Provenance.LogicalPath, "weapons/earthquake.tdf") &&
+		!strings.EqualFold(eq.Provenance.LogicalPath, "weapons/earthquake.lua") {
+		t.Fatalf("earthquake provenance = %q, want weapons/earthquake.{tdf,lua}", eq.Provenance.LogicalPath)
 	}
 	// Record 0 is the inactive sentinel, stock [noweapon].
 	w0, ok := cat.WeaponByID(0)

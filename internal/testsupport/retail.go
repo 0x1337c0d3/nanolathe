@@ -53,11 +53,40 @@ func RetailRoot(t *testing.T) string {
 		// typo in the variable does not look like a green run.
 		t.Fatalf("%s=%q cannot be read: %v", RetailAssetsEnv, root, err)
 	}
+	var gamedataDir string
 	for _, entry := range entries {
 		if !entry.IsDir() && strings.EqualFold(filepath.Ext(entry.Name()), ".hpi") {
 			return root
 		}
+		if entry.IsDir() && strings.EqualFold(entry.Name(), "gamedata") {
+			gamedataDir = filepath.Join(root, entry.Name())
+		}
 	}
-	t.Fatalf("%s=%q holds no HPI archives", RetailAssetsEnv, root)
+	if gamedataDir != "" {
+		items, err := os.ReadDir(gamedataDir)
+		if err == nil {
+			var hasSidedata, hasMoveinfo bool
+			for _, item := range items {
+				if item.IsDir() {
+					continue
+				}
+				name := strings.ToLower(item.Name())
+				switch name {
+				case "sidedata.lua", "sidedata.tdf":
+					if info, statErr := os.Stat(filepath.Join(gamedataDir, item.Name())); statErr == nil && info.Mode().IsRegular() {
+						hasSidedata = true
+					}
+				case "moveinfo.lua", "moveinfo.tdf":
+					if info, statErr := os.Stat(filepath.Join(gamedataDir, item.Name())); statErr == nil && info.Mode().IsRegular() {
+						hasMoveinfo = true
+					}
+				}
+			}
+			if hasSidedata && hasMoveinfo {
+				return root
+			}
+		}
+	}
+	t.Fatalf("%s=%q holds neither HPI archives nor unpacked gamedata markers", RetailAssetsEnv, root)
 	return ""
 }

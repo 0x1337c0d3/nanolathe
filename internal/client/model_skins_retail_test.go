@@ -90,7 +90,7 @@ func TestModelSkinRetailProbe(t *testing.T) {
 			c.InstallPreparedModelSkin(skin)
 			// Use the authored initialization pose, including hidden muzzle flash
 			// pieces, through the existing isolated presentation VM.
-			prog, _, err := cob.LoadFromFS(fs, name)
+			prog, _, _, _, err := content.LoadUnitScript(fs, name)
 			requireSkinOK(t, err)
 			if prog == nil {
 				t.Fatal("stock model has no presentation script")

@@ -253,7 +253,7 @@ func TestMissingMandatoryFailsBeforeClientWithDiagnostic(t *testing.T) {
 	if !strings.Contains(err.Error(), "providers searched [") {
 		t.Fatalf("anchor error missing providers: %v", err)
 	}
-	if !strings.Contains(err.Error(), "gamedata/sidedata.tdf") {
+	if !strings.Contains(err.Error(), "gamedata/sidedata.tdf") && !strings.Contains(err.Error(), "gamedata/sidedata.lua") {
 		t.Fatalf("anchor error missing logical path sidedata: %v", err)
 	}
 }

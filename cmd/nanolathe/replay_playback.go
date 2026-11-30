@@ -143,7 +143,7 @@ func replayContent(cs *contentSet, h replay.Header, progress content.Progress) (
 		return c, nil, &replayAddonsError{recorded: h.Addons}
 	}
 	config, err := h.Configuration()
-	if err != nil || len(config.Request().RoomContent) == 0 {
+	if err != nil || (len(config.Request().RoomContent) == 0 && (!h.Kind.Online() || len(unpackedBaseRoots(cs)) == 0)) {
 		// An undecodable configuration is replay.Compose's refusal to name.
 		return c, nil, nil
 	}

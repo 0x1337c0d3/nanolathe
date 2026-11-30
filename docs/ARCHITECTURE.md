@@ -485,7 +485,8 @@ the ordinary integrated Go gates and manual Chromium acceptance described in
 **Test tiers.** `tools/check` clears retail-asset variables and runs tracked-file
 `gofmt`, build, vet and cached short synthetic tests. Package arguments narrow
 build/vet/test during iteration. `tools/check-retail` exports
-`NANOLATHE_RETAIL_ASSETS` (default `~/TotalAnnihilation`, also honouring
+`NANOLATHE_RETAIL_ASSETS` (defaulting to `~/TotalAnnihilation` or
+`${XDG_DATA_HOME:-~/.local/share}/nanolathe/base`, also honouring
 `NANOLATHE_TA_ROOT`), checks the install, runs pinned staticcheck and both
 deadcode ratchets, then retail-tagged vet and short tests, plus device fixtures.
 Package arguments narrow vet/test; lint, amd64 fingerprint locks and device

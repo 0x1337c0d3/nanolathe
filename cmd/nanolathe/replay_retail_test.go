@@ -555,7 +555,7 @@ func TestReplayOnlineSeatsRecordTheSameStreamRetail(t *testing.T) {
 		t.Fatal(err)
 	}
 	entries, err := onlineRoomContent(cs, archives, nil, "ashap plateau")
-	if err != nil || len(entries) == 0 {
+	if err != nil || (len(entries) == 0 && len(unpackedBaseRoots(cs)) == 0) {
 		t.Fatalf("no room content for this install: %v", err)
 	}
 	sc.OnlineReplay.Content = nil

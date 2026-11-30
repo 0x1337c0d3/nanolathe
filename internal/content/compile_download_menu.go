@@ -66,36 +66,50 @@ func CompileDownloadMenus(fs vfs.FSOps, units map[string]*UnitDef) ([]DownloadMe
 		return nil, fmt.Errorf("content: download: %w", err)
 	}
 	selected := selectDualEntries(entries, ".tdf")
-	placements := make([]DownloadMenuPlacement, 0, len(selected))
-	addPlacement := func(builderName, productName string, menuByte, buttonByte uint8, prov Provenance, fileOrder, itemOrder int) {
-		builderName = boundedString(trimTDFSemantic(builderName), 31)
-		productName = boundedString(trimTDFSemantic(productName), 31)
-		builder := units[CanonicalKey(builderName)]
-		product := units[CanonicalKey(productName)]
-		if builder != nil {
-			builderName = builder.UnitName
-		}
-		if product != nil {
-			productName = product.UnitName
-		}
-		placements = append(placements, DownloadMenuPlacement{
-			Builder:         builderName,
-			Menu:            menuByte,
-			Button:          buttonByte,
-			Product:         productName,
-			BuilderResolved: builder != nil,
-			ProductResolved: product != nil,
-			Provenance:      prov,
-			FileOrder:       fileOrder,
-			ItemOrder:       itemOrder,
-		})
+	type rawDownloadItem struct {
+		builder string
+		product string
+		menu    uint8
+		button  uint8
 	}
-	for fileOrder, entry := range selected {
+	type parsedDownloadFile struct {
+		origIdx   int
+		mountRank int
+		src       vfs.Provenance
+		prov      Provenance
+		hasOrder  bool
+		order     int32
+		items     []rawDownloadItem
+	}
+	files := make([]parsedDownloadFile, 0, len(selected))
+	mountRank := 0
+	for origIdx, entry := range selected {
 		prov := ProvenanceFrom(entry)
+		if origIdx > 0 {
+			prev := files[origIdx-1]
+			sameLayer := entry.Source.ProviderType == prev.src.ProviderType &&
+				entry.Source.Priority == prev.src.Priority &&
+				entry.Source.MountOrder == prev.src.MountOrder &&
+				(entry.Source.ProviderType == "directory" && entry.Source.MountRoot == prev.src.MountRoot ||
+					entry.Source.ProviderType != "directory" && prov.ProviderID == prev.prov.ProviderID)
+			if !sameLayer {
+				mountRank++
+			}
+		}
+		pf := parsedDownloadFile{
+			origIdx:   origIdx,
+			mountRank: mountRank,
+			src:       entry.Source,
+			prov:      prov,
+		}
 		if isLuaPath(entry.Path) {
 			root, err := evalLuaTable(fs, entry.Path, defaultLuaEvalOptions())
 			if err != nil {
 				return nil, err
+			}
+			if oEntry, hasOrd := lookupLuaField(root, "order"); hasOrd && !oEntry.Value.IsNil() {
+				pf.hasOrder = true
+				pf.order = luaInt32(root, "order", 0)
 			}
 			menusTbl := root
 			if mEntry, ok := lookupLuaField(root, "menus"); ok {
@@ -118,7 +132,7 @@ func CompileDownloadMenus(fs vfs.FSOps, units map[string]*UnitDef) ([]DownloadMe
 				menusTbl = nil
 			}
 			if menusTbl != nil {
-				for itemOrder, e := range menusTbl.IPairs() {
+				for _, e := range menusTbl.IPairs() {
 					itemTbl, isTbl := e.Value.AsTable()
 					if !isTbl {
 						return nil, luaTableContext(fs, menusTbl, &luadata.Error{
@@ -144,9 +158,15 @@ func CompileDownloadMenus(fs vfs.FSOps, units map[string]*UnitDef) ([]DownloadMe
 						menuByte = uint8(luaInt32(itemTbl, "page", 0) + 1)
 					}
 					buttonByte := uint8(luaInt32(itemTbl, "button", 0))
-					addPlacement(builderName, productName, menuByte, buttonByte, prov, fileOrder, itemOrder)
+					pf.items = append(pf.items, rawDownloadItem{
+						builder: builderName,
+						product: productName,
+						menu:    menuByte,
+						button:  buttonByte,
+					})
 				}
 			}
+			files = append(files, pf)
 			continue
 		}
 
@@ -158,12 +178,59 @@ func CompileDownloadMenus(fs vfs.FSOps, units map[string]*UnitDef) ([]DownloadMe
 		if parseErr != nil {
 			return nil, formats.WithTDFContext(fs, parseErr, entry.Path)
 		}
-		for itemOrder, section := range doc.Root.Sections() {
+		for _, section := range doc.Root.Sections() {
 			builderName, _ := section.StringValue("UNITMENU", "")
 			productName, _ := section.StringValue("UNITNAME", "")
 			menuByte := uint8(section.IntValue("MENU", 0))
 			buttonByte := uint8(section.IntValue("BUTTON", 0))
-			addPlacement(builderName, productName, menuByte, buttonByte, prov, fileOrder, itemOrder)
+			pf.items = append(pf.items, rawDownloadItem{
+				builder: builderName,
+				product: productName,
+				menu:    menuByte,
+				button:  buttonByte,
+			})
+		}
+		files = append(files, pf)
+	}
+
+	sort.SliceStable(files, func(i, j int) bool {
+		a, b := files[i], files[j]
+		if a.mountRank != b.mountRank {
+			return a.mountRank < b.mountRank
+		}
+		if a.hasOrder != b.hasOrder {
+			return a.hasOrder
+		}
+		if a.hasOrder && a.order != b.order {
+			return a.order < b.order
+		}
+		return a.origIdx < b.origIdx
+	})
+
+	placements := make([]DownloadMenuPlacement, 0, len(files))
+	for fileOrder, pf := range files {
+		for itemOrder, item := range pf.items {
+			builderName := boundedString(trimTDFSemantic(item.builder), 31)
+			productName := boundedString(trimTDFSemantic(item.product), 31)
+			builder := units[CanonicalKey(builderName)]
+			product := units[CanonicalKey(productName)]
+			if builder != nil {
+				builderName = builder.UnitName
+			}
+			if product != nil {
+				productName = product.UnitName
+			}
+			placements = append(placements, DownloadMenuPlacement{
+				Builder:         builderName,
+				Menu:            item.menu,
+				Button:          item.button,
+				Product:         productName,
+				BuilderResolved: builder != nil,
+				ProductResolved: product != nil,
+				Provenance:      pf.prov,
+				FileOrder:       fileOrder,
+				ItemOrder:       itemOrder,
+			})
 		}
 	}
 	return placements, nil

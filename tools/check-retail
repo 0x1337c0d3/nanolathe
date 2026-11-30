@@ -39,11 +39,20 @@ fi
 if [ -z "${NANOLATHE_RETAIL_ASSETS:-}" ] && [ -n "${NANOLATHE_TA_ROOT:-}" ]; then
 	NANOLATHE_RETAIL_ASSETS="$NANOLATHE_TA_ROOT"
 fi
-: "${NANOLATHE_RETAIL_ASSETS:=$HOME/TotalAnnihilation}"
+if [ -z "${NANOLATHE_RETAIL_ASSETS:-}" ]; then
+	xdg_base="${XDG_DATA_HOME:-$HOME/.local/share}/nanolathe/base"
+	if [ -d "$HOME/TotalAnnihilation" ]; then
+		NANOLATHE_RETAIL_ASSETS="$HOME/TotalAnnihilation"
+	elif [ -d "$xdg_base" ]; then
+		NANOLATHE_RETAIL_ASSETS="$xdg_base"
+	else
+		NANOLATHE_RETAIL_ASSETS="$HOME/TotalAnnihilation"
+	fi
+fi
 export NANOLATHE_RETAIL_ASSETS
 
 if [ ! -d "$NANOLATHE_RETAIL_ASSETS" ]; then
-	echo "nanolathe: retail assets not found: logical path $NANOLATHE_RETAIL_ASSETS, providers searched [\$NANOLATHE_RETAIL_ASSETS, \$NANOLATHE_TA_ROOT, \$HOME/TotalAnnihilation], expected a directory of HPI archives" >&2
+	echo "nanolathe: retail assets not found: logical path $NANOLATHE_RETAIL_ASSETS, providers searched [\$NANOLATHE_RETAIL_ASSETS, \$NANOLATHE_TA_ROOT, \$HOME/TotalAnnihilation, \${XDG_DATA_HOME:-\$HOME/.local/share}/nanolathe/base], expected a Total Annihilation archive or unpacked base directory" >&2
 	exit 1
 fi
 

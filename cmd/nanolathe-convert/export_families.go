@@ -1040,8 +1040,16 @@ func exportAllSound(fs vfs.FSOps, outDir string, rep *exportReport) error {
 }
 
 func formatDownloadLua(doc *formats.Document, factionMode bool) []byte {
+	return formatDownloadLuaWithOrder(doc, factionMode, nil)
+}
+
+func formatDownloadLuaWithOrder(doc *formats.Document, factionMode bool, fileOrder *int) []byte {
 	var b strings.Builder
-	b.WriteString("return {\n\tmenus = {\n")
+	b.WriteString("return {\n")
+	if fileOrder != nil && !factionMode {
+		fmt.Fprintf(&b, "\torder = %d,\n", *fileOrder)
+	}
+	b.WriteString("\tmenus = {\n")
 	for _, sec := range doc.Root.Sections() {
 		builder, _ := sec.StringValue("UNITMENU", "")
 		unit, _ := sec.StringValue("UNITNAME", "")
@@ -1076,7 +1084,7 @@ func exportDownloads(fs vfs.FSOps, opts exportOptions, rep *exportReport) error 
 	}
 	selected := selectDualEntries(entries, ".tdf")
 	sel := opts.Selectors
-	for _, e := range selected {
+	for fileOrder, e := range selected {
 		stem := stripExt(path.Base(e.Path), ".tdf", ".lua")
 		if !sel.matchDownload(stem) {
 			continue
@@ -1095,8 +1103,9 @@ func exportDownloads(fs vfs.FSOps, opts exportOptions, rep *exportReport) error 
 		if err != nil {
 			return formats.WithTDFContext(fs, err, e.Path)
 		}
+		ord := fileOrder
 		outLogical := "download/" + strings.ToLower(stem) + ".lua"
-		if err := writeExportFile(opts.OutDir, outLogical, formatDownloadLua(doc, false)); err != nil {
+		if err := writeExportFile(opts.OutDir, outLogical, formatDownloadLuaWithOrder(doc, false, &ord)); err != nil {
 			return err
 		}
 		rep.record(outLogical)

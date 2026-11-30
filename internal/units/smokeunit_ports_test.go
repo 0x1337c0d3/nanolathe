@@ -43,8 +43,8 @@ func TestSmokeUnitPortsGateDamageSmoke(t *testing.T) {
 	}
 	defer fs.Close()
 
-	prog, ok, err := cob.LoadFromFS(fs, "armstump")
-	if err != nil || !ok || prog == nil {
+	prog, _, _, _, err := content.LoadUnitScript(fs, "armstump")
+	if err != nil || prog == nil {
 		t.Skipf("armstump script unavailable: %v", err)
 	}
 	if _, ok := prog.Scripts["SmokeUnit"]; !ok {

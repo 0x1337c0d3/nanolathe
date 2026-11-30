@@ -37,16 +37,57 @@ func TestDecompileCompileRetailCorpus(t *testing.T) {
 		}
 	}
 	sort.Strings(archives)
-	if len(archives) == 0 {
-		t.Fatal("no retail archives found")
-	}
-
 	// Mount full game directory as well for standard overlay and headers.
 	overlay := vfs.New()
 	if err := overlay.MountGameDirectory(root); err != nil {
 		t.Fatalf("MountGameDirectory: %v", err)
 	}
 	defer overlay.Close()
+
+	if len(archives) == 0 {
+		// Unpacked base install: verify every scripts/*.bos compiles, encodes to
+		// COB, decompiles, and recompiles to bit-identical bytecode.
+		dirEntries, err := overlay.ReadDir("scripts")
+		if err != nil {
+			t.Fatalf("ReadDir scripts: %v", err)
+		}
+		totalBOS := 0
+		for _, de := range dirEntries {
+			if de.IsDir || !strings.HasSuffix(strings.ToLower(de.Path), ".bos") {
+				continue
+			}
+			rawBOS, err := overlay.ReadFileLimit(de.Path, 4<<20)
+			if err != nil {
+				t.Fatalf("ReadFileLimit(%s): %v", de.Path, err)
+			}
+			prog1, cobBytes, err := Compile(rawBOS, de.Path, overlay)
+			if err != nil {
+				t.Fatalf("Compile(%s): %v", de.Path, err)
+			}
+			loaded, err := cob.Load(cobBytes)
+			if err != nil {
+				t.Fatalf("cob.Load(%s): %v", de.Path, err)
+			}
+			decompiled, err := Decompile(loaded)
+			if err != nil {
+				t.Fatalf("Decompile(%s): %v", de.Path, err)
+			}
+			prog2, _, err := Compile([]byte(decompiled), de.Path, overlay)
+			if err != nil {
+				t.Fatalf("Recompile(%s): %v", de.Path, err)
+			}
+			if !slices.Equal(prog2.Code, prog1.Code) || !slices.Equal(prog2.Pieces, prog1.Pieces) || prog2.Statics != prog1.Statics {
+				t.Fatalf("%s round-trip mismatch", de.Path)
+			}
+			verifyCreateEquivalence(t, de.Path, loaded, prog2)
+			totalBOS++
+		}
+		if totalBOS < 250 {
+			t.Fatalf("expected unpacked BOS corpus (>= 250 scripts), verified only %d", totalBOS)
+		}
+		t.Logf("verified lossless compile -> COB -> decompile -> compile round-trip on %d unpacked BOS files", totalBOS)
+		return
+	}
 
 	// Verify stock scripts/armflash.bos (known broken Cavedog sample missing sleeves/barrel1/barrel2)
 	// fails cleanly with structured diagnostic against totala1.hpi.

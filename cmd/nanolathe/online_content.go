@@ -229,9 +229,69 @@ func onlineRoomContent(cs *contentSet, archives []localArchive, known []knownAdd
 	return entries, nil
 }
 
+// isUnpackedBaseRoot reports whether root is an unpacked base content
+// directory (holding no archive containers of its own, while supplying both
+// required gamedata/sidedata.{lua,tdf} and gamedata/moveinfo.{lua,tdf} files).
+func isUnpackedBaseRoot(root string) bool {
+	entries, err := os.ReadDir(root)
+	if err != nil {
+		return false
+	}
+	for _, entry := range entries {
+		if !entry.IsDir() && vfs.IsArchiveName(entry.Name()) {
+			return false
+		}
+	}
+	hasRegularAny := func(dir string, names ...string) bool {
+		items, err := os.ReadDir(dir)
+		if err != nil {
+			return false
+		}
+		for _, item := range items {
+			if item.IsDir() {
+				continue
+			}
+			for _, name := range names {
+				if strings.EqualFold(item.Name(), name) {
+					if info, statErr := os.Stat(filepath.Join(dir, item.Name())); statErr == nil && info.Mode().IsRegular() {
+						return true
+					}
+				}
+			}
+		}
+		return false
+	}
+	var gamedataDir string
+	for _, entry := range entries {
+		if entry.IsDir() && strings.EqualFold(entry.Name(), "gamedata") {
+			gamedataDir = filepath.Join(root, entry.Name())
+			break
+		}
+	}
+	if gamedataDir == "" {
+		return false
+	}
+	return hasRegularAny(gamedataDir, "sidedata.lua", "sidedata.tdf") &&
+		hasRegularAny(gamedataDir, "moveinfo.lua", "moveinfo.tdf")
+}
+
+func unpackedBaseRoots(cs *contentSet) []string {
+	if cs == nil {
+		return nil
+	}
+	var out []string
+	for _, root := range cs.baseRoots {
+		if isUnpackedBaseRoot(root) {
+			out = append(out, root)
+		}
+	}
+	return out
+}
+
 // roomMapHolders are the archives, by path, that hold mapName's OTA or TNT.
-// It refuses a map that only loose files in the install folder supply, which
-// no seat mounts online; a map nothing supplies is the map checks' to name.
+// It refuses a map that only stray loose files in an archive-based install
+// folder supply, while admitting maps from an unpacked base root, a downloaded
+// map package, or the active mod.
 func roomMapHolders(cs *contentSet, mapName string) (map[string]bool, error) {
 	holders := make(map[string]bool)
 	if cs == nil || cs.unmappedMount == nil || strings.TrimSpace(mapName) == "" {
@@ -242,6 +302,7 @@ func roomMapHolders(cs *contentSet, mapName string) (map[string]bool, error) {
 		// the archives its sources come from (DESIGN_MAP_GENERATOR §10).
 		return roomRecipeHolders(cs, *r), nil
 	}
+	unpackedRoots := unpackedBaseRoots(cs)
 	base := roomMapBase(mapName)
 	found, playable := false, false
 	for _, ext := range []string{".ota", ".tnt"} {
@@ -252,13 +313,13 @@ func roomMapHolders(cs *contentSet, mapName string) (map[string]bool, error) {
 			case src.Source.ProviderType != "directory":
 				holders[path] = true
 				playable = playable || ext == ".ota"
-			case mapPackageRootOf(cs.mapRoots, path) != "", cs.mod != nil && mapPackageRootOf([]string{cs.mod.Dir}, path) != "":
+			case mapPackageRootOf(unpackedRoots, path) != "", mapPackageRootOf(cs.mapRoots, path) != "", cs.mod != nil && mapPackageRootOf([]string{cs.mod.Dir}, path) != "":
 				playable = playable || ext == ".ota"
 			}
 		}
 	}
 	if found && !playable {
-		return nil, fmt.Errorf("nanolathe: naming the room's content failed: logical path online map, providers searched [%s], expected maps/%s.ota in an archive, a downloaded map package or the mod; loose files are not used online", strings.Join(cs.baseRoots, ", "), base)
+		return nil, fmt.Errorf("nanolathe: naming the room's content failed: logical path online map, providers searched [%s], expected maps/%s.ota in an archive, an unpacked base root, a downloaded map package or the mod; loose files are not used online", strings.Join(cs.baseRoots, ", "), base)
 	}
 	return holders, nil
 }
@@ -472,11 +533,16 @@ func resolveRoomContent(cs *contentSet, local []localArchive, installed []modlib
 	for _, a := range local {
 		byName[strings.ToLower(a.entry.Name)] = a
 	}
+	unpackedFallback := len(local) == 0 && len(unpackedBaseRoots(cs)) > 0
 	for _, e := range entries {
 		switch e.Kind {
 		case session.MatchContentBaseArchive:
 			a, ok := byName[strings.ToLower(e.Name)]
 			switch {
+			case !ok && unpackedFallback:
+				// Unpacked base roots carry extracted base content without HPI
+				// containers; SimulationInputs.Digest() still verifies exact
+				// semantic agreement across seats at match entry.
 			case !ok:
 				plan.missing = append(plan.missing, e)
 			case a.entry.Size != e.Size || a.entry.Digest != e.Digest:
@@ -569,7 +635,8 @@ func roomContentFS(cs *contentSet, plan roomContentPlan) (*vfs.FS, vfs.FSOps, er
 			path, ok := plan.archives[strings.ToLower(name)]
 			return ok && sameDir(filepath.Dir(path), root) && filepath.Base(path) == name
 		}
-		game := vfs.GameRoot{Dir: root, Archives: admit, NoLoose: true}
+		unpacked := isUnpackedBaseRoot(root)
+		game := vfs.GameRoot{Dir: root, Archives: admit, NoLoose: !unpacked}
 		if i == 0 {
 			game.Extra = paths
 			game.ExtraLayout = addonExtraLayout(cs.layout, factions, models)
@@ -675,6 +742,9 @@ var looseSimulationDirs = []string{"units", "weapons", "features", "gamedata", "
 // in a simulation directory, which an online battle does not use.
 func looseSimulationFiles(roots []string) bool {
 	for _, root := range roots {
+		if isUnpackedBaseRoot(root) {
+			continue
+		}
 		for _, dir := range looseSimulationDirs {
 			found := false
 			_ = filepath.WalkDir(filepath.Join(root, dir), func(path string, d fs.DirEntry, err error) error {

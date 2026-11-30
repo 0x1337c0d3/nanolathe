@@ -548,6 +548,11 @@ func TestAssetGuardedRealCOB(t *testing.T) {
 		}
 	}
 	if len(cobPaths) == 0 {
+		for _, rec := range records {
+			if strings.EqualFold(filepath.Ext(rec.LogicalPath), ".bos") && strings.HasPrefix(strings.ToLower(rec.LogicalPath), "scripts/") {
+				t.Skip("unpacked BOS install has no binary .cob files")
+			}
+		}
 		t.Fatal("no COB files found via VFS")
 	}
 	sort.Strings(cobPaths)

@@ -62,7 +62,43 @@ func TestRetailCorpusCOBToBOSRoundTripAndPrecedence(t *testing.T) {
 		cobCount++
 	}
 	if cobCount == 0 {
-		t.Fatal("no retail .cob files discovered in mounted VFS")
+		bosCount := 0
+		for _, e := range entries {
+			if e.IsDir || !strings.HasSuffix(strings.ToLower(e.Path), ".bos") {
+				continue
+			}
+			rawBOS, err := fs.ReadFile(e.Path)
+			if err != nil {
+				t.Fatalf("ReadFile(%s): %v", e.Path, err)
+			}
+			prog1, rawCOB, err := bos.Compile(rawBOS, e.Path, fs)
+			if err != nil {
+				t.Fatalf("bos.Compile(%s): %v", e.Path, err)
+			}
+			loaded, err := cob.Load(rawCOB)
+			if err != nil {
+				t.Fatalf("cob.Load(%s): %v", e.Path, err)
+			}
+			decompiled, err := bos.Decompile(loaded)
+			if err != nil {
+				t.Fatalf("bos.Decompile(%s): %v", e.Path, err)
+			}
+			prog2, _, err := bos.Compile([]byte(decompiled), e.Path, fs)
+			if err != nil {
+				t.Fatalf("bos.Compile roundtrip(%s): %v", e.Path, err)
+			}
+			if !slices.Equal(prog1.Code, prog2.Code) {
+				t.Fatalf("round-trip Code mismatch for %s", e.Path)
+			}
+			bosCount++
+		}
+		if bosCount == 0 {
+			t.Fatal("no retail .cob or .bos files discovered in mounted VFS")
+		}
+		if !strings.HasSuffix(strings.ToLower(cat.Units["armflash"].ScriptProvenance.LogicalPath), ".bos") {
+			t.Fatalf("ARMFLASH unpacked script provenance = %q, want .bos", cat.Units["armflash"].ScriptProvenance.LogicalPath)
+		}
+		return
 	}
 
 	// Verify ARMFLASH retail HPI script resolves .cob and wins over sibling HPI .bos at equal/lower priority.

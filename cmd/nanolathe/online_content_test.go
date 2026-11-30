@@ -341,3 +341,59 @@ func TestRoomContentHandlesLuaAndBOSInModsAndDetectsBaseLoose(t *testing.T) {
 		t.Fatalf("CompileUnits on mod roomContentFS: cat=%v err=%v", cat, err)
 	}
 }
+
+func TestUnpackedBaseRootOnlineRoomAndCrossHostJoin(t *testing.T) {
+	t.Setenv("XDG_DATA_HOME", t.TempDir())
+	unpackedRoot := t.TempDir()
+	for rel, body := range map[string]string{
+		"gamedata/sidedata.lua": `return { sides = { { name = "ARM", nameprefix = "ARM", commander = "ARMCOM", font = "console", LOGO = {x1=0,y1=0,x2=1,y2=1}, ENERGYBAR = {x1=0,y1=0,x2=1,y2=1}, ENERGYNUM = {x1=0,y1=0,x2=1,y2=1}, ENERGYMAX = {x1=0,y1=0,x2=1,y2=1}, ENERGY0 = {x1=0,y1=0,x2=1,y2=1}, METALBAR = {x1=0,y1=0,x2=1,y2=1}, METALNUM = {x1=0,y1=0,x2=1,y2=1}, METALMAX = {x1=0,y1=0,x2=1,y2=1}, METAL0 = {x1=0,y1=0,x2=1,y2=1}, TOTALUNITS = {x1=0,y1=0,x2=1,y2=1}, TOTALTIME = {x1=0,y1=0,x2=1,y2=1}, ENERGYPRODUCED = {x1=0,y1=0,x2=1,y2=1}, ENERGYCONSUMED = {x1=0,y1=0,x2=1,y2=1}, METALPRODUCED = {x1=0,y1=0,x2=1,y2=1}, METALCONSUMED = {x1=0,y1=0,x2=1,y2=1}, LOGO2 = {x1=0,y1=0,x2=1,y2=1}, UNITNAME = {x1=0,y1=0,x2=1,y2=1}, DAMAGEBAR = {x1=0,y1=0,x2=1,y2=1}, UNITMETALMAKE = {x1=0,y1=0,x2=1,y2=1}, UNITMETALUSE = {x1=0,y1=0,x2=1,y2=1}, UNITENERGYMAKE = {x1=0,y1=0,x2=1,y2=1}, UNITENERGYUSE = {x1=0,y1=0,x2=1,y2=1}, MISSIONTEXT = {x1=0,y1=0,x2=1,y2=1}, UNITNAME2 = {x1=0,y1=0,x2=1,y2=1}, DAMAGEBAR2 = {x1=0,y1=0,x2=1,y2=1}, NAME = {x1=0,y1=0,x2=1,y2=1}, DESCRIPTION = {x1=0,y1=0,x2=1,y2=1}, RELOAD1 = {x1=0,y1=0,x2=1,y2=1}, RELOAD2 = {x1=0,y1=0,x2=1,y2=1}, RELOAD3 = {x1=0,y1=0,x2=1,y2=1} } } }`,
+		"gamedata/moveinfo.lua": `return { classes = { { name = "KBOT2", footprintx = 2, footprintz = 2 } } }`,
+		"gamedata/sound.lua":    `return { categories = { ARM_COM = { select1 = "sel" } } }`,
+		"units/armcom.lua":      `return unit { unitname = "ARMCOM", side = "ARM", objectname = "ARMCOM", movementclass = "KBOT2", bmcode = 1 }`,
+		"scripts/armcom.bos":    `piece base; Create() { return (0); }`,
+		"maps/Test Map.ota":     "[GlobalHeader]{}",
+		"maps/Test Map.tnt":     "",
+	} {
+		full := filepath.Join(unpackedRoot, filepath.FromSlash(rel))
+		if err := os.MkdirAll(filepath.Dir(full), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(full, []byte(body), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	if looseSimulationFiles([]string{unpackedRoot}) {
+		t.Fatal("unpacked base root must not be flagged as ignored loose simulation files")
+	}
+
+	cs := roomTestInstall(t, unpackedRoot)
+	archives, err := baseArchives(cs)
+	if err != nil || len(archives) != 0 {
+		t.Fatalf("baseArchives(unpacked) = %v, %v; want empty", archives, err)
+	}
+	entries, err := onlineRoomContent(cs, archives, nil, "Test Map")
+	if err != nil {
+		t.Fatalf("onlineRoomContent(unpacked) failed: %v", err)
+	}
+	plan := resolveRoomContent(cs, archives, nil, nil, entries)
+	if len(plan.missing) != 0 || len(plan.different) != 0 {
+		t.Fatalf("resolveRoomContent(unpacked) = %+v", plan)
+	}
+	mounted, view, err := roomContentFS(cs, plan)
+	if err != nil {
+		t.Fatalf("roomContentFS(unpacked) failed: %v", err)
+	}
+	defer mounted.Close()
+	if cat, err := content.CompileUnits(view); err != nil || cat["armcom"] == nil {
+		t.Fatalf("CompileUnits on unpacked roomContentFS: cat=%v err=%v", cat, err)
+	}
+
+	// Joining a room whose host listed MatchContentBaseArchive entries must not
+	// mark base archives missing on an unpacked base install.
+	archiveHostEntries := []session.MatchContentEntry{{Kind: session.MatchContentBaseArchive, Name: "totala1.hpi", Size: 123}}
+	crossPlan := resolveRoomContent(cs, archives, nil, nil, archiveHostEntries)
+	if len(crossPlan.missing) != 0 {
+		t.Fatalf("unpacked guest joining archive host marked missing: %+v", crossPlan.missing)
+	}
+}

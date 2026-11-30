@@ -7,6 +7,7 @@ import (
 
 	"github.com/nanolathe-gg/nanolathe/internal/camera"
 	"github.com/nanolathe-gg/nanolathe/internal/cob"
+	"github.com/nanolathe-gg/nanolathe/internal/content"
 	"github.com/nanolathe-gg/nanolathe/internal/drawlist"
 	"github.com/nanolathe-gg/nanolathe/internal/frame"
 	"github.com/nanolathe-gg/nanolathe/internal/model"
@@ -324,9 +325,9 @@ func TestRetailHoverWakeScriptIsolation(t *testing.T) {
 	defer fs.Close()
 	for _, name := range []string{"armsh", "corch", "armamph"} {
 		t.Run(name, func(t *testing.T) {
-			prog, found, err := cob.LoadFromFS(fs, name)
-			if err != nil || !found {
-				t.Fatalf("load script: found=%v err=%v", found, err)
+			prog, _, _, _, err := content.LoadUnitScript(fs, name)
+			if err != nil || prog == nil {
+				t.Fatalf("load script: prog=%v err=%v", prog, err)
 			}
 			compiled, err := model.Load(fs, "objects3d/"+name+".3do")
 			if err != nil {

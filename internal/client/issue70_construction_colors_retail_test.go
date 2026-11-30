@@ -7,6 +7,7 @@ import (
 
 	"github.com/nanolathe-gg/nanolathe/formats"
 	"github.com/nanolathe-gg/nanolathe/internal/cob"
+	"github.com/nanolathe-gg/nanolathe/internal/content"
 	"github.com/nanolathe-gg/nanolathe/internal/frame"
 )
 
@@ -25,7 +26,7 @@ func TestStockConstructionLampsWaitForCompletion(t *testing.T) {
 				t.Fatal(err)
 			}
 			c.modelTextures = r
-			prog, _, err := cob.LoadFromFS(fs, name)
+			prog, _, _, _, err := content.LoadUnitScript(fs, name)
 			if err != nil || prog == nil {
 				t.Fatalf("%s script: %v", name, err)
 			}

@@ -66,6 +66,9 @@ func TestOnlineRoomOnAGeneratedMapRetail(t *testing.T) {
 		t.Fatal("the guest does not hold the host's map")
 	}
 	for _, id := range made.recipe.Sources {
+		if !mapgenSourceArchive(id.Archive) {
+			continue
+		}
 		if !slices.ContainsFunc(g.baseReq.RoomContent, func(e session.MatchContentEntry) bool { return strings.EqualFold(e.Name, id.Archive) }) {
 			t.Fatalf("the room does not name %s, the archive of source %s", id.Archive, id.Map)
 		}

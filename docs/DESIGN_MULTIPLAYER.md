@@ -6660,11 +6660,18 @@ names the archives the recipe's sources come from, listed as base archives
 even when they hold only maps. A saved generated map travels the same way,
 never as its package.
 
-The room's mod stays field 8. Loose files in the simulation directories —
-those the §8.7 families read — are never room content: they cannot be
-described or fetched, so no seat mounts them for an online battle, and the
-lobby tells a player whose folder holds some that they are not used online.
-A map that only such loose files supply cannot be chosen for a room.
+The room's mod stays field 8. Loose files in the simulation directories of an
+archive-backed install — those the §8.7 families read — are never room
+content: they cannot be described or fetched, so no seat mounts them for an
+online battle, and the lobby tells a player whose archive install holds some
+that they are not used online. When a seat's base install is an unpacked base
+content directory (`${XDG_DATA_HOME:-~/.local/share}/nanolathe/base`, holding
+no archives and supplying `gamedata/sidedata.{lua,tdf}` and
+`gamedata/moveinfo.{lua,tdf}`), `baseArchives` is empty and the seat mounts its
+unpacked base root as the room's base content, with match admission (§8.8)
+verifying identical simulation-content digests across archive-backed and
+unpacked seats. A map that only stray loose files in an archive-backed install
+supply cannot be chosen for a room.
 Field 9's limits are the room content's: a room whose map comes from a
 package carries the raised terrain cap of DESIGN_MODS_MUTATORS §5.6 on every
 seat, and a room whose map does not carries none, whatever the host has

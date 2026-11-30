@@ -87,20 +87,26 @@ func TestRetailMainMenuResources(t *testing.T) {
 			}
 			return nil
 		}},
-		{"units/ARMFLASH.FBI", func() error {
-			doc, err := LoadTDF(fs, "units/armflash.fbi")
-			if err != nil {
-				return err
+		{"units/armflash", func() error {
+			if _, err := fs.Stat("units/armflash.fbi"); err == nil {
+				doc, err := LoadTDF(fs, "units/armflash.fbi")
+				if err != nil {
+					return err
+				}
+				if doc.Root.Section("unitinfo") == nil {
+					t.Errorf("FBI has no UNITINFO")
+				}
+				return nil
 			}
-			if doc.Root.Section("unitinfo") == nil {
-				t.Errorf("FBI has no UNITINFO")
-			}
-			return nil
+			_, err := fs.ReadFile("units/armflash.lua")
+			return err
 		}},
 	}
 	for _, check := range checks {
-		if _, err := fs.Stat(check.path); err != nil {
-			t.Fatalf("missing %s: %v", check.path, err)
+		if check.path != "units/armflash" {
+			if _, err := fs.Stat(check.path); err != nil {
+				t.Fatalf("missing %s: %v", check.path, err)
+			}
 		}
 		if err := check.ok(); err != nil {
 			t.Fatalf("load %s: %v", check.path, err)

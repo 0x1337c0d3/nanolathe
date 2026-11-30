@@ -990,12 +990,6 @@ func placementParityKey(p content.DownloadMenuPlacement) string {
 	return fmt.Sprintf("dl:%s:%d", stem, p.ItemOrder)
 }
 
-func sortedStringsCopy(in []string) []string {
-	out := slices.Clone(in)
-	sort.Strings(out)
-	return out
-}
-
 func compareBuildMenusAndDownloads(srcCat, dstCat *content.Catalog) error {
 	if len(srcCat.BuildMenus) != len(dstCat.BuildMenus) {
 		return fmt.Errorf("nanolathe: verify BuildMenuPage: count %d vs %d", len(srcCat.BuildMenus), len(dstCat.BuildMenus))
@@ -1007,12 +1001,11 @@ func compareBuildMenusAndDownloads(srcCat, dstCat *content.Catalog) error {
 		}
 		if sm.CanonicalKey != dm.CanonicalKey || sm.Builder != dm.Builder ||
 			sm.BaseButtonCount != dm.BaseButtonCount || sm.Hash != dm.Hash ||
-			!slices.Equal(sm.BaseButtons(), dm.BaseButtons()) ||
-			!slices.Equal(sm.ButtonsSorted(), dm.ButtonsSorted()) ||
-			!slices.Equal(sortedStringsCopy(sm.AuthoredButtons), sortedStringsCopy(dm.AuthoredButtons)) ||
+			!slices.Equal(sm.Buttons, dm.Buttons) ||
+			!slices.Equal(sm.AuthoredButtons, dm.AuthoredButtons) ||
 			!slices.Equal(sm.InstalledProducts, dm.InstalledProducts) {
-			return fmt.Errorf("nanolathe: verify BuildMenuPage %q: mismatch (hash %s vs %s, base %d vs %d)",
-				k, sm.Hash, dm.Hash, sm.BaseButtonCount, dm.BaseButtonCount)
+			return fmt.Errorf("nanolathe: verify BuildMenuPage %q: mismatch (hash %s vs %s, base %d vs %d, buttons %v vs %v)",
+				k, sm.Hash, dm.Hash, sm.BaseButtonCount, dm.BaseButtonCount, sm.Buttons, dm.Buttons)
 		}
 	}
 
