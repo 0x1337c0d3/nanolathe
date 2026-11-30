@@ -91,6 +91,9 @@ func (f *nlFrontend) updateHome(g *gameShell, in screenkit.Input) {
 		return
 	}
 	f.homeFocus = min(max(f.homeFocus, 0), len(actions)-1)
+	pointerMoved := f.homePointerInit && (in.X != f.homePointerX || in.Y != f.homePointerY)
+	f.homePointerX, f.homePointerY = in.X, in.Y
+	f.homePointerInit = true
 	switch {
 	case in.KeyPressed(ebiten.KeyArrowUp):
 		f.homeFocus = (f.homeFocus - 1 + len(actions)) % len(actions)
@@ -100,6 +103,17 @@ func (f *nlFrontend) updateHome(g *gameShell, in screenkit.Input) {
 		g.playMenuCue("SmallButton")
 	case (in.KeyPressed(ebiten.KeyEnter) || in.KeyPressed(ebiten.KeyNumpadEnter)) && !ebiten.IsKeyPressed(ebiten.KeyAlt):
 		actions[f.homeFocus].run()
+	case pointerMoved:
+		// Only active pointer motion moves Command Deck focus, so a stationary
+		// cursor resting over a card never overrides Up/Down navigation.
+		if hot := f.kit.hits.Hot(); hot != "" {
+			for i, act := range actions {
+				if act.id == hot {
+					f.homeFocus = i
+					break
+				}
+			}
+		}
 	}
 }
 
@@ -142,10 +156,6 @@ func (f *nlFrontend) drawHome(screen *ebiten.Image, g *gameShell, dt float64) {
 		r := screenkit.Rect{X: x, Y: y + float64(i)*(cardH+gap), W: cardW, H: cardH}
 		hover := k.hits.HoverAmount(action.id)
 		focused := i == f.homeFocus
-		if hover > 0 && f.homeFocus != idx && k.hits.Hot() == action.id {
-			f.homeFocus = idx
-			focused = true
-		}
 
 		bgAlpha := uint8(212)
 		screenkit.Fill(screen, r, color.RGBA{10, 15, 10, bgAlpha})
@@ -179,7 +189,10 @@ func (f *nlFrontend) drawHome(screen *ebiten.Image, g *gameShell, dt float64) {
 		bf.Draw(screen, action.subtitle, r.X+50*u, r.Y+58*u, fitStyle(bf, action.subtitle, screenkit.Style{Size: 11.5 * u, Top: nlDim, Shadow: 0.1}, cardW-72*u, 8.5*u))
 		k.chevron(screen, r.X+r.W-24*u, r.Y+cardH/2, 1, 0, 5*u, lerpRGBA(nlDim, nlCream, max(hover, boolFloat(focused))))
 
-		k.hits.Add(screenkit.Region{ID: action.id, Rect: r, Click: action.run})
+		k.hits.Add(screenkit.Region{ID: action.id, Rect: r, Click: func() {
+			f.homeFocus = idx
+			action.run()
+		}})
 	}
 
 	if g.cs != nil && g.cs.modNotice != "" {

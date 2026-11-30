@@ -37,10 +37,19 @@ func (s *frontendScreens) Active() bool {
 func (s *frontendScreens) Update() {
 	switch {
 	case s.tools.Active():
+		if s.native != nil {
+			s.native.homePointerInit = false
+		}
 		s.tools.Update()
 	case s.generator.Active():
+		if s.native != nil {
+			s.native.homePointerInit = false
+		}
 		s.generator.Update()
 	case s.settings.Active():
+		if s.native != nil {
+			s.native.homePointerInit = false
+		}
 		s.settings.Update()
 	case s.native.Active():
 		s.native.Update()

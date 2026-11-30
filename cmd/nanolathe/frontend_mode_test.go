@@ -7,8 +7,10 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/hajimehoshi/ebiten/v2"
 	contentprofiles "github.com/nanolathe-gg/nanolathe/internal/content/profiles"
 	"github.com/nanolathe-gg/nanolathe/internal/frame"
+	"github.com/nanolathe-gg/nanolathe/internal/platform/screenkit"
 	"github.com/nanolathe-gg/nanolathe/internal/session"
 	"github.com/nanolathe-gg/nanolathe/internal/settings"
 	"github.com/nanolathe-gg/nanolathe/internal/ui"
@@ -356,5 +358,121 @@ func TestNativeCampaignAndBriefingWithoutRetailGUIs(t *testing.T) {
 	shell.dispatchBriefing(BriefingActionPrev)
 	if feCamp.view != nlViewCampaign || shell.briefing != nil {
 		t.Fatalf("BriefingActionPrev did not return to nlViewCampaign: view=%v", feCamp.view)
+	}
+}
+
+func TestNativeHomeCursorKeysSurviveStationaryHover(t *testing.T) {
+	t.Setenv(settings.EnvPath, filepath.Join(t.TempDir(), "settings.json"))
+	cs := mountSyntheticNativeContent(t, contentprofiles.Presentation{
+		Frontend: contentprofiles.FrontendNative,
+		Title:    "Iron Horizon",
+	})
+	campFile := filepath.Join(cs.root, "camps", "Vanguard Rising.tdf")
+	if err := os.MkdirAll(filepath.Dir(campFile), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(campFile, []byte("[HEADER]{campaignside=Vanguard;}[MISSION0]{missionname=First Drop;missionfile=drop.ota;}"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	fs := vfs.New()
+	t.Cleanup(func() { _ = fs.Close() })
+	if err := fs.MountDirectory(cs.root, 0); err != nil {
+		t.Fatal(err)
+	}
+	cs.fs = fs
+	cs.unmappedMount = fs
+
+	shell, err := newGameShell(Options{}, cs)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer shell.releaseAudio()
+
+	fe := newNLFrontend(func() *gameShell { return shell })
+	fe.kit.canvasScale = 1
+	defer fe.release()
+	previous := nlFrontendInst
+	nlFrontendInst = fe
+	defer func() { nlFrontendInst = previous }()
+
+	shell.openFrontendHome()
+	actions := fe.homeActions(shell)
+	if len(actions) != 5 || actions[0].id != "home-campaign" || actions[1].id != "home-skirmish" || actions[2].id != "home-viewer" || actions[3].id != "home-settings" || actions[4].id != "home-quit" {
+		t.Fatalf("unexpected Home actions: %+v", actions)
+	}
+
+	screen := ebiten.NewImage(1560, 900)
+	defer screen.Deallocate()
+	step := func(in screenkit.Input) {
+		fe.updateInput(in, 1.0/60)
+		fe.Draw(screen)
+	}
+
+	// Publish initial regions; an unmoved pointer starting over Settings (card 3)
+	// must not steal initial focus from Campaign (card 0).
+	fe.Draw(screen)
+	settingsX, settingsY := 200.0, 190.0+3*(76.0+12.0)+20.0
+	step(screenkit.Input{X: settingsX, Y: settingsY})
+	if fe.kit.hits.Hot() != "home-settings" || fe.kit.hits.HoverAmount("home-settings") <= 0 {
+		t.Fatalf("expected pointer resting over home-settings, got hot=%q hover=%v", fe.kit.hits.Hot(), fe.kit.hits.HoverAmount("home-settings"))
+	}
+	if fe.homeFocus != 0 {
+		t.Fatalf("stationary initial pointer stole homeFocus = %d, want 0", fe.homeFocus)
+	}
+
+	// Moving onto Campaign focuses card 0 and warms its hover state.
+	campX, campY := 200.0, 210.0
+	step(screenkit.Input{X: campX, Y: campY})
+	if fe.kit.hits.Hot() != "home-campaign" || fe.homeFocus != 0 {
+		t.Fatalf("moving onto Campaign gave hot=%q focus=%d", fe.kit.hits.Hot(), fe.homeFocus)
+	}
+
+	// With the pointer remaining stationary over Campaign, Down/Up cursor keys
+	// must step through every option and wrap without Draw snapping focus back.
+	for want := 1; want <= len(actions); want++ {
+		idx := want % len(actions)
+		step(screenkit.Input{X: campX, Y: campY, Keys: []ebiten.Key{ebiten.KeyArrowDown}})
+		if fe.homeFocus != idx {
+			t.Fatalf("ArrowDown with stationary hover on Campaign: homeFocus = %d, want %d", fe.homeFocus, idx)
+		}
+		// Idle frame with stationary pointer still over Campaign preserves focus.
+		step(screenkit.Input{X: campX, Y: campY})
+		if fe.homeFocus != idx {
+			t.Fatalf("idle redraw snapped homeFocus = %d, want %d", fe.homeFocus, idx)
+		}
+	}
+
+	step(screenkit.Input{X: campX, Y: campY, Keys: []ebiten.Key{ebiten.KeyArrowUp}})
+	if fe.homeFocus != len(actions)-1 {
+		t.Fatalf("ArrowUp wrap: homeFocus = %d, want %d", fe.homeFocus, len(actions)-1)
+	}
+	for want := len(actions) - 2; want >= 1; want-- {
+		step(screenkit.Input{X: campX, Y: campY, Keys: []ebiten.Key{ebiten.KeyArrowUp}})
+		if fe.homeFocus != want {
+			t.Fatalf("ArrowUp step: homeFocus = %d, want %d", fe.homeFocus, want)
+		}
+	}
+
+	// Pressing Enter on Skirmish (index 1) opens Skirmish even while the cursor
+	// rests over Campaign; Esc back to Home after pointer travel inside Skirmish
+	// keeps Skirmish focused until the pointer moves on Home itself.
+	step(screenkit.Input{X: campX, Y: campY, Keys: []ebiten.Key{ebiten.KeyEnter}})
+	if fe.view != nlViewSkirmish {
+		t.Fatalf("Enter on focused Skirmish opened view=%v, want nlViewSkirmish", fe.view)
+	}
+	step(screenkit.Input{X: settingsX, Y: settingsY, Keys: []ebiten.Key{ebiten.KeyEscape}})
+	if fe.view != nlViewHome || fe.homeFocus != 1 {
+		t.Fatalf("Esc from Skirmish: view=%v focus=%d, want Home focus 1", fe.view, fe.homeFocus)
+	}
+	step(screenkit.Input{X: settingsX, Y: settingsY})
+	if fe.homeFocus != 1 {
+		t.Fatalf("unmoved pointer after returning to Home stole focus = %d, want 1", fe.homeFocus)
+	}
+
+	// Active pointer motion on Home selects the hovered card.
+	viewerY := 190.0 + 2*(76.0+12.0) + 20.0
+	step(screenkit.Input{X: 200.0, Y: viewerY})
+	if fe.kit.hits.Hot() != "home-viewer" || fe.homeFocus != 2 {
+		t.Fatalf("active pointer motion to Unit Viewer: hot=%q focus=%d, want home-viewer/2", fe.kit.hits.Hot(), fe.homeFocus)
 	}
 }

@@ -40,8 +40,11 @@ type nlFrontend struct {
 	preview   *nlPreview
 	previewCS *contentSet
 
-	homeFocus int
-	campaign  nlCampaignState
+	homeFocus       int
+	homePointerInit bool
+	homePointerX    float64
+	homePointerY    float64
+	campaign        nlCampaignState
 	briefing  nlBriefingState
 	skirmish  nlSkirmishState
 
@@ -127,7 +130,7 @@ func (f *nlFrontend) lendPreview(g *gameShell) *nlPreview {
 }
 
 func (f *nlFrontend) ensurePreview(g *gameShell) *nlPreview {
-	if g == nil || g.cs == nil {
+	if g == nil || g.cs == nil || len(g.maps) == 0 {
 		return nil
 	}
 	if f.preview != nil && f.previewCS != g.cs {
@@ -186,6 +189,7 @@ func (f *nlFrontend) openHome(g *gameShell) {
 	}
 	f.hidden = false
 	f.resultsOpen = false
+	f.homePointerInit = false
 	f.view = nlViewHome
 	f.kit.bindPointer(g)
 }
@@ -196,6 +200,7 @@ func (f *nlFrontend) openCampaign(g *gameShell) {
 	}
 	f.hidden = false
 	f.resultsOpen = false
+	f.homePointerInit = false
 	f.errMessage = ""
 	f.view = nlViewCampaign
 	f.kit.bindPointer(g)
@@ -207,6 +212,7 @@ func (f *nlFrontend) openBriefing(g *gameShell) {
 	}
 	f.hidden = false
 	f.resultsOpen = false
+	f.homePointerInit = false
 	f.errMessage = ""
 	f.briefing.textScroll.top = 0
 	f.clearBriefingArt()
@@ -220,6 +226,7 @@ func (f *nlFrontend) openSkirmish(g *gameShell) {
 	}
 	f.hidden = false
 	f.resultsOpen = false
+	f.homePointerInit = false
 	f.skirmish.mapBrowser = false
 	f.skirmish.filterFocus = false
 	f.skirmish.placeRow = -1
@@ -234,6 +241,7 @@ func (f *nlFrontend) openLoading(g *gameShell) {
 	f.releasePreview(false)
 	f.hidden = false
 	f.resultsOpen = false
+	f.homePointerInit = false
 	f.errMessage = ""
 	f.view = nlViewLoading
 	f.kit.bindPointer(g)
@@ -247,6 +255,7 @@ func (f *nlFrontend) openResults(g *gameShell, view frame.ResultView) {
 	f.hidden = false
 	f.results = view
 	f.resultsOpen = true
+	f.homePointerInit = false
 	f.resultsT = 0
 	f.errMessage = ""
 	f.view = nlViewResults
@@ -257,6 +266,7 @@ func (f *nlFrontend) showError(msg string) {
 	if f == nil {
 		return
 	}
+	f.homePointerInit = false
 	f.errMessage = msg
 	if f.kit != nil {
 		f.kit.errScroll = 0
@@ -271,6 +281,7 @@ func (f *nlFrontend) hideImmediate() {
 	f.releasePreview(false)
 	f.hidden = true
 	f.resultsOpen = false
+	f.homePointerInit = false
 	f.errMessage = ""
 }
 
@@ -424,7 +435,10 @@ func (f *nlFrontend) Update() {
 		dt = min(0.1, now.Sub(f.lastInput).Seconds())
 	}
 	f.lastInput = now
-	in := screenkit.ReadInput()
+	f.updateInput(screenkit.ReadInput(), dt)
+}
+
+func (f *nlFrontend) updateInput(in screenkit.Input, dt float64) {
 	if in.Pressed || !in.Down {
 		f.skirmish.mapScroll.dragging = false
 		f.skirmish.playerScroll.dragging = false
@@ -437,6 +451,7 @@ func (f *nlFrontend) Update() {
 		return
 	}
 	if f.errMessage != "" {
+		f.homePointerInit = false
 		if in.KeyPressed(ebiten.KeyEscape) || (in.KeyPressed(ebiten.KeyEnter) && !ebiten.IsKeyPressed(ebiten.KeyAlt)) {
 			f.errMessage = ""
 			f.kit.errScroll = 0
@@ -460,6 +475,9 @@ func (f *nlFrontend) Update() {
 	g := f.shell()
 	if g == nil {
 		return
+	}
+	if f.view != nlViewHome {
+		f.homePointerInit = false
 	}
 	switch f.view {
 	case nlViewHome:
