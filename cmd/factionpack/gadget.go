@@ -111,11 +111,18 @@ func (p *packer) gadgetArt(products []string) {
 // palette: each pixel takes the game index of its colour, the nearest one
 // when the picture's palette holds a colour the game's does not.
 func (p *packer) pictureFrame(key string, game *formats.Palette) (formats.GAFWriteFrame, bool) {
-	data, ok := p.rel.read("unitpics/" + key + ".pcx")
-	if !ok || game == nil {
+	if game == nil {
 		return formats.GAFWriteFrame{}, false
 	}
-	pic, err := formats.LoadPCX(data)
+	var pic *formats.PCX
+	var err error
+	if data, ok := p.rel.read("unitpics/" + key + ".png"); ok {
+		pic, err = formats.LoadPNGBitmapWithPalette(data, &game.Colors)
+	} else if data, ok := p.rel.read("unitpics/" + key + ".pcx"); ok {
+		pic, err = formats.LoadPCX(data)
+	} else {
+		return formats.GAFWriteFrame{}, false
+	}
 	if err != nil || pic.Width == 0 || pic.Height == 0 {
 		return formats.GAFWriteFrame{}, false
 	}

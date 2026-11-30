@@ -89,11 +89,18 @@ func LoadPCX(data []byte) (*PCX, error) {
 	return pcx, nil
 }
 
-// LoadPCXFile reads and decodes a PCX image from the VFS.
+// LoadPCXFile reads and decodes a bitmap image from the VFS, preferring a
+// .png counterpart over .pcx at equal or higher mount precedence.
 func LoadPCXFile(fs vfs.FSOps, name string) (*PCX, error) {
-	data, err := readVFS(fs, name)
+	chosen, isPNG := resolveBitmapFile(fs, name)
+	data, err := readVFS(fs, chosen)
 	if err != nil {
 		return nil, err
+	}
+	if isPNG {
+		return loadPNGBitmapLazyPalette(data, func() *[256]color.RGBA {
+			return tryLoadFallbackGamePalette(fs)
+		})
 	}
 	return LoadPCX(data)
 }

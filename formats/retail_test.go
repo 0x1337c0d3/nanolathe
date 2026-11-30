@@ -77,13 +77,13 @@ func TestRetailMainMenuResources(t *testing.T) {
 			}
 			return nil
 		}},
-		{"unitpics/ARMFLASH.PCX", func() error {
+		{"unitpics/armflash", func() error {
 			pcx, err := LoadPCXFile(fs, "unitpics/armflash.pcx")
 			if err != nil {
 				return err
 			}
 			if pcx.Width != 96 || pcx.Height != 96 {
-				t.Errorf("PCX size = %dx%d", pcx.Width, pcx.Height)
+				t.Errorf("unitpic size = %dx%d", pcx.Width, pcx.Height)
 			}
 			return nil
 		}},
@@ -103,7 +103,7 @@ func TestRetailMainMenuResources(t *testing.T) {
 		}},
 	}
 	for _, check := range checks {
-		if check.path != "units/armflash" {
+		if check.path != "units/armflash" && check.path != "unitpics/armflash" {
 			if _, err := fs.Stat(check.path); err != nil {
 				t.Fatalf("missing %s: %v", check.path, err)
 			}

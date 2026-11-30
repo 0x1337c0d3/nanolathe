@@ -107,6 +107,7 @@ func TestFrontendLoadAvailabilityUsesMissingOnlyFallback(t *testing.T) {
 		{"demo fallback", map[string][]byte{"guis/loadlist.gui": nil}, true},
 		{"retail needs backdrop", map[string][]byte{retailSaveLoadGUI: nil, "guis/loadlist.gui": nil}, false},
 		{"retail complete", map[string][]byte{retailSaveLoadGUI: nil, loadScreenMode.backdrop(): nil}, true},
+		{"retail complete png", map[string][]byte{retailSaveLoadGUI: nil, "bitmaps/dloadgame2.png": nil}, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			g := demoSaveShell(t, tc.files)

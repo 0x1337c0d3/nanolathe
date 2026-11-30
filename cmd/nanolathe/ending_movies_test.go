@@ -20,6 +20,13 @@ func TestCampaignEndingMoviesRetailRoute(t *testing.T) {
 	for side, name := range []string{"Arm", "Core"} {
 		t.Run(name, func(t *testing.T) {
 			g, cs, cl := retailAssetShell(t)
+			want := fmt.Sprintf("data/%d.zrb", side+3)
+			if _, err := cs.fs.Stat(want); err != nil {
+				t.Skip("optional original ending movie absent")
+			}
+			if _, err := cs.fs.Stat(creditsMoviePath); err != nil {
+				t.Skip("optional original credits movie absent")
+			}
 			oldClient, oldOutput := clPtr, audio.GlobalOutput()
 			clPtr = cl
 			audio.SetGlobalOutput(nil)
@@ -48,7 +55,6 @@ func TestCampaignEndingMoviesRetailRoute(t *testing.T) {
 			for i := 0; i < 100 && g.intro == nil; i++ {
 				b.stepPostBattle(1.0/30, cl.Input(), cl)
 			}
-			want := fmt.Sprintf("data/%d.zrb", side+3)
 			if g.intro == nil || g.intro.logical != want {
 				t.Fatalf("final %s win did not open %s", name, want)
 			}
@@ -92,6 +98,9 @@ func TestCampaignEndingMoviesRetailRoute(t *testing.T) {
 
 func TestCreditsCallbackAndMissingSequenceReels(t *testing.T) {
 	g, _, cl := retailAssetShell(t)
+	if _, err := g.cs.fs.Stat(creditsMoviePath); err != nil {
+		t.Skip("optional original credits movie absent")
+	}
 	oldClient, oldOutput := clPtr, audio.GlobalOutput()
 	clPtr = cl
 	audio.SetGlobalOutput(nil)

@@ -345,7 +345,7 @@ func allowedContent(name string) bool {
 	case "objects3d":
 		return ext == ".3do"
 	case "textures":
-		return ext == ".gaf" || ext == ".bmp" || ext == ".pcx"
+		return ext == ".gaf" || ext == ".bmp" || ext == ".pcx" || ext == ".png"
 	}
 	return false
 }

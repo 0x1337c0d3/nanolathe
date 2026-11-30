@@ -123,13 +123,13 @@ func (n *nlPicNames) order(cards []nlPicRequest) []string {
 	return out
 }
 
-// decodeNLPic reads one unit picture; nil when the content has none.
+// decodeNLPic reads one unit picture (.png or .pcx); nil when the content has none.
 func decodeNLPic(fs vfs.FSOps, name string) *image.RGBA {
-	p, err := formats.LoadPCXFile(fs, "unitpics/"+name+".pcx")
+	img, err := formats.LoadBitmapRGBAFile(fs, "unitpics/"+name+".pcx")
 	if err != nil {
 		return nil
 	}
-	return pcxRegion(p, image.Rect(0, 0, int(p.Width), int(p.Height)))
+	return img
 }
 
 // nlPictures is one content's picture loader.

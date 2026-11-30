@@ -857,7 +857,13 @@ source catalog:
   exports, `mod-manifest`, missing manifest, or `--mod-*` overrides),
   `.lua` catalog/AI files (including `require()`d Lua dependencies), decompiled
   or validated `.bos` scripts, and `scripts/**/*.h` plus fallback
-  `scripts/headers/{sfxtype,exptype}.h` when unshadowed. `--verify` and
+  `scripts/headers/{sfxtype,exptype}.h` when unshadowed. When `--include-assets`
+  or `assets[/<dir>]` exports bitmap directories (`unitpics/`, `bitmaps*/`),
+  valid `.pcx` bitmaps are converted to lossless 8-bit paletted `.png` (`PLTE`)
+  preserving exact `0..255` palette indices and RGB entries; `formats.LoadPCXFile`
+  and `formats.LoadBitmapRGBAFile` prefer `.png` over `.pcx` at equal or higher
+  mount precedence while accepting both paletted and truecolor RGB/RGBA `.png`
+  images. `--verify` and
   `--verify-only` mount `--out` over the source tree and assert zero diffs
   across `UnitDef`, `WeaponDef`, `FeatureDef`, `MovementClass`, `SideDef`,
   `SoundCategory`, `BuildMenuPage`, `AIProfile`, `ModernAIConfig`, and

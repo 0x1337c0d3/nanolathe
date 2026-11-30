@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"encoding/binary"
 	"encoding/json"
 	"errors"
@@ -865,10 +866,21 @@ func TestModConfigLayoutRemappingAndVerify(t *testing.T) {
 
 func TestIncludeAssetsAndStandaloneVerify(t *testing.T) {
 	root := writeSyntheticRoot(t, false)
-	// Add loose music, video, inert gamedata, and OS clutter to verify selective admission.
+	// Add loose music, video, PCX bitmap, inert gamedata, and OS clutter to verify selective admission.
+	var miniPCX bytes.Buffer
+	pcxHdr := make([]byte, 128)
+	pcxHdr[0], pcxHdr[1] = 0x0a, 5
+	pcxHdr[8], pcxHdr[66] = 1, 2
+	miniPCX.Write(pcxHdr)
+	miniPCX.Write([]byte{4, 9})
+	pcxPal := make([]byte, 768)
+	pcxPal[4*3+0], pcxPal[4*3+1], pcxPal[4*3+2] = 11, 22, 33
+	pcxPal[9*3+0], pcxPal[9*3+1], pcxPal[9*3+2] = 44, 55, 66
+	miniPCX.Write(pcxPal)
 	for rel, body := range map[string]string{
 		"music/track01.mp3":     "fake-mp3-bytes",
 		"Data/intro.zrb":        "fake-zrb-bytes",
+		"unitpics/ARMCOM.PCX":   miniPCX.String(),
 		"gamedata/version.tdf":  "[VERSION]{version=3.1;}",
 		"units/.DS_Store":       "junk",
 		"maps/stray_ignore.tdf": "[STRAY]{}",
@@ -900,6 +912,7 @@ func TestIncludeAssetsAndStandaloneVerify(t *testing.T) {
 		"gamedata/los.tdf",
 		"music/track01.mp3",
 		"data/intro.zrb",
+		"unitpics/armcom.png",
 	} {
 		if _, err := os.Stat(filepath.Join(outFull, filepath.FromSlash(rel))); err != nil {
 			t.Fatalf("missing expected standalone file %s: %v", rel, err)
@@ -910,6 +923,8 @@ func TestIncludeAssetsAndStandaloneVerify(t *testing.T) {
 		"units/.DS_Store",
 		"maps/stray_ignore.tdf",
 		"units/armcom.fbi",
+		"unitpics/ARMCOM.PCX",
+		"unitpics/armcom.pcx",
 	} {
 		if _, err := os.Stat(filepath.Join(outFull, filepath.FromSlash(excluded))); err == nil {
 			t.Fatalf("unexpected excluded file %s was exported", excluded)

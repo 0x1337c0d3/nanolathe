@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/nanolathe-gg/nanolathe/formats"
 	"github.com/nanolathe-gg/nanolathe/vfs"
 )
 
@@ -161,6 +162,30 @@ func exportAssets(fs vfs.FSOps, opts exportOptions, rep *exportReport) error {
 			topDir, ok := shouldExportAssetEntry(lp)
 			if !ok || !opts.Selectors.matchAssetDir(topDir, opts.IncludeAssets) {
 				continue
+			}
+			if topDir != "palettes" && strings.EqualFold(path.Ext(lp), ".pcx") {
+				pngSibling := strings.TrimSuffix(lp, path.Ext(lp)) + ".png"
+				if pngInfo, statErr := fs.Stat(pngSibling); statErr == nil && !pngInfo.IsDir {
+					if compareMountPrecedence(pngInfo.Source, entry.Source) >= 0 {
+						continue
+					}
+				}
+				rawPCX, readErr := fs.ReadFileLimit(entry.Path, 64<<20)
+				if readErr != nil {
+					return fmt.Errorf("nanolathe: reading PCX asset %s: %w", entry.Path, readErr)
+				}
+				if decoded, pcxErr := formats.LoadPCX(rawPCX); pcxErr == nil {
+					pngBytes, encErr := formats.EncodePCXPNG(decoded)
+					if encErr != nil {
+						return fmt.Errorf("nanolathe: encoding PNG asset for %s: %w", entry.Path, encErr)
+					}
+					pngRel := strings.TrimSuffix(lp, path.Ext(lp)) + ".png"
+					if err := writeExportFile(opts.OutDir, pngRel, pngBytes); err != nil {
+						return err
+					}
+					rep.record(pngRel)
+					continue
+				}
 			}
 			outRel := normalizedAssetOutPath(entry)
 			if err := copyVFSFileStream(fs, opts.OutDir, entry.Path, outRel); err != nil {

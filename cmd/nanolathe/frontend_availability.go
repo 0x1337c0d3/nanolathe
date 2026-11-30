@@ -2,7 +2,10 @@ package main
 
 import (
 	"errors"
+	"path"
+	"strings"
 
+	"github.com/nanolathe-gg/nanolathe/formats"
 	"github.com/nanolathe-gg/nanolathe/internal/gui"
 	"github.com/nanolathe-gg/nanolathe/internal/mission"
 	"github.com/nanolathe-gg/nanolathe/vfs"
@@ -93,8 +96,16 @@ func (g *gameShell) frontendLoadDialogAvailable() bool {
 // Metadata checks suppress known absent resources. Present but malformed
 // files retain the existing decoder diagnostics at the action's load boundary.
 func (g *gameShell) frontendFilesPresent(paths ...string) bool {
-	for _, path := range paths {
-		info, err := g.cs.fs.Stat(path)
+	for _, p := range paths {
+		var (
+			info vfs.EntryInfo
+			err  error
+		)
+		if ext := path.Ext(p); strings.EqualFold(ext, ".pcx") || strings.EqualFold(ext, ".png") {
+			info, err = formats.StatBitmapFile(g.cs.fs, p)
+		} else {
+			info, err = g.cs.fs.Stat(p)
+		}
 		if errors.Is(err, vfs.ErrNotFound) || (err == nil && info.IsDir) {
 			return false
 		}

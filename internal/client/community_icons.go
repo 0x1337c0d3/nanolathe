@@ -200,7 +200,12 @@ func (cfg *communityIconConfig) loadArt() error {
 			if err != nil {
 				return fmt.Errorf("icon %q from %s: %w", row.name, path, err)
 			}
-			pcx, err := formats.LoadPCX(data)
+			var pcx *formats.PCX
+			if formats.HasPNGSignature(data) {
+				pcx, err = formats.LoadPNGBitmap(data)
+			} else {
+				pcx, err = formats.LoadPCX(data)
+			}
 			if err != nil {
 				return fmt.Errorf("icon %q from %s: %w", row.name, path, err)
 			}
