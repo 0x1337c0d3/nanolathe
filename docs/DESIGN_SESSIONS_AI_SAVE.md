@@ -375,13 +375,15 @@ and frontend admission together; do not substitute a claim that retail simply
 skips every unreadable entry. Transient reads and short-read contents remain
 outside the established bounded contract.
 
-`Campaign` and `Stub` are the discovery products: a `camps/*.tdf` file and the
+`Campaign` and `Stub` are the discovery products: a `camps/*.lua` or
+`camps/*.tdf` file (`formats.SelectCampaignEntries` / `LoadCampaignFile`,
+[DESIGN_CONTENT_VFS §5](DESIGN_CONTENT_VFS.md#5-divergences)) and the
 contiguous run of `MISSION0..N` sections that stops at the first gap.
 `MissionList` is an allocation tag, not an authored section, and requiring it
 loses every campaign `[08 "Campaign discovery"]` `[08 "Progression"]`.
 
 `Type` is the load discriminant — campaign through a campaign wrapper, or a
-direct `maps/<name>.ota` — and is deliberately *not* the session-kind word.
+direct `maps/<name>.lua` / `maps/<name>.ota` (`formats.LoadOTAFile`) — and is deliberately *not* the session-kind word.
 The two happen to share numerals; the session kind comes from a save's own
 `Summary` gametype or from the constructor, never from this discriminant
 `[08 "Mission type dispatch"]` `[08 R-SESS-01 §7]`.
@@ -1258,7 +1260,10 @@ string accessor with the built-in fallback `[08 "Campaign discovery"]`.
 
 **C2 — mission type dispatch.** A campaign mission requires both the global
 header and the mission-file key, with four diagnostics reproduced verbatim.
-Direct-OTA loads read `maps/<name>.ota` and, on a read or parse miss, take
+Direct-OTA loads resolve `maps/<name>.lua` or `maps/<name>.ota` (and mission
+`UseOnlyUnits` allow-lists resolve `camps/useonly/*.lua` or `.tdf` per
+[DESIGN_CONTENT_VFS §5](DESIGN_CONTENT_VFS.md#5-divergences)) and, on a read or
+parse miss, take
 exactly one translated-name retry through the reverse translation table before
 failing `[08 "Mission type dispatch"]` `[08 R-CAMP-01 §11]`.
 

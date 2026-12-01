@@ -103,6 +103,14 @@ cached in `$XDG_CACHE_HOME/nanolathe/upscale/1` (default
 [mods and mutators design](docs/DESIGN_MODS_MUTATORS.md) for package configuration
 and battle options.
 
+For authoring new mods, Nanolathe natively loads sandboxed, deterministic **Lua
+5.4** (`.lua`) definitions across units, weapons, features, gamedata, AI
+profiles, campaigns, maps and GUIs alongside in-engine compiled `.bos` unit
+scripts—both in archives and directly from unpacked folders, with offline
+**Reload Content** (`Ctrl+R` / `F5`) support and `tools/convert-content` to
+export legacy TA `.fbi`/`.tdf`/`.gui`/`.ota`/`.cob` trees. See
+[Lua data formats and dual-format precedence](docs/DESIGN_CONTENT_VFS.md#5-divergences).
+
 ## Build from source
 
 Install **Go 1.27.1 or newer**. Ebitengine 2.10 builds the desktop engine without
@@ -159,7 +167,9 @@ earlier ones, even across different archive types:
 ```
 
 Explicit roots replace discovery and `NANOLATHE_TA_ROOT`. A mod root only needs
-its overrides; definitions still need to follow TA's archive-loading rules.
+its overrides; legacy `.fbi`/`.tdf` files still follow TA's archive-loading
+rules, while native `.lua` definitions and `.bos` scripts load directly from
+loose folders as well as archives.
 Full mods may also need a Nanolathe configuration as described above.
 `--remaster` replaces the entire root list. See the
 [startup root policy](docs/DESIGN_CONTENT_VFS.md#5-divergences) for details.

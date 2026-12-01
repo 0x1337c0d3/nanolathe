@@ -114,6 +114,7 @@ allocating presentation geometry or sorting a second time.
 | `LoadThreeDO`, `ThreeDO`, `ThreeDOObject`, `ThreeDOPrimitive` | The lossless model archive: the object tree with pointer relocation, authored selection word, vertices, primitives in authored order, texture names, source offsets and raw bytes | `[fmt 3do]` `[02 "Model archive (3DO)"]` |
 | `LoadGUI`, `LoadGUIFile`, `LoadGUILuaFS`, `FormatGUILua`, `GUI`, `Gadget`, `CommonGadget` | Interface panel files in Lua (`guis/*.lua`), text `.gui` and legacy binary form, preferring `.lua` over `.gui` at equal or higher mount precedence | `[fmt gui]` `[02 §6]` |
 | `LoadOTA`, `LoadOTAFile`, `LoadOTALuaFS`, `FormatOTALua`, `OTA`, `OTASchema` | Map and mission metadata in Lua (`maps/*.lua`) or TDF (`.ota`), preferring `.lua` over `.ota` at equal or higher mount precedence: the global header, the schema probe, the language-prefixed strings | `[fmt ota]` `[02 §6]` |
+| `LoadCampaignFile`, `SelectCampaignEntries`, `FormatCampaignLua`, `LoadUseOnlyFile`, `FormatUseOnlyLua` | Campaign definitions (`camps/*.lua` or `.tdf`) and mission unit allow-lists (`camps/useonly/*.lua` or `.tdf`), preferring `.lua` over `.tdf` at equal or higher mount precedence | `[fmt tdf]` `[08 "Campaign discovery"]` `[08 "Mission placement record"]` |
 | `LoadPAL`, `LoadPaletteTable`, `Palette`, `PaletteTable` | The 768/1024-byte palette and the rectangular lookup tables built on it | `[fmt pal]` `[02 §7]` |
 | `LoadFNT`, `LoadFNTFile`, `LoadFNTPNG`, `EncodeFNTPNG`, `FNT`, `FNTGlyph` | The bitmap font in lossless 16x16 PNG glyph-sheet (`NF1`) or legacy `.fnt` form, preferring `.png` over `.fnt` at equal or higher mount precedence: byte height, ignored byte, signed baseline, first code, per-glyph rasters | `[fmt fnt]` `[02 §7]` |
 | `LoadPCX`, `PCX` | The run-length image used by the front end | `[fmt pcx]` `[02 §7]` |
@@ -121,12 +122,17 @@ allocating presentation geometry or sorting a second time.
 | `zrb.New`, `Decoder.Next`, `Decoder.DecodeAudio` | Smacker 2 movie frames, palette history, static and dynamic Huffman trees, PCM/DPCM soundtrack; bounded state and explicit unsupported-codec rejection | `[fmt zrb]` |
 | `luadata.Eval`, `luadata.EvalFS`, `luadata.Table`, `luadata.Limits` | Sandboxed deterministic Lua 5.4 data/config evaluator: ordered `*luadata.Table` preserving insertion order for `pairs()`, explicit `float64(...)` rounding barriers, `internal/sim/numeric`-backed `math.{sin,cos,tan,atan,acos}`, sandboxed `require` over `vfs.FSOps`, and structured `*luadata.Error` diagnostics | Nanolathe native data |
 
-`formats/luadata` omits `io`, `os`, `debug`, `loadfile`, wall-clock access, and
-random state. `luadata.DefaultLimits()` sets `MaxBytes = 16 MiB`,
-`MaxSteps = 8M`, `MaxAllocCells = 1M`, and `MaxCallDepth = 256`; `require("<mod>")`
-normalizes `"."` to `"/"`, reads `<mod>.lua` through `vfs.FSOps`, detects cycles
-via the active loading stack, and charges cumulative module bytes against the
-same `MaxBytes` budget.
+`formats/luadata` implements a deterministic **Lua 5.4** (`_VERSION = "Lua 5.4"`)
+subset: dual 64-bit integer (`int64`) and binary64 (`float64`) numbers, `//`
+floor division, `& | ~ << >>` bitwise operators, `<const>` local attributes, and
+pure `base`/`table`/`string`/`math` helpers. It rejects `goto` and `::label::`
+at parse time and omits `coroutine`, metatables, `load`/`loadfile`/`dofile`,
+`io`, `os`, `debug`, wall-clock access, and `math.random` / random state.
+`luadata.DefaultLimits()` sets `MaxBytes = 16 MiB`, `MaxSteps = 8M`,
+`MaxAllocCells = 1M`, and `MaxCallDepth = 256`; `require("<mod>")` normalizes
+`"."` to `"/"`, reads `<mod>.lua` through `vfs.FSOps`, detects cycles via the
+active loading stack, and charges cumulative module bytes against the same
+`MaxBytes` budget.
 
 `formats/zrb` retains encoded movie bytes and one indexed image. `Next` returns
 reusable palette/image/audio buffers; callers copy any data they retain beyond
@@ -172,7 +178,7 @@ executable's own `[02 R-CAT-01 §5]`:
 4. movement classes (`gamedata/moveinfo.lua` / `gamedata/moveinfo.tdf`), then the footprint fields
    applied to unit definitions before any placement consumer sees one;
 5. sides (`gamedata/sidedata.lua` / `gamedata/sidedata.tdf`), sounds (`gamedata/sound.lua` / `gamedata/sound.tdf` and the
-   aliases in `gamedata/allsound.lua` / `gamedata/allsound.tdf`), map headers (`maps/*.ota` paired with
+   aliases in `gamedata/allsound.lua` / `gamedata/allsound.tdf`), map headers (`maps/*.lua` / `maps/*.ota` paired with
    `maps/*.tnt`), AI profiles (`ai/*.lua` / `ai/*.txt`), and `gamedata/modern_ai.lua` overlay onto embedded defaults;
 6. battle tables (`gamedata/los.lua` / `gamedata/los.tdf`, `gamedata/meteor.lua` / `gamedata/meteor.tdf`), translations (`gamedata/translate.lua` / `gamedata/translate.tdf`), keyboard help (`gamedata/help.lua` / `gamedata/help.tdf`), optional Survival rosters (`gamedata/survival_roster.lua` / `gamedata/survival_roster.tdf`), campaigns and mission unit allow-lists (`camps/*.lua` / `camps/*.tdf`, `camps/useonly/*.lua` / `camps/useonly/*.tdf`), and the authored
    sight shapes `[03 §3.2]`;
@@ -196,7 +202,7 @@ executable's own `[02 R-CAT-01 §5]`:
 | `BuildMenuPage`, `DownloadMenuPlacement` | The authored and generated build pages |
 | `AssetID`, `AssetSequence` | Typed presentation asset identities and frame-sequence metadata used by texture playback |
 
-The optional `gamedata/survival_roster.tdf` compiles after unit weapons link,
+The optional `gamedata/survival_roster.lua` (or `gamedata/survival_roster.tdf`) compiles after unit weapons link,
 into `Catalog.SurvivalRoster` (`*SurvivalRoster`, nil when absent). This is
 user-authorized Nanolathe scenario content dated 2026-10-04, independent of
 rules and available under Strict as well as Modern; its schema, admission and
@@ -472,8 +478,9 @@ before parsing. Native `.lua` winners (`units/*.lua`, `weapons/*.lua`, etc.)
 bypass `SC24`'s archive-only gate and are admitted from loose directory mounts as
 well as archives. Across all data families, higher VFS `(Priority, MountOrder)`
 wins regardless of format; at equal `(Priority, MountOrder)`, `.lua` wins over
-legacy `.fbi`/`.tdf`/`.txt` (`dual_format.go`; unit scripts follow their own
-mount-type rule in `DESIGN_UNITS_ORDERS_COB`). A shadowed archive is never
+legacy `.fbi`/`.tdf`/`.txt`/`.gui`/`.ota` (`dual_format.go`, `ResolveGUIFile`,
+`ResolveOTAFile`, `LoadCampaignFile`, `LoadUseOnlyFile`; unit scripts follow
+their own mount-type rule in `DESIGN_UNITS_ORDERS_COB`). A shadowed archive is never
 substituted. Unit `.fbi` files require `UNITINFO`; there is no first-section
 fallback. An absent `UNITINFO` ends the stage, leaving later enumerated files
 unparsed `[02 R-CAT-01 §4]`.
@@ -809,11 +816,11 @@ selection or the active battle's limit, including Strict restore behavior.
 ## 5. Divergences
 
 **Lua data formats and dual-format precedence** (Nanolathe native authoring
-format). Alongside intact retail `.fbi`/`.tdf`/`.txt`/`.cob` loading (all
-strict/retail fingerprint locks and `SC24` loose-file exclusions on legacy
-`.fbi`/`.tdf` stay unchanged), Nanolathe natively loads plain-text `.lua`
-definitions across all eight catalog families plus `gamedata/modern_ai.lua` and
-`factions/<id>/*.lua`:
+format). Alongside intact retail `.fbi`/`.tdf`/`.txt`/`.gui`/`.ota`/`.cob`
+loading (all strict/retail fingerprint locks and `SC24` loose-file exclusions on
+legacy `.fbi`/`.tdf` stay unchanged), Nanolathe natively loads plain-text **Lua
+5.4** (`.lua`) definitions across all catalog, UI, campaign and map families
+plus `gamedata/modern_ai.lua` and `factions/<id>/*.lua`:
 
 | Family | Logical path(s) | Top-level shape / notes |
 |---|---|---|
@@ -826,50 +833,64 @@ definitions across all eight catalog families plus `gamedata/modern_ai.lua` and
 | Download Menus | `download/*.lua`, `factions/<id>/download.lua` | `return { menus = { ... } }` or array of `{ builder/unitmenu = ..., unit/unitname = ..., menu/page = ..., button = ... }`; preserves `downloadable=1` check |
 | Classic AI Profiles | `ai/*.lua` | `return { any/easy/medium/hard = { weights = ..., limits = ... } }` or `return { directives = { ... } }`, fallback `ai/default.lua` |
 | Modern AI Tuning | `gamedata/modern_ai.lua` | `return { schema_version = 1, ... }`; partial overlay on embedded defaults (`personas`, `utility`, `tactics`, `survival`, `unit_overrides`); `require("...")` supported |
+| Battle Tables | `gamedata/los.lua`, `gamedata/meteor.lua` | LOS: `return { numtables = ..., tables = { ... } }` (or `info = { numtables = ... }`); Meteor: `return { meteorweapon = "...", meteorradius = ..., ... }` (or `specials = { ... }`) |
+| Translations & Help | `gamedata/translate.lua`, `gamedata/help.lua` | Translate: `return { ["Source"] = { english = "...", ... } }` (254-byte value cap); Help: `return { lines = { [0] = "...", ... } }` (or `help = { ... }` / top-level integer or `Line<n>` keys) |
+| Survival Roster | `gamedata/survival_roster.lua` | `return { survival = { attackerskin = "...", includebuildtree = true, units = { ... } } }` (or top-level `units = { ... }`; tiers `1..16`) |
+| Campaigns & UseOnly | `camps/*.lua`, `camps/useonly/*.lua` | Campaign: `return { campaignside = "...", missions = { [0] = { ... } } }` (or `header = { ... }`, `MISSION<n>`, or 1-based sequence); UseOnly: `return { "UNIT1", ... }` (or `units = { ... }` / `nil`) |
+| Maps & Missions | `maps/*.lua` | `return { globalheader = { ..., schemas = { [0] = { ... } } } }` (or top-level fields + `schema0..N`); evaluated under extended `otaLuaLimits()` (`MaxSteps = 32M`, `MaxAllocCells = 4M`) |
+| GUI Panels | `guis/*.lua` | `return { { section = "GADGET0", common = { id = 0, ... }, ... }, ... }` (or `return { gadgets = { ... } }`); higher-priority 0-byte `.gui` still suppresses lower-priority `.lua` (`HasNonEmptyGUIFile`) |
 
 Table keys accept ASCII-folded and `snake_case` aliases (`lookupLuaField`). For
-migrating legacy `.fbi`/`.tdf`/`.txt`/`.cob` content trees offline, the
-companion converter CLI (`cmd/nanolathe-convert` / `tools/convert-content`)
-exports pretty-printed `.lua` and `.bos` overlays and checks parity against the
-source catalog:
+migrating legacy `.fbi`/`.tdf`/`.txt`/`.gui`/`.ota`/`.cob` content trees
+offline, the companion converter CLI (`cmd/nanolathe-convert` /
+`tools/convert-content`) exports pretty-printed `.lua` and `.bos` overlays and
+checks parity against the source catalog:
 - *Flags.* `--root` (required install/mod root), `--out` (required output
   directory), `--only` (optional comma-separated selective export selectors),
   `--include-assets` (also extract winning binary and supporting non-Lua game
   assets into canonical lowercase subdirectories for standalone unpacked roots),
-  `--verify` (10-type parity check, plus standalone unpacked-root verification
-  when combined with a full `--include-assets` export), `--verify-only` (verify
-  an existing `--out` directory without re-exporting), repeatable `--mod` (extra
+  `--verify` (full parity check across all converted catalog, UI, campaign, map,
+  AI, and script families, plus standalone unpacked-root verification when
+  combined with a full `--include-assets` export), `--verify-only` (verify an
+  existing `--out` directory without re-exporting), repeatable `--mod` (extra
   mod roots mounted above `--root`), `--mod-config` (Schema 2
   `nanolathe-mod.json` for source layout and limits), `--lang` (language tag for
-  translation parity under `--verify` or `--verify-only`), and `--mod-id`,
-  `--mod-name`, `--mod-version` (overrides for the emitted Schema 2
+  GUI/catalog translation checks under `--verify` or `--verify-only`), and
+  `--mod-id`, `--mod-name`, `--mod-version` (overrides for the emitted Schema 2
   `nanolathe-mod.json`).
 - *Selectors (`--only`).* Supports `units`, `units/<id>`, `weapons`,
   `weapons/<group>`, `features`, `features/<subpath>`, `gamedata` (exports
-  `sidedata`, `moveinfo`, `sound`, `allsound`; excludes `modern_ai`),
-  `gamedata/<name>` (`sidedata`, `moveinfo`, `sound`, `allsound`, `modern_ai`),
-  `modern-ai` (alias `gamedata/modern_ai`, `gamedata/modern_ai.lua`),
-  `download`, `download/<name>`, `ai`, `ai/<name>`, `scripts` (also exports
-  headers), `scripts/headers`, `scripts/<unit>` (auto-exports headers when any
-  script is exported), `factions`, `factions/<id>`, `assets`, `assets/<dir>`,
-  and `mod-manifest`.
+  `sidedata`, `moveinfo`, `sound`, `allsound`, `los`, `meteor`, `translate`,
+  `help`, and `survival_roster`; excludes `modern_ai`), `gamedata/<name>`
+  (`sidedata`, `moveinfo`, `sound`, `allsound`, `los`, `meteor`, `translate`,
+  `help`, `survival_roster`, `modern_ai`), `modern-ai` (alias
+  `gamedata/modern_ai`, `gamedata/modern_ai.lua`), `download`,
+  `download/<name>`, `guis`, `guis/<name>`, `camps`, `camps/<name>`,
+  `camps/useonly`, `camps/useonly/<name>`, `maps`, `maps/<name>`, `ai`,
+  `ai/<name>`, `scripts` (also exports headers), `scripts/headers`,
+  `scripts/<unit>` (auto-exports headers when any script is exported),
+  `factions`, `factions/<id>`, `assets`, `assets/<dir>`, and `mod-manifest`.
 - *Output layout & verification.* Emits Schema 2 `nanolathe-mod.json` (for full
   exports, `mod-manifest`, missing manifest, or `--mod-*` overrides),
-  `.lua` catalog/AI files (including `require()`d Lua dependencies), decompiled
-  or validated `.bos` scripts, and `scripts/**/*.h` plus fallback
-  `scripts/headers/{sfxtype,exptype}.h` when unshadowed. When `--include-assets`
-  or `assets[/<dir>]` exports bitmap directories (`unitpics/`, `bitmaps*/`),
-  valid `.pcx` bitmaps are converted to lossless 8-bit paletted `.png` (`PLTE`)
-  preserving exact `0..255` palette indices and RGB entries; `formats.LoadPCXFile`
-  and `formats.LoadBitmapRGBAFile` prefer `.png` over `.pcx` at equal or higher
-  mount precedence while accepting both paletted and truecolor RGB/RGBA `.png`
-  images. `--verify` and
+  `.lua` catalog/UI/campaign/map/AI files (including `require()`d Lua
+  dependencies), decompiled or validated `.bos` scripts, and `scripts/**/*.h`
+  plus fallback `scripts/headers/{sfxtype,exptype}.h` when unshadowed. When
+  `--include-assets` or `assets[/<dir>]` exports bitmap or font directories
+  (`unitpics/`, `bitmaps*/`, `fonts/`), valid `.pcx` bitmaps are converted to
+  lossless 8-bit paletted `.png` (`PLTE`) preserving exact `0..255` palette
+  indices and RGB entries, and `.fnt` bitmap fonts are converted to lossless
+  16x16 `NF1` `.png` glyph sheets; `formats.LoadPCXFile`,
+  `formats.LoadBitmapRGBAFile` and `formats.LoadFNTFile` prefer `.png` over
+  `.pcx`/`.fnt` at equal or higher mount precedence. `--verify` and
   `--verify-only` mount `--out` over the source tree and assert zero diffs
   across `UnitDef`, `WeaponDef`, `FeatureDef`, `MovementClass`, `SideDef`,
-  `SoundCategory`, `BuildMenuPage`, `AIProfile`, `ModernAIConfig`, and
-  `cob.Program` (plus translation tables when `--lang` is set). Exit codes: `0`
-  success, `1` mount/export/unmatched-target/`--verify` failure, `2` flag or
-  selector syntax error.
+  `SoundCategory` + aliases, `BuildMenuPage` + `DownloadMenuPlacement`,
+  `AIProfile`, `ModernAIConfig`, `cob.Program`, `LOSTables`/`MeteorDefaults`/
+  `SurvivalRoster`, all six language translation tables + `help` lines,
+  campaigns + `useonly` unit lists, map/mission `OTA` placements/triggers/
+  specials, and compiled `gui.Window` layouts. Exit codes: `0` success, `1`
+  mount/export/unmatched-target/`--verify` failure, `2` flag or selector syntax
+  error.
 
 **Downloaded community maps** (user-authorized 2026-10-05) live in a separate
 map library. Ordinary desktop mounts put its installed map/feature roots

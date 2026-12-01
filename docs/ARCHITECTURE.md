@@ -108,7 +108,8 @@ package implements.
 | `internal/launcher` | The launcher's installation policy over the source installers' directory layout: channel settings, finding a channel's release, the forward-only offer by source revision ancestry, SHA-256-verified download, staging, the start check and atomic selection, starting the game, and removing only the installation's own files. The launcher's HTTP boundary; only `cmd/nanolathe-launcher` imports it | `tools/installer/README.md` "Windows launcher" |
 | `internal/launcher/shell` | The launcher's desktop integration: shortcuts, the Windows Apps & Features entry, the folder picker, opening folders, confirmations, Smart App Control's state | `tools/installer/README.md` "Windows launcher" |
 | `vfs` | The logical content namespace: an overlay of loose directories and HPI-family archives (HAPI, cipher, SQSH) with mount order, shadowing and a provenance manifest | DESIGN_CONTENT_VFS |
-| `formats` | Lossless readers and writers for the authored formats — TDF (comments blanked with byte offsets preserved), GAF, TNT, 3DO, OTA, PAL, PCX, FNT, WAV, GUI, SCT, BMP | DESIGN_CONTENT_VFS |
+| `formats` | Lossless readers and writers for the authored formats — TDF (comments blanked with byte offsets preserved), GAF, TNT, 3DO, OTA (`.lua`/`.ota`), campaign/`useonly` (`.lua`/`.tdf`), PAL, PCX/PNG, FNT (`NF1` `.png`/`.fnt`), WAV, GUI (`.lua`/`.gui`), SCT, BMP | DESIGN_CONTENT_VFS |
+| `formats/luadata` | Sandboxed deterministic Lua 5.4 data/config evaluator: ordered tables, integer/float64 arithmetic with explicit rounding barriers, `internal/sim/numeric` transcendentals, VFS `require`, and structured diagnostics | DESIGN_CONTENT_VFS |
 | `formats/zrb` | Stateful Smacker 2 movie decoder: indexed frames, palette deltas, PCM soundtrack and authored cadence | DESIGN_CONTENT_VFS |
 | `internal/content` | Compiles authored data into immutable definitions with defaults and conversions applied once: units, weapons, features, movement classes, sides, sounds, maps, AI profiles, battle tables; the catalog hash; and the authored animation metadata the SIMULATION depends on — a feature's burn/die/reclaim frame geometry and lifetimes in visits, an effect entry's frame count (`CompileSimArt`), compiled before the session's features and strips exist so headless and windowed battles run one simulation | DESIGN_CONTENT_VFS |
 | `internal/content/profiles` | Content profiles: the content section of a mod's `nanolathe-mod.json` (directory table, limits, front-end art) and the base game's built-in profile, applied as a `vfs.Layout` at the mount boundary. No per-mod data and no detection | DESIGN_CONTENT_VFS §5 |
@@ -158,6 +159,7 @@ simulation or presentation.
 | `internal/units` | The unit pool, per-unit records, creation and death lifecycle, the unit limit | DESIGN_UNITS_ORDERS_COB |
 | `internal/orders` | The order descriptor table, order records and queues, the queue pump and result codes, order handlers, command resolution | DESIGN_UNITS_ORDERS_COB |
 | `internal/cob` | The compiled-script loader, the opcode interpreter, threads, engine ports and callbacks | DESIGN_UNITS_ORDERS_COB |
+| `internal/cob/bos` | Integer-deterministic BOS preprocessor/compiler and structured COB v4 decompiler, with embedded fallback headers | DESIGN_UNITS_ORDERS_COB |
 | `internal/model` | The 3DO piece hierarchy and transform composition | DESIGN_UNITS_ORDERS_COB |
 | `internal/path` | Weighted A\* over the plot grid: heap, node store, goal families, the request scheduler | DESIGN_MOVEMENT_PATH |
 | `internal/movement` | Movement profiles, route publication, ground steering, collision and occupancy, flight, takeoff and landing, transports | DESIGN_MOVEMENT_PATH |
@@ -215,6 +217,7 @@ renderer and the Metal and WebGPU prototypes are preserved on the
 |---|---|---|
 | `cmd/nanolathe` | The game: front-end screens, briefing, battle composition and dispatch, the battle HUD wiring, load/save screens, post-battle, `--shot` captures, `--headless` | DESIGN_INTERFACE_HUD_INPUT (screens, dispatch), DESIGN_SESSIONS_AI_SAVE (composition, headless) |
 | `cmd/nanolathe-headless` | The displayless runner: one authoritative session to a tick limit or result, JSON report | DESIGN_SESSIONS_AI_SAVE |
+| `cmd/nanolathe-convert` | Offline content converter (`tools/convert-content`): exports legacy `.fbi`/`.tdf`/`.txt`/`.gui`/`.ota`/`.cob`/`.pcx`/`.fnt` trees to plain-text Lua 5.4 `.lua`, `.bos` and lossless `.png` overlays with parity verification | DESIGN_CONTENT_VFS §5 |
 | `cmd/nanolathe-launcher` | The launcher window, which is also the Windows setup download: installs itself, checks the chosen channel and offers forward updates, finds the Total Annihilation folder through the game, starts the game, and uninstalls with `--uninstall` | `tools/installer/README.md` "Windows launcher" |
 | `cmd/ai-arena` | Displayless computer-versus-computer matches and tournaments for the Modern AI research; registers its own `aikit` rule set, which the game never links | MODERN_AI_RESEARCH |
 | `mods`, `mods/example`, `mods/aikit` | What a build links beyond the three reserved rule sets, each registering itself from an init: `mods/example` a rule set selected by name, and `mods/aikit` the Modern AI's think step (`session.RegisterModernAI`), which is not a rule set and which the session gives every computer player marked Modern; imported only by commands | DESIGN_GAMEPLAY_RULES, DESIGN_SESSIONS_AI_SAVE |
@@ -229,7 +232,7 @@ renderer and the Metal and WebGPU prototypes are preserved on the
 | `internal/compat/spec03` | Black-box checks of the published presentation boundary | DESIGN_PRESENTATION_CLIENT |
 | `internal/testsupport`, `internal/testsupport/retailcat` | `RetailRoot()`, the one place an asset-gated test skips; the shared compiled retail catalog | this document, §6 |
 | `probes/` | Authored, data-driven scenarios for questions only a manual retail observation settles; generators under `<probe>/gen/`, shared writers in `probes/kit/author` | `probes/README.md` |
-| `tools/` | `check` and `check-retail` (the two test tiers), `ci/baseline.sh`, the clean-room baseline and report commands, `loc-audit`, the map upscale prototypes | this document, §6 |
+| `tools/` | `check` and `check-retail` (the two test tiers), `convert-content` and `e2e-luabos`, `ci/baseline.sh`, the clean-room baseline and report commands, `loc-audit`, the map upscale prototypes | this document, §6 |
 
 ## 3. Dependency graph
 
@@ -245,6 +248,7 @@ platform      cmd/nanolathe, cmd/nanolathe-headless ─► mods ─► session  
               cmd/nanolathe ─► upscale ─► formats, palette   (load-time 2× art, DESIGN_GPU_RENDERER §14)
               cmd/nanolathe ─► modfetch ─► modlibrary ─► content, gameplay, vfs   (mods, DESIGN_MODS_MUTATORS §4–§5)
               cmd/nanolathe-headless ─► headless
+              cmd/nanolathe-convert ─► modlibrary, mission, gui, content, content/profiles, cob, cob/bos, formats, formats/luadata, vfs
               cmd/nanolathe-launcher ─► launcher, launcher/shell, platform/screenkit   (the launcher, tools/installer/README.md)
 
 presentation  client ─► render, hud, audio, camera, palette, input, model, frame,
@@ -273,10 +277,12 @@ simulation    mission ─► triggers, movement, orders, units, content, formats
               world ─► content, formats, vfs, numeric, rng, sim/checkpoint
               path ─► pool, sim/checkpoint     audio ─► frame, content, pool, numeric, rng, vfs
 
-content       content ─► cob, model, palette, formats, vfs, sim/checkpoint
-              cob ─► model, numeric, rng, vfs, sim/checkpoint
+content       content ─► cob, cob/bos, content/profiles, model, palette, formats, formats/luadata, vfs, numeric, sim/checkpoint
+              cob/bos ─► cob, vfs               cob ─► model, numeric, rng, vfs, sim/checkpoint
               model ─► formats, numeric, vfs, sim/checkpoint
-              gui ─► formats, vfs               palette ─► vfs           formats ─► vfs
+              gui ─► formats, vfs               palette ─► vfs
+              formats ─► formats/luadata, numeric, vfs
+              formats/luadata ─► numeric, vfs
               mapgen ─► formats   (map content, DESIGN_MAP_GENERATOR)
 
 leaves        vfs, clock, pool(sim/checkpoint), frame(pool, numeric, sim/checkpoint), camera(pool, numeric), input,

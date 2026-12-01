@@ -256,7 +256,9 @@ scenario content of §3 in every gameplay mode, including Strict 3.1. It does
 not add a `RuleSet` seam or change the underlying rules, RNG streams, resource
 settlement, allocator, movement, weapons or orders.
 
-A mounted content pack may provide `gamedata/survival_roster.tdf`:
+A mounted content pack may provide `gamedata/survival_roster.lua` or
+`gamedata/survival_roster.tdf` (with `.lua` preferred at equal or higher mount
+precedence per [DESIGN_CONTENT_VFS §5](DESIGN_CONTENT_VFS.md#5-divergences)):
 
 ```tdf
 [SURVIVAL]
