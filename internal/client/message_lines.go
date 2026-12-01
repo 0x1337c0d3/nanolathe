@@ -47,9 +47,31 @@ func (c *Client) MessageRing() *frame.MessageRing {
 	return &c.messages
 }
 
-// MessageColumnBottom is the y just below the message column's visible
-// lines, or 0 while it shows none, so a host overlay at the top left of the
-// world view can start below it. Presentation-only [I6].
+// SetMessageRegion sets the chrome region the battle message column draws in
+// (DESIGN_INTERFACE_HUD_INPUT "Modern UI scale"). An identity region draws
+// unmagnified at native 1x. Call at a joined host boundary (PrepareUI or
+// teardown), never during speculative recording.
+func (c *Client) SetMessageRegion(r ChromeRegion) {
+	if c == nil {
+		return
+	}
+	if r.Scale < 1 {
+		r.Scale = 1
+	}
+	if r.Identity() {
+		r = ChromeRegion{}
+	}
+	if c.messageRegion == r {
+		return
+	}
+	c.messageRegion = r
+	c.pausedWorldRevision++
+	c.BumpPresentationEpoch()
+}
+
+// MessageColumnBottom is the physical framebuffer y just below the message
+// column's visible lines, or 0 while it shows none, so a host overlay at the
+// top left of the world view can start below it. Presentation-only [I6].
 func (c *Client) MessageColumnBottom() int {
 	if c == nil || c.messageFNT == nil {
 		return 0
@@ -58,14 +80,19 @@ func (c *Client) MessageColumnBottom() int {
 	if n == 0 {
 		return 0
 	}
-	return c.messageColumnTop() + n*int(c.messageFNT.Height)
+	_, y := c.messageColumnOrigin()
+	bottom := y + n*int(c.messageFNT.Height)
+	k := int(max(c.messageRegion.Scale, 1))
+	return bottom*k + int(c.messageRegion.OffsetY)
 }
 
-// messageColumnTop keeps messages and overlays below the active top strip:
-// twenty rows below retail's 32-row strip is y=52 [07 R-HUD-03 §14.4].
-func (c *Client) messageColumnTop() int {
-	_, top, _ := c.cam.ChromeInset()
-	return int(top) + 20
+// messageColumnOrigin places the message column ten virtual columns right of
+// the rail and twenty virtual rows below the top strip: (138, 52) beside
+// retail's 128-column inset and 32-row strip [07 R-HUD-03 §14.4].
+func (c *Client) messageColumnOrigin() (int, int) {
+	left, top, _ := c.cam.ChromeInset()
+	vx, vy := c.messageRegion.ToVirtual(left, top)
+	return int(vx) + 10, int(vy) + 20
 }
 
 // drawMessageLines is the master-composer message column. Unit captions use
@@ -85,11 +112,16 @@ func (c *Client) drawMessageLines() {
 	if c == nil || c.messageFNT == nil {
 		return
 	}
-	for i, line := range c.MessageLines() {
-		y := c.messageColumnTop() + i*int(c.messageFNT.Height)
-		// Ten columns right of the rail: 138 beside retail's.
-		left, _, _ := c.cam.ChromeInset()
-		x := int(left) + 10
+	lines := c.MessageLines()
+	if len(lines) == 0 {
+		return
+	}
+	c.BeginChromeRegion(c.messageRegion)
+	defer c.EndChromeRegion()
+	baseX, baseY := c.messageColumnOrigin()
+	for i, line := range lines {
+		x := baseX
+		y := baseY + i*int(c.messageFNT.Height)
 		if line.SpeakerSlot < frame.PlayerRowSlots {
 			// The rectangle includes both endpoints. The logo height and text
 			// offset each truncate their complete double expression [07

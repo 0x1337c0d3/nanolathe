@@ -1039,8 +1039,9 @@ func (h *retailBattleHUD) draw(c *client.Client, b *battleSession, presented cli
 	h.drawSurvivalStatus(c, cur)
 	h.drawCommunityBPS(c, b)
 	c.EndChromeRegion()
-	// The network layout already uses physical chrome/message/FPS bounds.
-	// Record it outside affine regions (DESIGN_INTERFACE_HUD_INPUT §3.3).
+	// Both top-left world overlays open their own bounded chrome region
+	// internally, clearing scaled messages, weather and the physical +fps panel
+	// (DESIGN_INTERFACE_HUD_INPUT §3.3).
 	h.drawOnlineNetwork(c, b)
 	h.drawReplayOverlay(c, b)
 	// These two hang below the top strip, aligned to its resource readouts.

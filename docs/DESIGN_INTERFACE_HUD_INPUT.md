@@ -2401,12 +2401,22 @@ the pointer onto the virtual surface before every gadget test, the widget pass
 included. A region's virtual width rounds up, so strips reach the right edge.
 At 1x the regions record nothing, so recordings and captures are unchanged.
 
-The top strip, the resource readouts and the community income and weather
-readouts under them use the same region as the rail, so PANELTOP's authored
-column 129 lands on the magnified rail's edge. The bottom strip, the footer
-and the other viewport overlays — slide strip, clock, titles, score panel and
-build-power readout — use it moved down by the framebuffer height modulo k,
-fixed with the scale at each draw, so the bottom strip ends on the last row.
+The top strip, the battle message column (unit captions, chat, game-speed
+announcements and speaker logos), the resource readouts and the community
+income and weather readouts under them use the same region as the rail, so
+PANELTOP's authored column 129 lands on the magnified rail's edge and the
+message column magnifies from virtual `(138, 52)` while `MessageColumnBottom`
+reports its physical bottom row. The online network meter and the replay
+playback bar (with its stopped-continuation notice) use a top-origin chrome
+region scaled to `chromeScale` and clamped only when a forced fixed scale on a
+small surface would leave fewer than retail's `511×416` virtual world columns
+and rows (`viewportOverlayScale`), clearing the magnified chrome, the message
+column, the weather report and the physical `+fps` panel, with replay button
+rectangles mapped back to physical coordinates for pointer input. The bottom
+strip, the footer and the other viewport overlays — slide strip, clock,
+titles, score panel, Survival status and build-power readout — use the rail
+region moved down by the framebuffer height modulo k, fixed with the scale at
+each draw, so the bottom strip ends on the last row.
 
 The minimap is drawn outside the region, at k times its 126-pixel canvas, from
 a second radar service whose terrain picture is generated at that size from
@@ -2430,7 +2440,8 @@ playable pixel stays reachable beside the magnified chrome; changing them
 keeps the point at the viewport's centre. A changed inset refreshes both camera
 blend endpoints to that centred host camera. The pre-record and paused-world
 validity digests include the insets, so neither can reuse a picture with old
-viewport bounds. The message column moves with the insets. Centred modals,
+viewport bounds. The message column scales and moves with the rail region and
+insets. Centred modals,
 the unit information screen and the chat window are
 placed beside the wider rail. A save's radar thumbnail rebuilds the canonical
 radar, so it is unchanged by the scale.
@@ -5087,7 +5098,9 @@ defeated or won, so a seat that left cannot be told from one still there.
 With the FPS panel also shown the overlay stays beside the panel where it
 fits and otherwise goes below it, its seat rows in two blocks when one is
 too tall for the space left. Cells are two spaces apart, closing towards one
-where the width is short. From 640×480 up it covers neither strip nor the
+where the width is short. It magnifies with the Modern UI scale (`viewportOverlayScale`,
+§3.3) while converting chrome, message-column and physical `+fps` bounds into
+its virtual coordinates so from 640×480 up it covers neither strip nor the
 panel.
 
 At the end the host prints one line to standard error: how the match ended,
@@ -5168,9 +5181,10 @@ compact overlay sits at the top left of the world view in the side's console
 face, placed as the online network overlay is: below the resource strip, the
 visible message lines and the Community weather report (§3.14) where that
 sits under the strip, and below the +fps panel where it would reach it. It
-uses physical camera insets at every UI scale; the weather clearance follows
-the report's magnified rail coordinates. Its button rectangles use those same
-physical coordinates for input.
+magnifies with the Modern UI scale (`viewportOverlayScale`, §3.3), converting
+physical camera insets, message-column and weather bottoms, and the physical
+`+fps` panel into its virtual region while scaling its button and backdrop
+rectangles back to physical coordinates for pointer input.
 It reads *Replay:* and the map; the elapsed and total game time (m:ss / m:ss),
 the speed (1/4x to 8x) and *Paused*, *Skipping to m:ss* or *Ended*; and
 *View:* with the player or *Full map*. Its buttons are Pause (Play while

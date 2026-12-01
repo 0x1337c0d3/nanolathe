@@ -394,7 +394,12 @@ const (
 // the +fps panel when it would reach it. The end message wraps to the
 // overlay's width; a hint takes one more line.
 func layoutReplayOverlay(measure func(string) int, height int, lines []string, labels [replayControlCount]string, message, hint string, screenW int, fps bool, above int, insets camera.ChromeInsets) replayOverlayLayout {
+	return layoutReplayOverlayScaled(measure, height, lines, labels, message, hint, screenW, 1, fps, above, insets)
+}
+
+func layoutReplayOverlayScaled(measure func(string) int, height int, lines []string, labels [replayControlCount]string, message, hint string, screenW, scale int, fps bool, above int, insets camera.ChromeInsets) replayOverlayLayout {
 	const clearance = 2
+	k := max(scale, 1)
 	l := replayOverlayLayout{step: height + 1, hint: hint}
 	width, row := 0, 0
 	for _, line := range lines {
@@ -419,10 +424,18 @@ func layoutReplayOverlay(measure func(string) int, height int, lines []string, l
 	if hint != "" {
 		rows++
 	}
-	left, top := int(insets.Left)+3, max(int(insets.Top)+4, above+clearance)
+	cam := camera.Camera{Chrome: insets}
+	railPhys, stripPhys, _ := cam.ChromeInset()
+	rail := (int(railPhys) + k - 1) / k
+	strip := (int(stripPhys) + k - 1) / k
+	aboveVirt := (above + k - 1) / k
+	left, top := rail+3, max(strip+4, aboveVirt+clearance)
 	w, h := width+6, rows*l.step+buttonH+7
-	if fps && left+w+clearance > screenW-onlineFPSPanelW-onlineFPSPanelMargin {
-		top = max(top, onlineFPSPanelMargin+onlineFPSPanelH+2*clearance)
+	if fps {
+		panel := virtualFPSPanelRect(screenW, k)
+		if left+w+clearance > panel.Min.X {
+			top = max(top, panel.Max.Y+2*clearance)
+		}
 	}
 	l.backdrop = image.Rect(left, top, left+w, top+h)
 	l.x, l.y = left+3, top+2
@@ -480,11 +493,18 @@ func (h *retailBattleHUD) drawReplayOverlay(c *client.Client, b *battleSession) 
 	if hovered >= 0 {
 		hint = replayControlHint(replayControl(hovered))
 	}
+	region := b.viewportOverlayRegion()
+	scale := int(region.Scale)
 	screenW, _ := c.Size()
 	left, top, bottom := b.cam.ChromeInset()
 	lines := v.lines()
-	l := layoutReplayOverlay(measure, int(font.Height), lines, labels, v.Message, hint, screenW, b.fpsShown(), max(c.MessageColumnBottom(), replayWeatherBottom(b, font.Height)), camera.ChromeInsets{Left: left, Top: top, Bottom: bottom})
-	o.buttons, o.backdrop = l.buttons, l.backdrop
+	l := layoutReplayOverlayScaled(measure, int(font.Height), lines, labels, v.Message, hint, screenW, scale, b.fpsShown(), max(c.MessageColumnBottom(), replayWeatherBottom(b, font.Height)), camera.ChromeInsets{Left: left, Top: top, Bottom: bottom})
+	o.backdrop = scaleChromeRect(l.backdrop, scale)
+	for i, br := range l.buttons {
+		o.buttons[i] = scaleChromeRect(br, scale)
+	}
+	c.BeginChromeRegion(region)
+	defer c.EndChromeRegion()
 	r := l.backdrop
 	c.UIFillRect(r.Min.X, r.Min.Y, r.Dx(), r.Dy(), h.guiColor(0))
 	for i, line := range lines {
@@ -524,15 +544,25 @@ func (h *retailBattleHUD) drawReplayTakeover(c *client.Client, b *battleSession)
 	if b.takeover.err == nil {
 		return
 	}
+	region := b.viewportOverlayRegion()
+	scale := int(region.Scale)
 	line := "Replay continuation stopped"
-	left, top, _ := b.cam.ChromeInset()
-	x := int(left) + 3
-	y := max(int(top)+4, c.MessageColumnBottom()+2, replayWeatherBottom(b, h.console.Height)+2)
+	leftPhys, topPhys, _ := b.cam.ChromeInset()
+	rail := (int(leftPhys) + scale - 1) / scale
+	strip := (int(topPhys) + scale - 1) / scale
+	above := (max(c.MessageColumnBottom(), replayWeatherBottom(b, h.console.Height)) + scale - 1) / scale
+	x := rail + 3
+	y := max(strip+4, above+2)
 	w, height := client.MeasureText(h.console, line)+6, int(h.console.Height)+5
 	screenW, _ := c.Size()
-	if b.fpsShown() && x+w+2 > screenW-onlineFPSPanelW-onlineFPSPanelMargin {
-		y = max(y, onlineFPSPanelMargin+onlineFPSPanelH+4)
+	if b.fpsShown() {
+		panel := virtualFPSPanelRect(screenW, scale)
+		if x+w+2 > panel.Min.X {
+			y = max(y, panel.Max.Y+4)
+		}
 	}
+	c.BeginChromeRegion(region)
+	defer c.EndChromeRegion()
 	c.UIFillRect(x, y, w, height, h.guiColor(0))
 	c.UIText(h.console, line, x+3, y+2, h.guiColor(14))
 }

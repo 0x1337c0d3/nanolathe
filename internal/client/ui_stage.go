@@ -58,6 +58,9 @@ func (c *Client) screenOnly(cur *frame.Frame) bool {
 func (c *Client) SetUIStage(stage UIStage) {
 	if c != nil {
 		c.uiStage = stage
+		if stage == nil {
+			c.SetMessageRegion(ChromeRegion{})
+		}
 	}
 }
 

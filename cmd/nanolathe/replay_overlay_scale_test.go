@@ -11,22 +11,29 @@ import (
 	"github.com/nanolathe-gg/nanolathe/internal/world"
 )
 
-// Replay controls are recorded and clicked in physical screen coordinates,
-// beside the magnified chrome and below messages/weather (interface Replays).
+// Replay controls magnify through viewportOverlayRegion while keeping their
+// physical backdrop and click rectangles beside the magnified chrome and below
+// scaled messages/weather (interface Replays).
 func TestReplayOverlayProductionClearsScaledChrome(t *testing.T) {
-	for _, scale := range []int{1, 2} {
+	for _, tc := range []struct {
+		w, h, scale int
+	}{
+		{1280, 1440, 1},
+		{1280, 1440, 2},
+		{3840, 2160, 3},
+	} {
 		for _, weather := range []int{0, 1} {
-			t.Run(fmt.Sprintf("scale%d/weather%d", scale, weather), func(t *testing.T) {
+			t.Run(fmt.Sprintf("%dx%d/scale%d/weather%d", tc.w, tc.h, tc.scale, weather), func(t *testing.T) {
 				b := newTestBattle(testCatalogON05(), testWorldON05(40, 40))
 				t.Cleanup(b.cl.Close)
-				const width, height = 1280, 1440
+				width, height := tc.w, tc.h
 				b.cl.Resize(width, height)
-				b.cam.ViewW, b.cam.ViewH = width, height
+				b.cam.ViewW, b.cam.ViewH = int32(width), int32(height)
 				b.cl.SetCamera(b.cam)
 				b.cl.SetEnhanced(true)
 				b.cl.SetTerrain(b.sess.World)
 				prefs := settings.DefaultPresentation()
-				prefs.UIScale, prefs.WeatherReport = scale, weather
+				prefs.UIScale, prefs.WeatherReport = tc.scale, weather
 				b.hostPresentation = &prefs
 				b.fpsVisible = true
 				b.sess.Wind = world.NewWind(0, 1)
@@ -45,29 +52,36 @@ func TestReplayOverlayProductionClearsScaledChrome(t *testing.T) {
 				trace := &networkRecordingTrace{}
 				b.cl.RecordModernFrame().Replay(trace)
 				r := b.playback.overlay.backdrop
+				overlayScale := int(b.viewportOverlayScale())
+				if overlayScale != tc.scale {
+					t.Fatalf("viewportOverlayScale = %d, want %d", overlayScale, tc.scale)
+				}
 				left, top, bottom := b.cam.ChromeInset()
 				view := image.Rect(int(left), int(top), width, height-int(bottom))
 				fps := image.Rect(width-onlineFPSPanelW-onlineFPSPanelMargin, onlineFPSPanelMargin, width-onlineFPSPanelMargin, onlineFPSPanelMargin+onlineFPSPanelH)
 				if r.Empty() || !r.In(view) || r.Overlaps(fps) || r.Min.Y < b.cl.MessageColumnBottom() {
 					t.Fatalf("replay %v overlaps reserved areas: view %v, FPS %v, messages end %d", r, view, fps, b.cl.MessageColumnBottom())
 				}
-				if weather != 0 && r.Min.Y < (36+2*int(h.console.Height)+6)*scale {
+				if weather != 0 && r.Min.Y < (36+2*int(h.console.Height)+6)*tc.scale {
 					t.Fatalf("replay %v overlaps scaled weather report", r)
 				}
+				wantVirt := drawlist.Rect{X: int32(r.Min.X / overlayScale), Y: int32(r.Min.Y / overlayScale), W: int32(r.Dx() / overlayScale), H: int32(r.Dy() / overlayScale)}
+				wantInRegion := overlayScale > 1
 				found := false
 				for _, fill := range trace.fills {
-					if fill.rect == (drawlist.Rect{X: int32(r.Min.X), Y: int32(r.Min.Y), W: int32(r.Dx()), H: int32(r.Dy())}) {
+					if fill.rect == wantVirt {
 						found = true
-						if fill.inWorld {
-							t.Fatal("replay backdrop recorded inside an affine region")
+						if fill.inWorld != wantInRegion {
+							t.Fatalf("replay backdrop inWorld=%v, want %v at scale %d", fill.inWorld, wantInRegion, overlayScale)
 						}
 					}
 				}
 				if !found {
-					t.Fatal("production HUD did not record replay backdrop")
+					t.Fatalf("production HUD did not record virtual replay backdrop %v", wantVirt)
 				}
 				button := b.playback.overlay.buttons[replayControlPause]
-				x, y := int32(button.Min.X+1), int32(button.Min.Y+1)
+				// Click near the magnified button's far corner to verify scaled hit bounds.
+				x, y := int32(button.Max.X-1), int32(button.Max.Y-1)
 				mouse := &input.MouseState{}
 				mouse.SetButton(input.MouseButtonLeft, true)
 				if !b.serviceReplayOverlayPointer(mouse, x, y) {

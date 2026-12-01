@@ -1011,6 +1011,7 @@ func (b *battleSession) teardown(cl *client.Client) {
 		closeUnitInfo()
 		if cl != nil {
 			cl.SetCursorScale(1)
+			cl.SetMessageRegion(client.ChromeRegion{})
 		}
 	}
 	if b.sess != nil {

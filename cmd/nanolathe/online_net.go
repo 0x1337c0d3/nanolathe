@@ -581,20 +581,27 @@ func (l onlineNetLayout) blockGap() int { return 2 * l.space }
 // rows then in two blocks when one block is too tall for the space left.
 // Cells are two spaces apart, closing to one where the width is short.
 func (l onlineNetLayout) place(screenW, screenH int, fps bool, messages int, chrome camera.ChromeInsets) onlineNetLayout {
+	return l.placeScaled(screenW, screenH, 1, fps, messages, chrome)
+}
+
+func (l onlineNetLayout) placeScaled(screenW, screenH, scale int, fps bool, messages int, chrome camera.ChromeInsets) onlineNetLayout {
 	const clearance = 2
+	k := max(scale, 1)
 	cam := camera.Camera{Chrome: chrome}
-	rail, strip, footer := cam.ChromeInset()
-	left, top := int(rail)+2, int(strip)+4
+	railPhys, stripPhys, footerPhys := cam.ChromeInset()
+	rail := (int(railPhys) + k - 1) / k
+	strip := (int(stripPhys) + k - 1) / k
+	msg := (messages + k - 1) / k
+	left, top := rail+2, strip+4
 	// The message column shares the corner; its visible lines stay readable
 	// above the overlay, which moves down while they show.
-	top = max(top, messages+clearance)
-	right, bottom := screenW-clearance, screenH-int(footer)-clearance
+	top = max(top, msg+clearance)
+	right, bottom := screenW/k-clearance, (screenH-int(footerPhys))/k-clearance
 	type candidate struct{ y, blocks, right int }
 	candidates := []candidate{{top, 1, right}, {top, 2, right}}
 	var panel image.Rectangle
 	if fps {
-		px := max(0, screenW-onlineFPSPanelW-onlineFPSPanelMargin)
-		panel = image.Rect(px, onlineFPSPanelMargin, px+onlineFPSPanelW, onlineFPSPanelMargin+onlineFPSPanelH)
+		panel = virtualFPSPanelRect(screenW, k)
 		below := max(top, panel.Max.Y+2*clearance)
 		candidates = []candidate{{top, 1, min(right, panel.Min.X-clearance)}, {below, 1, right}, {below, 2, right}}
 	}
@@ -632,10 +639,13 @@ func (h *retailBattleHUD) drawOnlineNetwork(c *client.Client, b *battleSession) 
 	if h == nil || c == nil || h.console == nil || !b.netOverlayShown() {
 		return
 	}
+	region := b.viewportOverlayRegion()
 	o := b.multiplayer.net.overlay(b.sess)
 	screenW, screenH := c.Size()
 	railInset, topInset, bottomInset := b.cam.ChromeInset()
-	l := onlineNetMeasure(h.console, o).place(screenW, screenH, b.fpsShown(), c.MessageColumnBottom(), camera.ChromeInsets{Left: railInset, Top: topInset, Bottom: bottomInset})
+	l := onlineNetMeasure(h.console, o).placeScaled(screenW, screenH, int(region.Scale), b.fpsShown(), c.MessageColumnBottom(), camera.ChromeInsets{Left: railInset, Top: topInset, Bottom: bottomInset})
+	c.BeginChromeRegion(region)
+	defer c.EndChromeRegion()
 	r := l.backdrop
 	c.UIFillRect(r.Min.X, r.Min.Y, r.Dx(), r.Dy(), h.guiColor(0))
 	for i, line := range o.lines {

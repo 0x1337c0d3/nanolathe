@@ -1,6 +1,8 @@
 package main
 
 import (
+	"image"
+
 	"github.com/nanolathe-gg/nanolathe/internal/camera"
 	"github.com/nanolathe-gg/nanolathe/internal/client"
 	"github.com/nanolathe-gg/nanolathe/internal/hud"
@@ -29,6 +31,7 @@ func (b *battleSession) resolveChromeScale() {
 	if b.cl == nil || !b.cl.Enhanced() || b.chromeFixed || b.preview {
 		if b.cl != nil {
 			b.cl.SetCursorScale(1)
+			b.cl.SetMessageRegion(client.ChromeRegion{})
 		}
 		return
 	}
@@ -37,6 +40,7 @@ func (b *battleSession) resolveChromeScale() {
 	b.chromeK = hud.SurfaceChromeScale(p.UIScale, int32(w), int32(h), settings.MaxChromeScale)
 	b.barOffsetY = int32(h) % b.chromeK
 	b.cl.SetCursorScale(hud.CursorScale(p.CursorScale, int32(h), settings.MaxAutoCursorScale, settings.MaxCursorScale))
+	b.cl.SetMessageRegion(b.railRegion())
 }
 
 // chromeScale is the sidebar magnification resolveChromeScale last fixed.
@@ -144,6 +148,52 @@ func (b *battleSession) modalPointerFrame(frame ui.WidgetFrame) ui.WidgetFrame {
 func modalRailInset(chromeK, modalK int32) int32 {
 	ck, mk := max(chromeK, 1), max(modalK, 1)
 	return (hud.ChromeRailX*ck+mk-1)/mk - 1
+}
+
+// viewportOverlayScale magnifies top-left world-view overlays (the online
+// network meter and the replay playback bar) with the Modern UI scale while
+// keeping at least retail's 640x480 world viewport (511x416 beside the rail
+// and between the strips) in virtual coordinates so wide tables and button
+// rows never clip when a fixed scale is chosen on a small surface.
+func (b *battleSession) viewportOverlayScale() int32 {
+	if b == nil || b.cl == nil {
+		return 1
+	}
+	w, h := b.cl.Size()
+	left, top, bottom := b.cam.ChromeInset()
+	const (
+		minWorldW = retailScreenW - hud.ChromeRailX
+		minWorldH = retailScreenH - 2*hud.ChromeStripHeight
+	)
+	worldW := int32(w) - left
+	worldH := int32(h) - top - bottom
+	k := b.chromeScale()
+	for k > 1 && (worldW/k < minWorldW || worldH/k < minWorldH) {
+		k--
+	}
+	return max(k, 1)
+}
+
+// viewportOverlayRegion magnifies top-left world-view overlays about the origin.
+func (b *battleSession) viewportOverlayRegion() client.ChromeRegion {
+	return client.ChromeRegion{Scale: b.viewportOverlayScale()}
+}
+
+func scaleChromeRect(r image.Rectangle, scale int) image.Rectangle {
+	k := max(scale, 1)
+	return image.Rect(r.Min.X*k, r.Min.Y*k, r.Max.X*k, r.Max.Y*k)
+}
+
+// virtualFPSPanelRect maps the physical +fps panel into conservative virtual
+// coordinates at scale, so a virtual rectangle that clears it never overlaps
+// the physical panel when magnified.
+func virtualFPSPanelRect(screenW, scale int) image.Rectangle {
+	k := max(scale, 1)
+	px0 := max(0, screenW-onlineFPSPanelW-onlineFPSPanelMargin)
+	py0 := onlineFPSPanelMargin
+	px1 := max(px0, screenW-onlineFPSPanelMargin)
+	py1 := onlineFPSPanelMargin + onlineFPSPanelH
+	return image.Rect(px0/k, py0/k, (px1+k-1)/k, (py1+k-1)/k)
 }
 
 // syncChromeInsets widens the camera's left inset to the magnified rail, so

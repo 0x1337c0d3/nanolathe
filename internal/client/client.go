@@ -207,9 +207,11 @@ type Client struct {
 	// those markers are world-positioned and the executor scales them (§16.3).
 	worldOverlay bool
 	// chrome is the open magnified chrome region (BeginChromeRegion).
-	chrome  chromeRegion
-	indexed []uint8
-	rgba    []byte
+	chrome chromeRegion
+	// messageRegion is the chrome region the battle message column draws in.
+	messageRegion ChromeRegion
+	indexed       []uint8
+	rgba          []byte
 
 	// The strategic marker layer of DESIGN_GPU_RENDERER §16.11.
 	// strategicBlip is the minimap blip art the marker colours are taken from
