@@ -393,11 +393,7 @@ const (
 // else is shown there (above, the row the overlay keeps below), and below
 // the +fps panel when it would reach it. The end message wraps to the
 // overlay's width; a hint takes one more line.
-func layoutReplayOverlay(measure func(string) int, height int, lines []string, labels [replayControlCount]string, message, hint string, screenW int, fps bool, above int, insets camera.ChromeInsets) replayOverlayLayout {
-	return layoutReplayOverlayScaled(measure, height, lines, labels, message, hint, screenW, 1, fps, above, insets)
-}
-
-func layoutReplayOverlayScaled(measure func(string) int, height int, lines []string, labels [replayControlCount]string, message, hint string, screenW, scale int, fps bool, above int, insets camera.ChromeInsets) replayOverlayLayout {
+func layoutReplayOverlay(measure func(string) int, height int, lines []string, labels [replayControlCount]string, message, hint string, screenW, scale int, fps bool, above int, insets camera.ChromeInsets) replayOverlayLayout {
 	const clearance = 2
 	k := max(scale, 1)
 	l := replayOverlayLayout{step: height + 1, hint: hint}
@@ -498,7 +494,7 @@ func (h *retailBattleHUD) drawReplayOverlay(c *client.Client, b *battleSession) 
 	screenW, _ := c.Size()
 	left, top, bottom := b.cam.ChromeInset()
 	lines := v.lines()
-	l := layoutReplayOverlayScaled(measure, int(font.Height), lines, labels, v.Message, hint, screenW, scale, b.fpsShown(), max(c.MessageColumnBottom(), replayWeatherBottom(b, font.Height)), camera.ChromeInsets{Left: left, Top: top, Bottom: bottom})
+	l := layoutReplayOverlay(measure, int(font.Height), lines, labels, v.Message, hint, screenW, scale, b.fpsShown(), max(c.MessageColumnBottom(), replayWeatherBottom(b, font.Height)), camera.ChromeInsets{Left: left, Top: top, Bottom: bottom})
 	o.backdrop = scaleChromeRect(l.backdrop, scale)
 	for i, br := range l.buttons {
 		o.buttons[i] = scaleChromeRect(br, scale)
