@@ -28,6 +28,10 @@ type fakeNetClient struct {
 	seq    uint64
 }
 
+func (l onlineNetLayout) place(screenW, screenH int, fps bool, messages int, chrome camera.ChromeInsets) onlineNetLayout {
+	return l.placeScaled(screenW, screenH, 1, fps, messages, chrome)
+}
+
 func (c *fakeNetClient) Submit([]byte) (uint64, error) { c.seq++; return c.seq, nil }
 func (c *fakeNetClient) ReadGrant() (relay.LocalGrant, error) {
 	g := c.grants[0]

@@ -575,15 +575,11 @@ func (l onlineNetLayout) arrange(blocks, gap int) onlineNetLayout {
 
 func (l onlineNetLayout) blockGap() int { return 2 * l.space }
 
-// place puts the overlay at the top left of the world view, below the
+// placeScaled puts the overlay at the top left of the world view, below the
 // resource strip and right of the rail. With the +fps panel shown it stays
 // beside the panel when it fits there, and otherwise goes below it, its seat
 // rows then in two blocks when one block is too tall for the space left.
 // Cells are two spaces apart, closing to one where the width is short.
-func (l onlineNetLayout) place(screenW, screenH int, fps bool, messages int, chrome camera.ChromeInsets) onlineNetLayout {
-	return l.placeScaled(screenW, screenH, 1, fps, messages, chrome)
-}
-
 func (l onlineNetLayout) placeScaled(screenW, screenH, scale int, fps bool, messages int, chrome camera.ChromeInsets) onlineNetLayout {
 	const clearance = 2
 	k := max(scale, 1)
