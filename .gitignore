@@ -4,6 +4,7 @@ REVIEW*.md
 HANDOFF*
 .oracle/
 .claude/*
+!.claude/skills
 .worktrees/
 /nanolathe
 /nanolathe-headless
