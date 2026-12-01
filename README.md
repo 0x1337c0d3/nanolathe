@@ -1,8 +1,8 @@
-[![Nanolathe — Open-source 2.5D RTS engine](https://nanolathe.gg/brand/readme-header.png)](https://nanolathe.gg/)
+[![Nanolathe — Open-source 3D RTS engine](https://nanolathe.gg/brand/readme-header.png)](https://nanolathe.gg/)
 
 # Nanolathe
 
-Nanolathe is an independent, open-source **2.5D real-time strategy engine in Go**.
+Nanolathe is an independent, open-source **3D real-time strategy engine in Go**.
 Its current focus is a clean-room reimplementation of Total Annihilation. You can
 play campaigns, skirmish, Survival and online games on Windows, Mac and Linux
 using your own installed game files, or try three campaign missions in your
@@ -64,13 +64,16 @@ boundaries. Choose the rules on **Nanolathe → Game** from the welcome screen.
 Modern AI, Survival, mutators and unit restrictions are available in every
 gameplay mode. Some mods require Community 3.9 or Modern.
 
-The **Modern GPU renderer** is the default. It adds camera zoom, tactical icons,
-lighting, water effects and locally synthesized terrain and feature sprites.
-On the home screen, open **Nanolathe → Graphics** and choose **Enhanced** to use
-it, or **Classic** for the CPU-rendered look and its 30 FPS presentation cadence.
-Enhanced supports 30, 60, 120 and 144 FPS settings, or **Display** to follow your
-monitor's refresh rate. Your choices are saved. During a match, **F10** switches
-renderers. The
+The **Modern GPU renderer** is the default. It adds a tilted **3D perspective
+camera** (3D heightmap terrain, Z-buffered 3DO models and camera orbit alongside
+the classic 2.5D orthographic view), camera zoom, tactical icons, lighting,
+water effects and locally synthesized terrain and feature sprites. On the home
+screen, open **Nanolathe → Graphics** and choose **Enhanced** (and **3D Tilt**
+or **2.5D Ortho** under **Perspective**), or **Classic** for the CPU-rendered
+look and its 30 FPS presentation cadence. Enhanced supports 30, 60, 120 and 144
+FPS settings, or **Display** to follow your monitor's refresh rate. Your choices
+are saved. During a match, **F10** switches renderers and **0** toggles between
+3D Tilt and 2.5D Ortho (`Alt`+Middle-drag or `Alt`+Arrows orbits in 3D). The
 [renderer comparisons](https://nanolathe.gg/features/) show the effects with
 matched scenes; the [renderer design](docs/DESIGN_GPU_RENDERER.md) describes
 its experimental status and remaining gaps.
